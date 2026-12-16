@@ -8,9 +8,9 @@ import { Run, JOBS } from './jobs.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
 
-  compressly shrink             Remove repeated, unused and slow code
-  compressly protect            Find security holes and leaked keys
   compressly ask "question"     Ask about the code and documents together
+  compressly protect            Find security holes and leaked keys
+  compressly shrink             Remove repeated, unused and slow code
 
   compressly [folder]           Open the window instead
   compressly mcp                Let a coding agent use all three, over MCP
