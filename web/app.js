@@ -1,0 +1,424 @@
+import { star, number, press, CodeMap } from './pixels.js';
+
+const key = document.querySelector('meta[name=compressly-key]').content;
+const app = document.querySelector('#app');
+const notice = document.querySelector('#notice');
+const $ = (selector, from = document) => from.querySelector(selector);
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
+const count = (value) => Number(value).toLocaleString('en-US');
+const plural = (n, word) => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
+const size = (tokens) => (tokens >= 1e6 ? `${(tokens / 1e6).toFixed(2)}M` : tokens >= 1000 ? `${Math.round(tokens / 1000)}K` : count(tokens));
+
+let state = null;
+let view = 'home';
+let step = '';        // which welcome question is showing
+let later = false;    // the person chose to pick a folder later
+let picked = '';      // the change or finding open on the right
+let opened = null;    // the file open in the viewer
+let diffs = {};
+let map = null;
+
+const JOBS = {
+  shrink: { name: 'Shrink', line: 'Remove repeated, unused and slow code. Every change has to pass your check or it gets undone.', go: 'Shrink this project' },
+  protect: { name: 'Protect', line: 'Follow data through every file to find security holes and leaked keys, then fix the ones you pick.', go: 'Check this project' },
+  ask: { name: 'Ask', line: 'Ask about the code and the documents together. Answers point to the exact line.', go: 'Ask' },
+};
+const ICONS = {
+  folder: 'M2 4h4l1.5 2H14v7H2z', home: 'M2 7.5 8 2.5l6 5V13H2z', shrink: 'M2 2l4 4M6 2.5V6H2.5M14 14l-4-4M10 13.5V10h3.5', protect: 'M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z',
+  ask: 'M2 3h12v8H7l-3 3v-3H2z', gear: 'M2 5h7M12 5h2M2 11h2M7 11h7M10.5 3.5v3M5.5 9.5v3', close: 'M4 4l8 8M12 4l-8 8', arrow: 'M3 8h10M9 4l4 4-4 4', undo: 'M6 3 3 6l3 3M3 6h7a3 3 0 0 1 0 7H6', stop: 'M4 4h8v8H4z',
+};
+const icon = (name) => `<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+
+async function call(name, body = {}) {
+  const response = await fetch(`/api/${name}`, { method: 'POST', headers: { 'x-compressly': key }, body: JSON.stringify(body) }).catch(() => { throw new Error('Compressly was closed. Start it again from your terminal.'); });
+  const answer = await response.json();
+  if (!response.ok) throw new Error(answer.error);
+  return answer;
+}
+
+let hide;
+function tell(message) {
+  clearTimeout(hide);
+  notice.innerHTML = `<p>${esc(message)}</p><button class="plain" data-act="hush" aria-label="Close message">${icon('close')}</button>`;
+  notice.classList.add('on');
+  hide = setTimeout(() => notice.classList.remove('on'), 12_000);
+}
+
+/** Redraws a region only when its content really changed, so nothing flickers and focus is kept. */
+function paint(target, html) {
+  if (!target || target.drawn === html) return false;
+  const focus = target.contains(document.activeElement) ? document.activeElement.dataset.keep : '';
+  target.innerHTML = html;
+  target.drawn = html;
+  if (focus) $(`[data-keep="${CSS.escape(focus)}"]`, target)?.focus();
+  return true;
+}
+
+// ---------- Welcome ----------
+
+function welcomeStep() {
+  if (step) return step;
+  if (!state.name) return 'name';
+  if (!state.provider) return 'connect';
+  if (!state.project && !later) return 'folder';
+  return '';
+}
+
+const field = (id, label, attrs = '', hint = '') => `<label class="field" for="${id}"><span>${label}</span><input id="${id}" name="${id}" autocomplete="off" spellcheck="false" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
+
+const customFields = `${field('baseUrl', 'Address', 'placeholder="https://provider.com/v1" inputmode="url"')}${field('model', 'Model name', 'placeholder="The name your provider uses"')}${field('contextTokens', 'How many tokens it can read', 'inputmode="numeric" value="200000"')}${field('customKey', 'Key', 'type="password" autocomplete="new-password"', 'Leave empty if it runs on your own computer.')}`;
+
+const connectForm = (button) => `<form data-form="connect" data-kind="savant">
+  <div class="kind-savant">${field('key', 'SubQ key', 'type="password" autocomplete="new-password" placeholder="Paste it here"', 'Saved only on this computer. Your code goes to SubQ when you start a job.')}</div>
+  <div class="kind-custom" hidden>${customFields}</div>
+  <div class="row"><button class="main">${button}</button><button type="button" class="link" data-act="kind">Use another model instead (optional)</button></div>
+</form>`;
+
+function found(project) {
+  const r = project.remote;
+  const github = r.host === 'github.com' ? 'GitHub' : r.host;
+  const copy = {
+    none: ['off', 'No GitHub copy', 'This project only lives on this computer. That works too.'],
+    same: ['on', `In step with ${github}`, `${r.name}, branch ${project.branch}`],
+    different: ['warn', `Different from ${github}`, `Your copy of ${project.branch} and the one online don't match. Compressly uses yours.`],
+    unpushed: ['off', `Not on ${github} yet`, `${project.branch} hasn't been uploaded to ${r.name}.`],
+    unreachable: ['warn', `Couldn't check ${github}`, `${r.name} didn't answer. You can keep going.`],
+  }[r.state];
+  const fits = project.tokens < state.provider.contextTokens;
+  return [
+    copy,
+    project.changed ? ['warn', plural(project.changed, 'unsaved change'), 'Compressly works from your last commit, so commit these first if you want them included.'] : ['on', 'Everything is committed', `${plural(project.lines, 'line')} of code in ${plural(project.files.length, 'file')}`],
+    project.rules.length ? ['on', 'House rules found', project.rules.slice(0, 4).join(', ')] : ['off', 'No house rules found', 'Compressly will match the style of your code.'],
+    state.command ? ['on', 'Check command found', state.command] : ['warn', 'No check command found', 'Shrink needs one. You can add it at the top of the next screen.'],
+    fits ? ['on', 'Fits in one read', `About ${size(project.tokens)} of ${size(state.provider.contextTokens)} tokens`] : ['warn', 'Bigger than one read', `About ${size(project.tokens)} tokens. The largest documents will be left out first.`],
+  ];
+}
+
+function drawWelcome(now) {
+  const screens = {
+    name: () => `<h1>What should I call you?</h1><form data-form="name">${field('name', 'Name', 'maxlength="40"')}<button class="main">Continue</button></form>`,
+    connect: () => `<h1>Hi ${esc(state.name)}. Connect Savant.</h1><p>It reads your whole project in one go, so it sees what no single file shows.</p>${connectForm('Connect')}`,
+    folder: () => `<h1>Where's your project?</h1><p>Pick the folder of a git repository. I won't edit it: I work in a separate copy.</p><div class="row"><button class="main" data-act="pick">${icon('folder')}Choose folder</button><button class="link" data-act="later">Do this later</button></div><form data-form="open" class="thin">${field('path', 'Or paste its path', 'placeholder="/Users/you/project"')}<button class="second">Open</button></form>`,
+    found: () => `<h1>I found ${esc(state.project.name)}.</h1><ul class="facts">${found(state.project).map(([tone, title, text]) => `<li class="${tone}"><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ul><div class="row"><button class="main" data-act="enter">Looks right</button><button class="link" data-act="pick">Choose another folder</button></div>`,
+  };
+  if (app.dataset.mode !== `welcome-${now}`) {
+    app.dataset.mode = `welcome-${now}`;
+    document.body.className = 'welcome';
+    const loose = $('.loose');
+    app.innerHTML = '<main class="hello"><canvas class="star"></canvas><div id="step"></div></main>';
+    app.prepend(loose || Object.assign(document.createElement('canvas'), { className: 'loose' }));
+    press($('.loose'), ['name', 'connect', 'folder', 'found'].indexOf(now) / 3);
+    app.drawn = '';
+    star($('.star'), { size: 8, color: '#fff' });
+  }
+  if (paint($('#step'), screens[now]())) $('#step input, #step .main')?.focus({ preventScroll: true });
+}
+
+// ---------- The app ----------
+
+const busy = () => state.run && ['packing', 'checking', 'reading', 'working'].includes(state.run.phase);
+
+function drawTop() {
+  const p = state.project;
+  if (!p) return `<button class="nofolder" data-act="pick">${icon('folder')}<strong>No project folder</strong><span>Choose a folder to start</span></button>`;
+  const s = state.status;
+  const more = s.state === 'broken' ? '<button class="link why" data-act="why" data-keep="why">See why</button>' : '';
+  const word = { unknown: 'Not checked yet', checking: 'Checking', working: 'Working', broken: 'Broken' }[s.state];
+  const status = state.command
+    ? `<button class="status ${s.state}" data-act="check" data-keep="check" title="Run ${esc(state.command)}" ${s.state === 'checking' ? 'aria-busy="true"' : ''}><i></i>${word}<span>${s.state === 'unknown' ? 'Check now' : s.state === 'checking' ? esc(state.command) : 'Check again'}</span></button>`
+    : '<span class="status unknown"><i></i>Nothing to check with</span>';
+  return `<button class="project" data-act="pick" data-keep="project" title="${esc(p.root)}">${icon('folder')}<strong>${esc(p.name)}</strong><span>${esc(p.branch || 'no branch')}</span></button>
+    <form class="command" data-form="command"><label for="command">Check with</label><input id="command" name="command" data-keep="command" value="${esc(state.command)}" placeholder="npm test" autocomplete="off" spellcheck="false"></form>${more}${status}`;
+}
+
+function drawSide() {
+  const item = (id, name) => `<button data-act="go" data-view="${id}" data-keep="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(id)}${name}${busy() && state.run.job === id ? '<em>Running</em>' : ''}</button>`;
+  return item('home', 'Home') + Object.entries(JOBS).map(([id, job]) => item(id, job.name)).join('');
+}
+
+function drawFoot() {
+  const u = state.update;
+  const pill = { checking: ['', 'Checking'], latest: ['ok', 'Latest'], update: ['new', `Update to ${u.latest}`], unreleased: ['', 'Preview'], offline: ['', "Couldn't check"] }[u.state];
+  return `<button data-act="go" data-view="settings" data-keep="settings" ${view === 'settings' ? 'aria-current="page"' : ''}>${icon('gear')}Settings</button><span class="version ${pill[0]}" title="Version ${esc(u.version)}">${esc(pill[1])}</span>`;
+}
+
+function drawFiles() {
+  const query = ($('#find')?.value || '').toLowerCase();
+  const files = (state.project?.files || []).filter((file) => file.path.toLowerCase().includes(query));
+  const sizes = state.run?.sizes || {};
+  const rows = files.slice(0, 400).map((file) => {
+    const slash = file.path.lastIndexOf('/') + 1;
+    const lines = sizes[file.path] ?? file.lines;
+    return `<button data-act="file" data-path="${esc(file.path)}" data-keep="file-${esc(file.path)}" title="${esc(file.path)}" ${opened?.path === file.path ? 'aria-current="true"' : ''}><span><b>${esc(file.path.slice(slash))}</b><small>${esc(file.path.slice(0, slash))}</small></span><data class="${lines < file.lines ? 'less' : ''}">${count(lines)}</data></button>`;
+  });
+  return rows.join('') + (files.length > 400 ? `<p>${count(files.length - 400)} more. Type to narrow it down.</p>` : '') || '<p>No files match.</p>';
+}
+
+const hour = new Date().getHours();
+const hello = hour < 5 ? 'Still up' : hour < 12 ? 'Morning' : hour < 18 ? 'Afternoon' : 'Evening';
+
+function homeScreen() {
+  const p = state.project;
+  return `<section class="home ${p ? '' : 'bare'}">
+    <header><canvas class="star" data-star="4"></canvas><h1>${hello}, ${esc(state.name)}.</h1><p>${p ? 'This is your whole project. What should I do with it?' : 'Choose a project folder and I\'ll draw it here.'}</p></header>
+    ${p ? `<div class="total"><canvas data-number></canvas><span>lines of code</span><output id="hover">Each square is ${unitText()}</output></div>` : ''}
+    ${p ? '<div class="map"><canvas data-map aria-label="Map of the code. The same files are listed in the sidebar."></canvas></div>' : `<button class="drop" data-act="pick">${icon('folder')}<strong>Choose a project folder</strong><span>Any git repository with at least one commit</span></button>`}
+    <div class="jobs">${Object.entries(JOBS).map(([id, job]) => `<button data-act="go" data-view="${id}" ${p ? '' : 'disabled'}>${icon(id)}<strong>${job.name}</strong><span>${job.line}</span></button>`).join('')}</div>
+  </section>`;
+}
+const unitText = () => { const unit = Math.max(1, Math.ceil(codeFiles().reduce((sum, file) => sum + file.lines, 0) / 5200)); return unit === 1 ? 'one line' : `about ${unit} lines`; };
+const codeFiles = () => (state.project?.files || []).filter((file) => file.code);
+const linesNow = () => { const sizes = state.run?.sizes || {}; const known = new Set(state.project.files.map((file) => file.path)); return codeFiles().reduce((sum, file) => sum + (sizes[file.path] ?? file.lines), 0) + Object.entries(sizes).reduce((sum, [path, lines]) => sum + (known.has(path) ? 0 : lines), 0); };
+
+const IDEAS = ['Where do the documents and the code disagree?', 'What breaks first if this gets 100 times more users?', 'Explain this project to someone new.'];
+
+function startScreen(job) {
+  const p = state.project;
+  if (!p) return `<section class="start"><h1>${JOBS[job].name}</h1><p>Choose a project folder first.</p><button class="main" data-act="pick">${icon('folder')}Choose folder</button></section>`;
+  const need = job === 'shrink' && !state.command;
+  const label = job === 'ask' ? 'Your question' : 'Anything to focus on? (optional)';
+  return `<section class="start"><h1>${JOBS[job].name}</h1><p>${JOBS[job].line}</p>
+    <form data-form="run" data-job="${job}">
+      <label class="field" for="wish"><span>${label}</span><textarea id="wish" name="wish" rows="3" ${job === 'ask' ? 'required' : ''}></textarea></label>
+      ${job === 'ask' ? `<div class="ideas">${IDEAS.map((idea) => `<button type="button" class="second" data-act="idea">${idea}</button>`).join('')}</div>` : ''}
+      ${need ? '<p class="warnline">Shrink needs a command that proves your project works. Type one next to "Check with" at the top, then press Enter.</p>' : ''}
+      <div class="row"><button class="main" ${need ? 'disabled' : ''}>${JOBS[job].go}</button><span class="cost">Sends about ${size(p.tokens)} tokens to ${esc(state.provider.label)}${state.provider.id === 'savant' ? `, $${Math.max(0.01, p.tokens * 1e-7).toFixed(2)} or less to read` : ''}</span></div>
+    </form></section>`;
+}
+
+const PHASE = { packing: 'Packing your project', checking: 'Making sure your check passes first', reading: 'Reading every file at once', working: 'Working', done: 'Finished', stopped: 'Stopped', failed: "Couldn't finish", opened: 'Opened on its own branch' };
+const KIND = { duplicate: 'Repeated', unused: 'Unused', simplify: 'Simpler', slow: 'Faster' };
+const STATUS = { waiting: 'Waiting', checking: 'Checking', kept: 'Kept', undone: 'Undone', rejected: 'Blocked', open: '' };
+const LEVEL = { high: 'High', medium: 'Medium', low: 'Low' };
+
+function runScreen(job) {
+  return `<section class="run ${job}"><div class="runhead"></div>${job === 'shrink' ? '<div class="map"><canvas data-map aria-label="Map of the code, updated as lines are removed"></canvas></div>' : ''}<div class="work">${job === 'ask' ? '<article class="answer"></article><div class="detail"></div>' : '<div class="list"></div><div class="detail"></div>'}</div></section>`;
+}
+
+function runHead(run) {
+  const kept = [...run.changes, ...run.findings].filter((item) => item.status === 'kept').length;
+  const seconds = Math.round(((run.endedAt || Date.now()) - run.startedAt) / 1000);
+  const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  const facts = [`${size(run.tokens)} tokens in one read`, time, run.cost === null ? '' : `$${run.cost.toFixed(2)} at list price`, run.shaky ? 'your check fails at random sometimes, so failures are run twice' : '', run.leftOut.length ? `${plural(run.leftOut.length, 'large document')} left out` : '', run.unreadable && run.job !== 'ask' ? `${plural(run.unreadable, 'answer')} dropped because ${run.unreadable === 1 ? "it couldn't" : "they couldn't"} be confirmed` : ''].filter(Boolean);
+  const buttons = busy() ? `<button class="second" data-act="stop" data-keep="stop">${icon('stop')}Stop</button>` : `${kept && run.phase !== 'opened' ? '<button class="main" data-act="finish" data-keep="finish">Open the result</button>' : ''}<button class="second" data-act="again" data-keep="again">${run.job === 'ask' ? 'Ask something else' : 'Run again'}</button>`;
+  const before = codeFiles().reduce((sum, file) => sum + file.lines, 0);
+  const saved = run.job === 'shrink' ? before - linesNow() : 0;
+  return `<div><canvas class="star" data-star="3"></canvas><div><h1>${PHASE[run.phase]}</h1><p>${facts.map(esc).join('<span class="dot"></span>')}</p></div></div>
+    ${run.job === 'shrink' ? `<div class="total"><canvas data-number></canvas><span>${saved > 0 ? `lines, ${count(saved)} fewer (${((saved / before) * 100).toFixed(1)}%)` : 'lines of code'}</span></div>` : ''}
+    <div class="row">${buttons}</div>
+    ${run.error ? `<pre class="error">${esc(run.error)}</pre>` : ''}
+    ${run.phase === 'opened' ? `<p class="good">Your folder is now on ${esc(run.branch)}. Your other branches haven't changed, and nothing was uploaded.</p>` : ''}`;
+}
+
+function drawList(run) {
+  if (run.job === 'shrink') {
+    if (!run.changes.length) return `<p class="quiet">${busy() ? 'Changes appear here one by one as they are found.' : run.phase === 'done' ? 'Nothing worth removing. Your code is already tight.' : 'No changes were made.'}</p>`;
+    return run.changes.map((c) => `<button class="item ${c.status}" data-act="item" data-id="${c.id}" data-keep="${c.id}" ${picked === c.id ? 'aria-current="true"' : ''}><strong>${esc(c.title)}</strong><data>${c.delta ? `${c.delta > 0 ? '+' : '−'}${Math.abs(c.delta)}` : ''}</data><span>${KIND[c.kind]}</span><em>${STATUS[c.status]}</em></button>`).join('');
+  }
+  if (!run.findings.length) return `<p class="quiet">${busy() ? 'Problems appear here as they are found.' : run.phase === 'done' ? "Nothing found that could be confirmed in your code. That isn't a promise that it's safe." : 'No problems were listed.'}</p>`;
+  return run.findings.map((f) => `<button class="item ${f.status}" data-act="item" data-id="${f.id}" data-keep="${f.id}" ${picked === f.id ? 'aria-current="true"' : ''}><strong>${esc(f.title)}</strong><data></data><span class="level ${f.severity}">${LEVEL[f.severity]}</span><em>${f.status === 'kept' ? 'Fixed' : STATUS[f.status]}</em></button>`).join('');
+}
+
+function drawDiff(text) {
+  let line = 0;
+  return text.split('\n').map((row) => {
+    if (row.startsWith('diff ')) return `<b>${esc(row.split(' b/').pop())}</b>`;
+    if (/^(index|---|\+\+\+|new file|deleted file|similarity|\\)/.test(row)) return '';
+    if (row.startsWith('@@')) { line = Number(/\+(\d+)/.exec(row)?.[1] || 1) - 1; return '<hr>'; }
+    const tone = row[0] === '+' ? 'add' : row[0] === '-' ? 'cut' : '';
+    if (tone !== 'cut') line++;
+    return `<div class="${tone}"><i>${tone === 'cut' ? '' : line}</i><span>${esc(row) || ' '}</span></div>`;
+  }).join('');
+}
+
+function drawFile() {
+  return `<header><h2>${esc(opened.path)}</h2><button class="plain" data-act="closefile" aria-label="Close file">${icon('close')}</button></header><div class="code" tabindex="0">${opened.text.split('\n').map((row, i) => `<div class="${opened.line === i + 1 ? 'here' : ''}"><i>${i + 1}</i><span>${esc(row) || ' '}</span></div>`).join('')}</div>`;
+}
+
+const sourceButton = (s, label = '') => `<button class="source" data-act="file" data-path="${esc(s.path)}" data-line="${s.line}">${label}<b>${esc(s.path)}</b><small>line ${s.line}</small><code>${esc(s.quote)}</code></button>`;
+
+function drawDetail(run) {
+  if (opened) return drawFile();
+  if (run.job === 'ask') return run.sources.length ? `<h2>Where this comes from</h2><div class="sources">${run.sources.map((s, i) => sourceButton(s, `<em>${i + 1}</em>`)).join('')}</div>` : '';
+  const item = [...run.changes, ...run.findings].find((entry) => entry.id === picked);
+  if (!item) return run.changes.length || run.findings.length ? '<p class="quiet">Choose one on the left to see it.</p>' : '';
+  const idle = !busy();
+  const canFix = item.fixable && idle && ['open', 'rejected', 'undone'].includes(item.status) && run.phase !== 'opened';
+  return `<h2>${esc(item.title)}</h2><p>${esc(item.why)}</p>${item.reason ? `<p class="reason">${esc(item.reason)}</p>` : ''}
+    ${canFix || (item.status === 'kept' && idle && run.phase !== 'opened') ? `<div class="row">${canFix ? `<button class="main" data-act="fix" data-id="${item.id}" ${state.command ? '' : 'disabled'}>Fix it</button>${state.command ? '' : '<span class="cost">Add a check command at the top first.</span>'}` : ''}${item.status === 'kept' ? `<button class="second" data-act="undo" data-id="${item.id}">${icon('undo')}Undo this</button>` : ''}</div>` : ''}
+    ${item.sources ? `<div class="sources">${item.sources.map((s) => sourceButton(s)).join('')}</div>` : ''}
+    ${diffs[item.id] ? `<div class="code diff" tabindex="0">${drawDiff(diffs[item.id])}</div>` : ''}
+    ${item.output ? `<h3>What the check said</h3><pre class="error" data-end>${esc(item.output)}</pre>` : ''}`;
+}
+
+/** Turns the answer into simple formatted text. Everything is escaped first, so it can never add its own page code. */
+function drawAnswer(run) {
+  if (!run.answer) return `<p class="quiet">${busy() ? 'The answer appears here as it is written.' : ''}</p>`;
+  const inline = (text) => text.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[\[(\d+)\]\]/g, (_, n) => `<button class="cite" data-act="cite" data-n="${n}" aria-label="Source ${n}">${n}</button>`).replace(/\[\[[^\]]*(\]\]|$)/g, '');
+  return `<h2>${esc(run.wish)}</h2>` + esc(run.answer).replace(/&#96;/g, '`').split(/\n{2,}/).map((block) => {
+    const rows = block.split('\n');
+    if (rows.every((row) => /^\s*([-*]|\d+\.)\s/.test(row))) return `<ul>${rows.map((row) => `<li>${inline(row.replace(/^\s*([-*]|\d+\.)\s/, ''))}</li>`).join('')}</ul>`;
+    const title = /^#{1,4}\s+(.*)/.exec(block);
+    return title ? `<h3>${inline(title[1])}</h3>` : `<p>${inline(rows.join('<br>'))}</p>`;
+  }).join('');
+}
+
+const brokenScreen = () => `<section class="start wide"><h1>${state.status.state === 'broken' ? 'Your check fails' : 'Your check passes'}</h1><p>${state.status.state === 'broken' ? 'This is the end of what it said, after failing twice in a row. Nothing here was caused by Compressly.' : 'Nothing to fix.'}</p>${state.status.output ? `<pre class="error" data-end>${esc(state.status.output)}</pre>` : ''}</section>`;
+
+const settingsScreen = () => `<section class="start"><h1>Settings</h1><form data-form="name" class="thin">${field('name', 'What should I call you?', `maxlength="40" value="${esc(state.name)}"`)}<button class="second">Save</button></form>
+  <h2>Model</h2><p>Connected to <strong>${esc(state.provider.label)}</strong>, which reads up to ${size(state.provider.contextTokens)} tokens at once.</p>${connectForm('Change')}</section>`;
+
+/** Test results put the failures last, so start there. */
+const toEnd = (from) => from.querySelectorAll('[data-end]').forEach((box) => { box.scrollTop = box.scrollHeight; });
+
+function drawMain() {
+  const run = state.run?.job === view ? state.run : null;
+  const mode = opened && !run ? `file:${opened.path}:${opened.line || ''}` : view === 'home' ? `home:${state.project?.root || ''}` : view === 'settings' ? 'settings' : view === 'broken' ? `broken:${state.status.state}` : run ? `run:${view}:${run.startedAt}` : `start:${view}:${state.project?.root || ''}:${Boolean(state.command)}`;
+  const main = $('main');
+  if (main.dataset.mode !== mode) {
+    main.dataset.mode = mode;
+    map = null;
+    main.innerHTML = opened && !run ? `<section class="reader">${drawFile()}</section>` : view === 'home' ? homeScreen() : view === 'settings' ? settingsScreen() : view === 'broken' ? brokenScreen() : run ? runScreen(view) : startScreen(view);
+    main.scrollTop = 0;
+    const canvas = $('[data-map]', main);
+    if (canvas && state.project) map = new CodeMap(canvas, {
+      onHover: (file) => { const out = $('#hover'); if (out) out.textContent = file ? `${file.path}, ${plural(file.lines, 'line')}` : `Each square is ${unitText()}`; },
+      onPick: (file) => showFile(file.path),
+    });
+    $('.code .here', main)?.scrollIntoView({ block: 'center' });
+    toEnd(main);
+  }
+  if (run) {
+    const old = $('[data-number]', main)?.value;
+    if (paint($('.runhead', main), runHead(run)) && old !== undefined) $('[data-number]', main).value = old;
+    if (run.job === 'ask') paint($('.answer', main), drawAnswer(run)); else paint($('.list', main), drawList(run));
+    if (paint($('.detail', main), drawDetail(run))) { $('.code .here', main)?.scrollIntoView({ block: 'center' }); toEnd(main); }
+  }
+  for (const canvas of main.querySelectorAll('[data-star]')) {
+    const working = Boolean(run && busy());
+    if (canvas.working !== working) { canvas.working = working; star(canvas, { size: Number(canvas.dataset.star), busy: working }); }
+  }
+  const total = $('[data-number]', main);
+  if (total && state.project) number(total, run ? linesNow() : codeFiles().reduce((sum, file) => sum + file.lines, 0), { size: run ? 5 : 8 });
+  const item = run?.changes.find((change) => change.id === picked);
+  map?.set(codeFiles(), run?.sizes || {}, item?.paths[0]);
+}
+
+function draw() {
+  if (!state) return;
+  const now = welcomeStep();
+  if (now) return drawWelcome(now);
+  if (app.dataset.mode !== 'app') {
+    app.dataset.mode = 'app';
+    document.body.className = '';
+    app.innerHTML = `<header class="top"><button class="brand" data-act="go" data-view="home" aria-label="Compressly home"><canvas class="star"></canvas>Compressly</button><div class="bar"></div></header>
+      <aside><nav aria-label="Jobs"></nav><label class="find"><span>Files</span><input id="find" placeholder="Find a file" autocomplete="off" spellcheck="false"></label><div class="files"></div><footer></footer></aside><main></main>`;
+    star($('.brand .star'), { size: 2 });
+  }
+  const typing = document.activeElement?.id === 'command';
+  if (!typing) paint($('.bar'), drawTop());
+  paint($('nav'), drawSide());
+  if (state.project) paint($('.files'), drawFiles()); else paint($('.files'), '<p>Your files will be listed here.</p>');
+  paint($('aside footer'), drawFoot());
+  drawMain();
+}
+
+// ---------- What the buttons do ----------
+
+async function showFile(path, line) {
+  const { text } = await call('file', { path });
+  opened = { path, text, line: Number(line) || 0 };
+  if (view === 'settings') view = 'home';
+  draw();
+}
+
+async function choose(id) {
+  picked = id;
+  opened = null;
+  draw();
+  const { diff } = await call('diff', { id });
+  diffs[id] = diff;
+  draw();
+}
+
+const actions = {
+  hush: () => notice.classList.remove('on'),
+  later: () => { later = true; step = ''; draw(); },
+  enter: () => { step = ''; view = 'home'; draw(); },
+  go: ({ view: next }) => { view = next; opened = null; draw(); },
+  file: ({ path, line }) => showFile(path, line),
+  why: () => { view = 'broken'; opened = null; draw(); },
+  closefile: () => { opened = null; draw(); },
+  item: ({ id }) => choose(id),
+  cite: ({ n }) => { const s = state.run.sources[n - 1]; return showFile(s.path, s.line); },
+  check: () => call('check'),
+  stop: () => call('stop'),
+  finish: () => call('finish'),
+  again: async () => { picked = ''; diffs = {}; opened = null; await call('leave'); },
+  undo: async ({ id }) => { await call('undo', { id }); delete diffs[id]; draw(); },
+  fix: async ({ id }) => { await call('fix', { id }); await choose(id); },
+  async pick() {
+    const before = state.project;
+    await call('pick');
+    if (state.project && state.project !== before && state.project.root !== before?.root) entered();
+  },
+  kind(_, button) {
+    const form = button.closest('form');
+    const custom = form.dataset.kind === 'savant';
+    form.dataset.kind = custom ? 'custom' : 'savant';
+    $('.kind-savant', form).hidden = custom;
+    $('.kind-custom', form).hidden = !custom;
+    button.textContent = custom ? 'Use Savant' : 'Use another model instead (optional)';
+    $(`.kind-${form.dataset.kind} input`, form).focus();
+  },
+  idea(_, button) { $('#wish').value = button.textContent; $('#wish').focus(); },
+};
+
+function entered() { step = 'found'; view = 'home'; picked = ''; opened = null; diffs = {}; draw(); }
+
+const forms = {
+  name: async (data) => { await call('name', data); },
+  connect: (data, form) => (form.dataset.kind === 'custom' ? call('connect', { ...data, kind: 'custom', key: data.customKey }) : call('connect', { kind: 'savant', key: data.key })),
+  open: async (data) => { await call('open', data); await fresh(); entered(); },
+  command: async (data) => { document.activeElement.blur(); await call('command', data); },
+  run: async (data, form) => { picked = ''; diffs = {}; opened = null; await call('run', { job: form.dataset.job, wish: data.wish }); },
+};
+
+/** Waits for the next picture of the state, so a new project is on screen before we talk about it. */
+const fresh = () => new Promise((resolve) => waiting.push(resolve));
+const waiting = [];
+
+async function during(button, work) {
+  button?.setAttribute('aria-busy', 'true');
+  if (button) button.disabled = true;
+  try { await work(); } catch (error) { tell(error.message); } finally { if (button) { button.disabled = false; button.removeAttribute('aria-busy'); } }
+}
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-act]');
+  if (!button) return;
+  const slow = ['pick', 'fix', 'undo', 'finish', 'again'].includes(button.dataset.act);
+  during(slow ? button : null, async () => {
+    await actions[button.dataset.act](button.dataset, button);
+  });
+});
+document.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.target;
+  during(form.querySelector('button:not([type=button])'), () => forms[form.dataset.form](Object.fromEntries(new FormData(form)), form));
+});
+document.addEventListener('input', (event) => { if (event.target.id === 'find') paint($('.files'), drawFiles()); });
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && opened) { opened = null; draw(); } });
+
+let lastRoot;
+const events = new EventSource(`/api/events?key=${key}`);
+events.onmessage = (event) => {
+  state = JSON.parse(event.data);
+  const root = state.project?.root;
+  if (lastRoot !== undefined && root && root !== lastRoot && !step) { lastRoot = root; step = 'found'; view = 'home'; opened = null; picked = ''; diffs = {}; }
+  lastRoot = root || '';
+  draw();
+  while (waiting.length) waiting.pop()();
+};
+events.onerror = () => { if (events.readyState === EventSource.CLOSED) tell('Compressly was closed. Start it again from your terminal.'); };
+setInterval(() => { if (state && busy()) draw(); }, 1000); // keeps the clock moving
