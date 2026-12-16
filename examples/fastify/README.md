@@ -2,7 +2,7 @@
 
 [Fastify](https://github.com/fastify/fastify) is a popular web server for Node, with careful maintainers. We opened it in Compressly and asked one question:
 
-> Where do the documents and the code disagree?
+> Where do the documents and the code disagree? List every case that would mislead someone who follows the documents: wrong defaults, wrong limits, options or commands that no longer exist or behave differently, wrong names. Only list a case when both sides are in the repository, and cite both the document line and the code line.
 
 Savant read all 389 files at once, 912,865 tokens by our count. It took 15 minutes, cost $0.12 at list price, and came back with 19 disagreements. Each one quotes the document and the code.
 
