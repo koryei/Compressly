@@ -1,0 +1,33 @@
+# Does reading everything at once help?
+
+A document says one thing and the code does another. To notice, you have to see both. This test measures who notices, using the same model (Savant) in three ways.
+
+## The test
+1. Take a public project with its documents and code together: [Vite](https://github.com/vitejs/vite), about 1.7M tokens.
+2. Change facts in its documents so they no longer match the code, such as a default value or a file name. Each change is small and believable. The list is in `vite.json`, with the line of code that proves each one.
+3. Ask for every place where the documents and the code disagree.
+4. Count how many of the planted changes are reported.
+
+The facts were collected by another model using ordinary text search, so they don't favour reading everything at once. The code is never changed.
+
+## The three ways
+| Way | What each request sees |
+|---|---|
+| **Whole** | Every file in the project. Only the documents to check differ between requests. |
+| **Search** | The same documents, plus the code that a text search finds for each section of them, up to 100K tokens. |
+| **Parts** | The project cut into pieces of up to 100K tokens, one piece per request. |
+
+Whole and Search get the same documents in the same number of requests. Parts needs more requests, because the pieces have to cover the project. The model, its effort setting and the question are the same.
+
+## Rules, written before the first run
+- A planted change counts as **found** when a report quotes the changed line in the right document.
+- It counts as **proved** when the report also quotes a line from the right code file.
+- Reports about anything else are counted separately. They may be real mistakes in the project or false alarms, and we don't score them without checking each one.
+- A request that fails is tried again once. If it fails again, its documents count as missed.
+- Every result is published, whichever way wins.
+
+## Run it
+```
+node bench/run.js whole|search|parts --in <vite folder> --out result.json
+```
+It needs `SUBQ_API_KEY`. Vite has to be at the commit named in `vite.json`.
