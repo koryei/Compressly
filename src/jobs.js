@@ -126,6 +126,7 @@ export class Run {
     // Savant allows 5M tokens in flight. Staying under that leaves room for a count that was a little low.
     const atOnce = Math.min(5, Math.max(1, Math.floor(4_400_000 / tokens)));
     const problems = [];
+    const rest = [...looks];
     const read = async (look) => {
       Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
       this.set({});
@@ -137,12 +138,13 @@ export class Run {
         look.card.status = 'done';
       } catch (error) {
         if (this.stopper.signal.aborted) throw error;
-        look.card.status = 'missed';
+        // A dropped connection often works the second time, so the look goes to the back of the line once.
+        if (error.passing && !look.again) { look.again = true; look.card.status = 'waiting'; rest.push(look); return this.set({}); }
+        Object.assign(look.card, { status: 'missed', reason: error.message });
         problems.push(error);
       }
       this.set({ looked: this.state.looked + 1 });
     };
-    const rest = [...looks];
     const worker = async () => { while (rest.length && !this.stopper.signal.aborted) await read(rest.shift()); };
     const first = read(rest.shift());
     // The first look loads the project. Measured with Savant, others can reuse it a few seconds later, long before
@@ -312,7 +314,14 @@ export class Run {
 
   async ask(look, open) {
     Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
-    for await (const piece of open(look)) this.set({ phase: 'working', answer: this.state.answer + piece });
+    const answerOnce = async () => { for await (const piece of open(look)) this.set({ phase: 'working', answer: this.state.answer + piece }); };
+    await answerOnce().catch((error) => {
+      if (!error.passing || this.stopper.signal.aborted) throw error;
+      // A dropped connection often works the second time. The half answer goes, so nothing is said twice.
+      Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
+      this.set({ phase: 'reading', answer: '' });
+      return answerOnce();
+    });
     const sources = [];
     // Numbers are only given out here, so any the model wrote itself are dropped.
     const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {
