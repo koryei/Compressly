@@ -147,3 +147,14 @@ test('every look sees the whole project, and only the focus at the end differs',
   const starts = new Set(model.requests.map((request) => request.messages[1].content.split('=== TASK ===')[0]));
   assert.equal(starts.size, 1);
 });
+
+test('the same change from two looks is only tried once', async () => {
+  const { root } = await makeProject();
+  const model = await fakeModel(lines(merge));
+  const project = await openProject(root);
+  const run = new Run({ project, provider: model.provider, job: 'shrink', check: project.check, onChange() {} });
+  await run.start(); model.close();
+  assert.equal(model.requests.length, 4);
+  assert.deepEqual(run.state.changes.map((change) => change.status), ['kept']);
+  await run.close();
+});

@@ -4,6 +4,8 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
 });
 
+const WAITS = [5000, 15_000, 30_000, 60_000, 60_000]; // how long to pause before each new try
+
 const headers = (provider) => ({ 'content-type': 'application/json', ...(provider.key && { authorization: `Bearer ${provider.key}` }) });
 
 function explain(status, provider) {
@@ -47,8 +49,9 @@ export async function* stream(provider, messages, { signal, onUsage, cacheKey } 
     response = await reach(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: headers(provider), body: JSON.stringify(body), signal }, provider);
     if (response.ok) break;
     await response.body?.cancel();
-    if (attempt === 2 || !(response.status === 429 || response.status >= 500)) throw new Error(explain(response.status, provider));
-    await wait(4000 * 3 ** attempt, signal);
+    // Limits are counted per minute, so it's worth waiting a few minutes before giving up.
+    if (attempt === WAITS.length || !(response.status === 429 || response.status >= 500)) throw new Error(explain(response.status, provider));
+    await wait(WAITS[attempt] * (0.8 + Math.random() * 0.4), signal);
   }
   const decoder = new TextDecoder();
   let buffer = '';

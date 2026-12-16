@@ -67,7 +67,8 @@ export class Run {
 
   /** Runs every look, a few at a time, and puts what they find in one line to be tested. */
   async readLooks(looks, open, tokens, found) {
-    const atOnce = Math.min(5, Math.max(1, Math.floor(5_000_000 / tokens)));
+    // Savant allows 5M tokens in flight. Staying under that leaves room for a count that was a little low.
+    const atOnce = Math.min(5, Math.max(1, Math.floor(4_400_000 / tokens)));
     const problems = [];
     const read = async (look) => {
       try {
@@ -78,9 +79,15 @@ export class Run {
       }
       this.set({ looked: this.state.looked + 1 });
     };
-    await read(looks[0]); // loads the project, so the rest can reuse it
-    const rest = looks.slice(1);
-    await Promise.all(Array.from({ length: atOnce }, async () => { while (rest.length && !this.stopper.signal.aborted) await read(rest.shift()); }));
+    const rest = [...looks];
+    const worker = async () => { while (rest.length && !this.stopper.signal.aborted) await read(rest.shift()); };
+    const first = read(rest.shift());
+    // The first look loads the project. Measured with Savant, others can reuse it a few seconds later, long before
+    // the first one has finished thinking. A bigger project gets a longer head start.
+    let timer;
+    await Promise.race([first, new Promise((resolve) => { timer = setTimeout(resolve, 15_000 + tokens / 50); })]);
+    clearTimeout(timer);
+    await Promise.all([first.then(worker), ...Array.from({ length: atOnce - 1 }, worker)]);
     if (problems.length === looks.length) throw problems[0];
     if (problems.length) this.set({ missed: problems.length });
   }
@@ -88,9 +95,14 @@ export class Run {
   async shrink(looks, open, tokens) {
     let finished = false;
     let wake = () => {};
+    const seen = new Set();
     const reader = (async () => {
       try {
         await this.readLooks(looks, open, tokens, (raw) => {
+          // Looks overlap, so the same change can come back twice. Only the first one counts.
+          const same = JSON.stringify(raw.edits);
+          if (seen.has(same)) return;
+          seen.add(same);
           const change = {
             id: `c${this.state.changes.length + 1}`, status: 'waiting', reason: '', delta: 0, paths: [],
             kind: KINDS.has(raw.kind) ? raw.kind : 'simplify', title: plain(raw.title, 90) || 'Untitled change', why: plain(raw.why, 400),
