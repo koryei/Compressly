@@ -35,7 +35,11 @@ Same model, same checks: whole project in view against one part at a time. The w
 
 Protect on Compressly itself (44K to 54K tokens): one look found 2 problems ($0.03); three looks found 10 ($0.056). All were fixed.
 
-Protect on Atrui (963K tokens): 3 problems, 1 of 3 looks finished ($0.04). Ask on Atrui failed: Savant closed the connection after 30 minutes. Dropped looks and questions are now tried once more, and both runs are being repeated.
+Protect on Atrui (963K tokens, 487 files): the first run finished 1 of 3 looks and found 3 problems. With dropped looks tried again, all 3 finished and found 11 (23 min, $0.20). Checked by hand: 8 match the code, 1 is overstated (it says the ticket board gets committed, but Atrui ignores that file in git), and 2 are not fully checked yet.
+
+Ask on Atrui: the first run was cut off after 30 minutes. The second took under 7 minutes and $0.03, and listed 12 places where the documents and the code disagree, with 31 quotes that were all found in the files. Seven were also checked by hand and all 7 are right, such as a documented limit of 15 turns and $1.00 where the code uses 40 turns and $5.00.
+
+So the launch leads with Protect and Ask. Shrink comes third, with its honest number.
 
 **The comparison came out against us.** On the same Adyen project, six separate parts removed more than the whole project in view, even after Shrink learned to repeat. The repeated run lost 28 looks to dropped or refused requests, most of them in its second pass, so it is not a clean comparison. We do not claim that reading everything at once shrinks more.
 
