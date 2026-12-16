@@ -70,7 +70,11 @@ export class Workshop {
       } else {
         if (typeof edit.find !== 'string' || typeof edit.replace !== 'string' || !edit.find) throw new Error('One of its edits is incomplete.');
         const places = now.split(edit.find).length - 1;
-        if (places !== 1) throw new Error(places ? 'The text it wants to change appears more than once.' : "The text it wants to change isn't in the file.");
+        if (places !== 1) {
+          if (places) throw new Error('The text it wants to change appears more than once.');
+          const overlaps = this.files.get(edit.path)?.text.includes(edit.find);
+          throw new Error(overlaps ? 'An earlier change already reworked this code.' : "The text it wants to change isn't in the file.");
+        }
         after.set(edit.path, now.replace(edit.find, () => edit.replace));
       }
     }
@@ -91,7 +95,9 @@ export class Workshop {
     }
     await git(this.dir, ['add', '-A', '--', ...after.keys()]);
     const subject = String(change.commit || `refactor: ${change.title}`).replace(/\s+/g, ' ').slice(0, 72).trim();
-    await this.commit(subject);
+    const fallback = `refactor: ${change.title[0].toLowerCase()}${change.title.slice(1)}`.slice(0, 72).trim();
+    // Commit rules often live outside the files Savant read, so try the most common style before giving up.
+    await this.commit(subject).catch((error) => { if (subject === fallback) throw error; return this.commit(fallback); });
     return { commit: await this.head(), delta, paths: [...after.keys()] };
   }
 
