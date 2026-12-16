@@ -16,6 +16,7 @@ A small IDE for when an app is finished. Pick a project folder, press one of thr
 - A failed check is run a second time, because some projects have tests that fail at random.
 - Shrink takes several looks. Each one sees every file; only the focus differs. The first loads the project and the others reuse it.
 - No added packages.
+- Exactly three jobs, in the window and in the terminal (`compressly shrink|protect|ask`, with `--json` for agents).
 
 ## Go or no-go
 Same model, same checks: whole project in view against one part at a time. The whole view has to remove clearly more code with every test passing. Results go below.
@@ -34,5 +35,9 @@ Percentages are of code outside tests. Well kept libraries barely shrink, so the
 - [ ] Real results on a large project
 - [ ] Comparison against one part at a time
 - [x] Fix review findings
-- [ ] Owner's OK to publish the repository, then the post, the demo and the form
+- [x] Publish the repository
+- [ ] The post, the demo and the form
 - The npm name `compressly` is taken, so the package is `compressly-ide`.
+
+## Later
+A direct connection to coding agents, so they ask Compressly about the project and spend fewer tokens reading files. Measure the saving before claiming one.
