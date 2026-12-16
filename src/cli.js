@@ -62,7 +62,7 @@ export function result(run, project) {
   const pick = (item) => ({ status: item.status, title: item.title, why: item.why, files: item.paths, commit: item.status === 'kept' ? item.commit : undefined, reason: item.reason || undefined });
   if (state.job === 'ask') return { ...base, answer: state.answer, sources: state.sources };
   if (state.job === 'protect') return { ...base, problems: state.findings.map((item) => ({ severity: item.severity, ...pick(item), fixable: item.fixable, sources: item.sources })) };
-  return { ...base, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
+  return { ...base, passes: state.pass, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
 }
 
 /** Removes hidden control codes, so text from a model or a file can't take over the terminal. */
@@ -120,7 +120,8 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
         const { state } = run;
         if (state.phase === 'checking') once('checking', `First I make sure your check passes: ${check}`);
         if (state.phase === 'reading') once('reading', `I'm reading all ${count(project.files.length - state.leftOut.length, 'file')} at once, about ${count(state.tokens, 'token')}. ${provider.label} thinks before it answers, so this can take a few minutes.`);
-        if (state.looks > 1) for (const { name, status, found } of state.board) if (['done', 'missed'].includes(status)) once(`look ${name}`, `Looked at ${name}: ${status === 'missed' ? "didn't finish" : found ? `${found} found` : 'nothing'}`);
+        if (state.pass > 1 && state.phase === 'reading') once(`pass ${state.pass}`, `Pass ${state.pass}: reading the project again as it is now.`);
+        if (state.looks > 1) for (const { name, status, found } of state.board) if (['done', 'missed'].includes(status)) once(`look ${state.pass} ${name}`, `Looked at ${name}: ${status === 'missed' ? "didn't finish" : found ? `${found} found` : 'nothing'}`);
         for (const item of state.changes) if (LABEL[item.status]) once(item.id, `${LABEL[item.status].padEnd(7)} ${item.status === 'kept' ? `${item.delta > 0 ? '+' : ''}${item.delta}  ` : ''}${item.title}${item.reason ? `. ${item.reason}` : ''}`);
       },
     });
