@@ -92,9 +92,12 @@ export class CodeMap {
     new ResizeObserver(() => this.layout()).observe(canvas.parentElement);
   }
 
-  /** `sizes` holds the new line count of every file that changed. */
-  set(files, sizes = {}, touched = '') {
-    this.touched = touched;
+  /**
+   * `sizes` holds the new line count of every file that changed. `lit` holds the files to light up, and `trail`
+   * the places to connect in order, such as the files a problem passes through.
+   */
+  set(files, sizes = {}, { touched = '', lit = [], trail = [] } = {}) {
+    Object.assign(this, { touched, lit: new Set(lit), trail });
     const stamp = files.map((file) => `${file.path}:${file.lines}`).join();
     if (stamp !== this.stamp) {
       this.stamp = stamp;
@@ -170,8 +173,49 @@ export class CodeMap {
       const [bx, by] = spot(cell.place);
       const inset = (dot - size) / 2;
       const hot = cell.file === this.hot || cell.file.path === this.touched;
-      paint.fillStyle = cell.gone ? blue : hot ? ink : cell.file.test ? tones[2] : tones[cell.order % 2];
+      paint.fillStyle = cell.gone || this.lit.has(cell.file.path) && !hot ? blue : hot ? ink : cell.file.test ? tones[2] : tones[cell.order % 2];
       paint.fillRect((cell.gone ? ax : ax + (bx - ax) * slide) + inset, (cell.gone ? ay : ay + (by - ay) * slide) + inset, size, size);
+    }
+    this.drawTrail();
+  }
+
+  /** Draws small squares from one place to the next, turning one corner, with a number at every stop. */
+  drawTrail() {
+    const { paint, step, rows } = this;
+    const stops = this.trail.map(({ path, line }) => {
+      const nth = Math.floor((line - 1) / this.unit);
+      const cell = this.cells.findLast((item) => !item.gone && item.file.path === path && item.nth <= nth);
+      return cell && { x: Math.floor(cell.place / rows), y: cell.place % rows };
+    }).filter(Boolean);
+    if (!stops.length) return;
+    const dot = Math.max(2, Math.round(step / 2));
+    const at = (cell) => cell * step + (step - dot) / 2;
+    paint.fillStyle = css('--ink');
+    for (let i = 1; i < stops.length; i++) {
+      let { x, y } = stops[i - 1];
+      const end = stops[i];
+      while (x !== end.x || y !== end.y) {
+        if (x !== end.x) x += Math.sign(end.x - x); else y += Math.sign(end.y - y);
+        paint.fillRect(at(x), at(y), dot, dot);
+      }
+    }
+    // Stops in nearly the same place share one label, so the numbers never cover each other.
+    const labels = [];
+    stops.forEach((stop, i) => {
+      const near = labels.find((label) => Math.abs(label.x - stop.x) * step < 22 && Math.abs(label.y - stop.y) * step < 18);
+      if (near) near.text.push(i + 1); else labels.push({ ...stop, text: [i + 1] });
+    });
+    paint.font = '600 12px Hanken, sans-serif';
+    paint.textBaseline = 'middle';
+    for (const { x, y, text } of labels) {
+      const words = text.length > 2 ? `${text[0]}-${text.at(-1)}` : text.join(', ');
+      const width = paint.measureText(words).width + 10;
+      const left = Math.min(Math.max(0, x * step + step / 2 - width / 2), this.canvas.clientWidth - width);
+      const top = Math.min(Math.max(0, y * step + step / 2 - 9), rows * step - 18);
+      paint.fillStyle = css('--ink');
+      paint.fillRect(left, top, width, 18);
+      paint.fillStyle = css('--ground');
+      paint.fillText(words, left + 5, top + 10);
     }
   }
 }
