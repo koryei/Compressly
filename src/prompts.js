@@ -75,11 +75,12 @@ List every file the problem passes through in "sources", in order. "edits" is th
 ${EDITS}
 If you find nothing real, return nothing.`,
   ask: `Answer the question below using the whole repository, code and documents together. Start with the answer. Use short paragraphs and plain words.
-After each claim about the project, cite it as [[path::one exact line copied from that file]]. Never cite what you did not see. If the repository doesn't answer it, say so.`,
+After each claim about the project, cite it as [[path::one exact line copied from that file]]. If that line appears more than once in the file, copy the line above it too, so it's clear which one you mean. Never cite what you did not see. If the repository doesn't answer it, say so.`,
   deep: `Answer the question below for one part of the repository, using everything you know about the rest of it. Others are looking at the other parts, so be complete about yours and don't describe the whole.
 
 Return one JSON object per line, nothing else, no code fences. Most important first. Each line is one separate point that answers the question:
 {"point":"one to three plain sentences that make sense on their own","sources":[{"path":"src/a.js","quote":"one exact line copied from that file"}]}
+If a quoted line appears more than once in its file, copy the line above it too, with \\n between them.
 Every point needs at least one source, and a point that compares two places needs a source from each. If your part adds nothing to the answer, return nothing.`,
 };
 

@@ -270,18 +270,26 @@ export class Run {
     await this.tryBatch(second, first.every(({ change }) => change.status === 'kept'));
   }
 
-  /** Keeps only sources whose quote really is in the file, and finds the true line number itself. */
+  /**
+   * Keeps only sources whose quote really is in the file, and finds the true line number itself. A quote can hold
+   * the lines just above it, which tells two equal lines apart. The last line is the one that is shown.
+   */
   verify(source) {
     const file = this.project.files.find((item) => item.path === source?.path);
-    const quote = String(source?.quote || '').trim();
-    if (!file || quote.length < 3) return null;
-    const lines = redact(file.text).clean.split('\n');
-    // The whole line is the best match, then a piece of one, then the same words with different spacing.
     const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
-    const small = squeeze(quote);
-    const at = [(line) => line.trim() === quote, (line) => line.includes(quote), (line) => squeeze(line).includes(small)]
-      .reduce((found, fits) => (found < 0 ? lines.findIndex(fits) : found), -1);
-    return at < 0 ? null : { path: file.path, line: at + 1, quote: lines[at].trim().slice(0, 240) };
+    const wanted = String(source?.quote || '').split('\n').map(squeeze).filter(Boolean);
+    const last = wanted.at(-1);
+    if (!file || !last || last.length < 3) return null;
+    const lines = redact(file.text).clean.split('\n');
+    const short = lines.map(squeeze);
+    const written = short.flatMap((line, i) => (line ? [i] : [])); // empty lines never count
+    const follows = (n) => wanted.slice(0, -1).every((line, i) => short[written[n - wanted.length + 1 + i]]?.includes(line));
+    // A whole line is a better match than a piece of one.
+    const places = (fits) => written.filter((at, n) => fits(short[at]) && follows(n));
+    const whole = places((line) => line === last);
+    const found = whole.length ? whole : places((line) => line.includes(last));
+    if (!found.length) return null;
+    return { path: file.path, line: found[0] + 1, quote: lines[found[0]].trim().slice(0, 240), ...(found.length > 1 && { places: found.length }) };
   }
 
   async protect(looks, open, tokens) {

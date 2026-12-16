@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openProject } from '../src/repo.js';
 import { Run } from '../src/jobs.js';
-import { makeProject, fakeModel, lines } from './helpers.js';
+import { makeProject, fakeModel, lines, SAMPLE } from './helpers.js';
 
 process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
 
-async function ask(answer, options = {}) {
-  const { root } = await makeProject();
+async function ask(answer, { files, ...options } = {}) {
+  const { root } = await makeProject(files);
   const model = await fakeModel(answer);
   const run = new Run({ project: await openProject(root), provider: model.provider, job: 'ask', wish: 'How do totals work?', onChange() {}, ...options });
   await run.start();
@@ -24,6 +24,11 @@ test('a quote is found by its whole line first, and by its words when the spacin
   assert.equal(state.sources[1].line, 6);
   assert.deepEqual([state.cited, state.verified], [4, 2]); // a lone bracket is too short to prove anything
   assert.match(state.answer, /d {2}\[source not found\]$/);
+});
+
+test('the line above tells two equal lines apart', async () => {
+  const twice = await ask('A [[src/notes.md::Same line.]] b [[src/notes.md::Second.\nSame line.]]', { files: { ...SAMPLE, 'src/notes.md': 'First.\nSame line.\n\nSecond.\n\nSame line.\n' } });
+  assert.deepEqual(twice.state.sources.map((source) => [source.line, source.places]), [[2, 2], [6, undefined]]);
 });
 
 test('source numbers stay next to the claim they prove', async () => {
