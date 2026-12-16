@@ -37,6 +37,8 @@ export async function fakeModel(answer) {
     if (req.url.endsWith('/models')) return res.end('{"data":[]}');
     requests.push(JSON.parse(body));
     const text = typeof answer === 'function' ? answer(requests.at(-1)) : answer;
+    // A script can also ask for a provider that fails, to see what a run keeps when an answer never arrives.
+    if (text && typeof text === 'object') { res.writeHead(text.status || 402); res.end('{"error":"nothing"}'); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (event) => res.write(`data: ${JSON.stringify(event)}\n\n`);
     for (let i = 0; i < text.length; i += 37) send({ choices: [{ delta: { content: text.slice(i, i + 37) } }] });
