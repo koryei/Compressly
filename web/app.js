@@ -281,7 +281,7 @@ function drawFile() {
   return `<header><h2>${esc(opened.path)}</h2><button class="plain" data-act="closefile" aria-label="Close file">${icon('close')}</button></header><div class="code" tabindex="0">${opened.text.split('\n').map((row, i) => `<div class="${opened.line === i + 1 ? 'here' : ''}"><i>${i + 1}</i><span>${esc(row) || ' '}</span></div>`).join('')}</div>`;
 }
 
-const sourceButton = (s, label = '') => `<button class="source" data-act="file" data-path="${esc(s.path)}" data-line="${s.line}">${label}<b>${esc(s.path)}</b><small>line ${s.line}</small><code>${esc(s.quote)}</code></button>`;
+const sourceButton = (s, label = '') => `<button class="source" data-act="file" data-path="${esc(s.path)}" data-line="${s.line}">${label}<b>${esc(s.path)}</b><small>line ${s.line}${s.places ? `, first of ${s.places} like it` : ''}</small><code>${esc(s.quote)}</code></button>`;
 
 function drawDetail(run) {
   if (opened) return drawFile();
