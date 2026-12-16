@@ -60,9 +60,9 @@ Because you can see everything at once, look first for what nobody sees one file
 Never squeeze code by shortening names, joining lines, or deleting comments, error handling or input checks. Shorter must also be easier to read.
 
 Return one JSON object per line, nothing else, no code fences. Most valuable first. Each line is one change that works by itself after the lines above it:
-{"kind":"duplicate","title":"short plain sentence, at most 60 characters","why":"one or two plain sentences with the evidence","commit":"commit subject that follows the house rules","edits":[...]}
+{"kind":"duplicate","title":"short plain sentence, at most 60 characters","why":"one or two plain sentences with the evidence","commit":"commit subject that follows the house rules, or type: subject if they don't say","edits":[...]}
 ${EDITS}
-If nothing is worth changing, return nothing.`,
+Be thorough: list every change worth making, not only the best few, and keep going until you run out. Each change must remove more lines than it adds. If nothing is worth changing, return nothing.`,
   protect: `Find what could hurt the people who run or use this project. Follow data across files, from where it enters to where it does damage.
 Look for ways in (missing permission checks, injection, unsafe file paths, unsafe web requests), leaks (private data in logs, replies or errors), and losses (races, missing limits, data that can be destroyed). Skip style opinions, and skip anything you can't point to in the code.
 
@@ -75,10 +75,42 @@ If you find nothing real, return nothing.`,
 After each claim about the project, cite it as [[path::one exact line copied from that file]]. Never cite what you did not see. If the repository doesn't answer it, say so.`,
 };
 
-export function buildMessages(packed, job, wish) {
+const ZONE_LINES = 5000;
+const MAX_ZONES = 14;
+
+/**
+ * Splits Shrink into several looks at the same project. Every look still sees every file; only its focus differs.
+ * The first look loads the project, and the others reuse what was already read.
+ */
+export function planLooks(files, job) {
+  if (job !== 'shrink') return [{ name: '', focus: '' }];
+  const looks = [
+    { name: 'repeated code', focus: 'Only "duplicate" changes, anywhere in the project. Compare files far apart from each other, and code that does the same job under different names.' },
+    { name: 'unused code', focus: 'Only "unused" changes, anywhere in the project. For each one, make sure no other file, test, config, document or public export reaches it, including by name in a string.' },
+    { name: 'slow code', focus: 'Only "slow" changes, anywhere in the project, where the same work is done again and again.' },
+  ];
+  const code = files.filter((file) => file.code && !file.test);
+  const size = Math.max(ZONE_LINES, code.reduce((sum, file) => sum + file.lines, 0) / MAX_ZONES);
+  let zone = [];
+  let lines = 0;
+  const close = () => {
+    if (!zone.length) return;
+    const first = zone[0].path;
+    looks.push({ name: zone.length === 1 ? first : `${first} and ${zone.length - 1} more`, focus: `Changes of any kind in these files, using what you know about the rest of the project:\n${zone.map((file) => file.path).join('\n')}` });
+    zone = []; lines = 0;
+  };
+  for (const file of code) {
+    zone.push(file); lines += file.lines;
+    if (lines >= size) close();
+  }
+  close();
+  return looks;
+}
+
+export function buildMessages(packed, job, wish, focus = '') {
   const extra = wish ? `\n\n${job === 'ask' ? 'QUESTION' : 'WHAT THE PERSON WANTS YOU TO FOCUS ON'}:\n${wish}` : '';
   return [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `${packed.text}\n\n=== TASK ===\n${TASKS[job]}${extra}` },
+    { role: 'user', content: `${packed.text}\n\n=== TASK ===\n${TASKS[job]}${focus && `\n\nYOUR FOCUS THIS TIME:\n${focus}`}${extra}` },
   ];
 }

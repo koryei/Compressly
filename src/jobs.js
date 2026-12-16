@@ -1,7 +1,7 @@
 // Runs the three jobs: Shrink, Protect and Ask.
 import { git } from './shell.js';
 import { Workshop } from './workshop.js';
-import { pack, buildMessages } from './prompts.js';
+import { pack, buildMessages, planLooks } from './prompts.js';
 import { stream, jsonLines, costOf } from './model.js';
 import { redact } from './guard.js';
 
@@ -14,12 +14,19 @@ export class Run {
   constructor({ project, provider, job, wish, check, onChange }) {
     Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, notify: onChange });
     this.stopper = new AbortController();
-    this.state = { job, wish: this.wish, phase: 'packing', tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    this.state = { job, wish: this.wish, phase: 'packing', tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, missed: 0, looks: 1, looked: 0, shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
   }
 
   set(patch) { Object.assign(this.state, patch); this.notify(); }
+  count(usage) {
+    const sum = this.state.usage || { prompt_tokens: 0, completion_tokens: 0, prompt_tokens_details: { cached_tokens: 0 } };
+    sum.prompt_tokens += usage.prompt_tokens || 0;
+    sum.completion_tokens += usage.completion_tokens || 0;
+    sum.prompt_tokens_details.cached_tokens += usage.prompt_tokens_details?.cached_tokens || 0;
+    this.set({ usage: sum, cost: costOf(sum, this.provider.price) });
+  }
   stop() { this.stopper.abort(new Error('Stopped.')); }
   alone(work) { const next = this.lock.then(work); this.lock = next.catch(() => {}); return next; }
 
@@ -28,12 +35,11 @@ export class Run {
       const packed = pack(this.project.files, this.provider.contextTokens);
       this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
       if (this.job === 'shrink') await this.prepare();
-      this.set({ phase: 'reading' });
-      const pieces = stream(this.provider, buildMessages(packed, this.job, this.wish), {
-        signal: this.stopper.signal,
-        onUsage: (usage) => this.set({ usage, cost: costOf(usage, this.provider.price) }),
-      });
-      await this[this.job](pieces);
+      const looks = planLooks(this.project.files, this.job);
+      this.set({ phase: 'reading', looks: looks.length, looked: 0 });
+      const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, look.focus), { signal: this.stopper.signal, onUsage: (usage) => this.count(usage) });
+      if (this.job === 'shrink') await this.shrink(looks, open, packed.tokens);
+      else await this[this.job](open(looks[0]));
       this.set({ phase: 'done' });
     } catch (error) {
       const stopped = this.stopper.signal.aborted;
@@ -59,12 +65,32 @@ export class Run {
     this.set({ branch: shop.branch, shaky: Boolean(result.shaky) });
   }
 
-  async shrink(pieces) {
+  /** Runs every look, a few at a time, and puts what they find in one line to be tested. */
+  async readLooks(looks, open, tokens, found) {
+    const atOnce = Math.min(5, Math.max(1, Math.floor(5_000_000 / tokens)));
+    const problems = [];
+    const read = async (look) => {
+      try {
+        for await (const raw of jsonLines(open(look), () => this.set({ unreadable: this.state.unreadable + 1 }))) found(raw);
+      } catch (error) {
+        if (this.stopper.signal.aborted) throw error;
+        problems.push(error);
+      }
+      this.set({ looked: this.state.looked + 1 });
+    };
+    await read(looks[0]); // loads the project, so the rest can reuse it
+    const rest = looks.slice(1);
+    await Promise.all(Array.from({ length: atOnce }, async () => { while (rest.length && !this.stopper.signal.aborted) await read(rest.shift()); }));
+    if (problems.length === looks.length) throw problems[0];
+    if (problems.length) this.set({ missed: problems.length });
+  }
+
+  async shrink(looks, open, tokens) {
     let finished = false;
     let wake = () => {};
     const reader = (async () => {
       try {
-        for await (const raw of jsonLines(pieces, () => this.set({ unreadable: this.state.unreadable + 1 }))) {
+        await this.readLooks(looks, open, tokens, (raw) => {
           const change = {
             id: `c${this.state.changes.length + 1}`, status: 'waiting', reason: '', delta: 0, paths: [],
             kind: KINDS.has(raw.kind) ? raw.kind : 'simplify', title: plain(raw.title, 90) || 'Untitled change', why: plain(raw.why, 400),
@@ -73,7 +99,7 @@ export class Run {
           this.state.changes.push(change);
           this.set({ phase: 'working' });
           wake();
-        }
+        });
       } finally { finished = true; wake(); }
     })();
     reader.catch(() => {}); // reported below, after finished work is safely saved

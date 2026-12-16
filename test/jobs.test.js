@@ -18,7 +18,9 @@ async function go(job, answer, { wish, files, staged = {} } = {}) {
   const { root, git } = await makeProject(files);
   // Added to git but never committed, so a fake key in a test can't trip anyone's secret scanner.
   for (const [path, text] of Object.entries(staged)) { writeFileSync(join(root, path), text); git('add', path); }
-  const model = await fakeModel(answer);
+  // Shrink looks several times. The stand-in only answers the first look, so each change appears once.
+  let asked = 0;
+  const model = await fakeModel(() => (asked++ ? '' : answer));
   const project = await openProject(root);
   const run = new Run({ project, provider: model.provider, job, wish, check: project.check, onChange() {} });
   await run.start();
@@ -127,4 +129,12 @@ test('a check that fails at random is run again before a change is blamed', asyn
   assert.equal(result.ok, true);
   assert.equal(result.shaky, true);
   assert.equal((await runCheck(tmpdir(), 'exit 1')).ok, false);
+});
+
+test('every look sees the whole project, and only the focus at the end differs', async () => {
+  const { model, state } = await go('shrink', lines(merge));
+  assert.equal(model.requests.length, 4);
+  assert.equal(state.looked, 4);
+  const starts = new Set(model.requests.map((request) => request.messages[1].content.split('=== TASK ===')[0]));
+  assert.equal(starts.size, 1);
 });
