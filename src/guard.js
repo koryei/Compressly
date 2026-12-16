@@ -19,19 +19,29 @@ export function redact(text) {
   let clean = text;
   for (const [kind, pattern] of SECRETS) {
     for (const match of text.matchAll(pattern)) found.push({ kind, line: text.slice(0, match.index).split('\n').length });
-    clean = clean.replace(pattern, `[REDACTED ${kind}]`);
+    // Keeps the same number of lines, so line numbers still point to the right place.
+    clean = clean.replace(pattern, (match) => `[REDACTED ${kind}]${'\n'.repeat(match.split('\n').length - 1)}`);
   }
+  const named = /((?:secret|password|passwd|token|api[_-]?key|access[_-]?key)[\w-]*["']?\s*[:=]\s*["'])([A-Za-z0-9+/=_-]{20,})(?=["'])/gi;
+  const random = (value) => /\d/.test(value) && /[a-z]/.test(value) && (/[A-Z]/.test(value) || /^[0-9a-f]{32,}$/.test(value));
+  for (const match of clean.matchAll(named)) if (random(match[2])) found.push({ kind: 'secret value', line: clean.slice(0, match.index).split('\n').length });
+  clean = clean.replace(named, (all, start, value) => (random(value) ? `${start}[REDACTED secret value]` : all));
   return { clean, found };
 }
 
 // Things a cleanup has no reason to add: running programs, running text as code, or reaching the network.
 const RISKY = [
-  ['runs another program', /child_process|\bsubprocess\b|os\.system|\bpopen\b|Runtime\.getRuntime|exec\.Command|\bspawn(?:Sync)?\s*\(|\bexec(?:Sync|File)?\s*\(/],
-  ['runs text as code', /\beval\s*\(|new Function\s*\(|\b__import__\s*\(|pickle\.loads|vm\.runIn/],
-  ['reaches the network', /https?:\/\/|\bfetch\s*\(|XMLHttpRequest|WebSocket|urllib|\brequests\.|net\.(?:connect|Dial)|http\.(?:Get|Post|request)/],
+  ['runs another program', /child_process|worker_threads|\bsubprocess\b|os\.system|\bpopen\b|Runtime\.getRuntime|ProcessBuilder|exec\.Command|\b(?:spawn(?:Sync)?|fork|exec(?:Sync|File|FileSync)?)\s*\(/],
+  ['runs text as code', /\beval\s*\(|new Function\s*\(|\b__import__\s*\(|import_module\s*\(|pickle\.loads|vm\.runIn/],
+  ['reaches the network', /https?:\/\/|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|urllib|\brequests\.|new\s+(?:net\.)?Socket|net\.(?:connect|createConnection|Dial)|http\.(?:Get|Post|request)/],
 ];
+// Loading one of these is fine if the touched files already did, since sharing code may move the import.
+const NETWORK_MODULES = /['"](?:node:)?(?:https?|http2|net|dgram|dns|tls)(?:\/[\w/]+)?['"]|\bimport\s+(?:socket|http\.client|requests|httpx|aiohttp)\b|\bfrom\s+(?:socket|http\.client|requests|httpx|aiohttp)\b/;
+// Some languages keep tests inside ordinary source files, so count them as well as protecting test files.
+const TEST_MARK = /#\[(?:\w+::)?test\b|#\[cfg\(test\)\]|\bdef test_|^\s*(?:it|test|describe)(?:\.\w+)?\s*\(/m;
 
-export const PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)\/|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|setup\.py|pyproject\.toml|Cargo\.toml|go\.mod)$/;
+// Build, automation and test settings. Changing one could switch off the check that judges every change.
+export const PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)\/|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|Rakefile|Gemfile|setup\.(py|cfg)|pyproject\.toml|pytest\.ini|tox\.ini|Cargo\.toml|build\.rs|go\.(mod|work)|pom\.xml|build\.gradle(\.kts)?|requirements[^/]*\.txt|[jt]sconfig[^/]*\.json|\.mocharc[^/]*|\.babelrc[^/]*|karma\.conf\.[cm]?[jt]s|[^/]+\.config\.([cm]?[jt]s|json)|(jest|vitest)[.-]setup\.[cm]?[jt]sx?)$/i;
 
 export function checkPath(root, path) {
   if (typeof path !== 'string' || !path || !inside(root, path) || path.startsWith('/')) return 'It points outside the project.';
@@ -44,7 +54,9 @@ export function checkPath(root, path) {
 
 /** Compares a file before and after, and names any new power the change would give it. */
 export function checkAdded(before, after) {
-  const count = (text, pattern) => (text.match(new RegExp(pattern, 'g')) || []).length;
+  const count = (text, pattern) => (text.match(new RegExp(pattern, pattern.flags + 'g')) || []).length;
   const hit = RISKY.find(([, pattern]) => count(after, pattern) > count(before, pattern));
-  return hit ? `It adds code that ${hit[0]}.` : '';
+  if (hit) return `It adds code that ${hit[0]}.`;
+  if (NETWORK_MODULES.test(after) && !NETWORK_MODULES.test(before)) return 'It adds code that reaches the network.';
+  return count(after, TEST_MARK) < count(before, TEST_MARK) ? 'It removes tests that are meant to judge it.' : '';
 }
