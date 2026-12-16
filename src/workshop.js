@@ -83,7 +83,7 @@ export class Workshop {
     if (added) throw new Error(added);
     const total = (side) => [...side.values()].reduce((sum, text) => sum + countLines(text || ''), 0);
     const delta = total(after) - total(before);
-    if (mustShrink && delta >= (change.kind === 'slow' ? 12 : 0)) throw new Error("It doesn't make the code smaller.");
+    if (mustShrink && delta >= (change.kind === 'slow' ? 11 : 0)) throw new Error("It doesn't make the code smaller.");
     if ([...after].every(([path, text]) => text === before.get(path))) throw new Error("It doesn't change anything.");
 
     for (const [path, text] of after) {
@@ -108,8 +108,6 @@ export class Workshop {
       throw new Error(`Your commit rules refused it: ${said}`);
     });
   }
-
-  async diff(commit) { return git(this.dir, ['show', '--format=', '--no-color', '--no-ext-diff', '-U3', commit]); }
 
   async undo(commit) {
     const subject = (await git(this.dir, ['log', '-1', '--format=%s', commit])).trim();

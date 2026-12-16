@@ -94,7 +94,7 @@ export async function startServer({ port = 0, version }) {
       app.status = { state: 'checking' };
       runCheck(project.root, command()).then((result) => {
         if (app.project !== project) return;
-        app.status = { state: result.ok ? 'working' : 'broken', shaky: Boolean(result.shaky), output: result.ok ? '' : result.output.slice(-4000) };
+        app.status = { state: result.ok ? 'working' : 'broken', shaky: Boolean(result.shaky), output: result.ok ? '' : redact(result.output.slice(-4000)).clean };
         changed();
       });
     },
@@ -113,7 +113,7 @@ export async function startServer({ port = 0, version }) {
     async undo({ id }) { await needRun().undo(id); },
     async fix({ id }) { await needRun().fix(id); },
     async finish() { await needRun().finish(); app.project = { ...app.project, branch: app.run.state.branch }; },
-    async leave() { needIdle(); await app.run?.close(); app.run = null; },
+    async leave() { needIdle(); const branch = await app.run?.close(); app.run = null; return { branch }; },
     async diff({ id }) { return { diff: await needRun().diff(id) }; },
     async file({ path }) {
       needProject();

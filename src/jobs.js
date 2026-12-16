@@ -59,7 +59,7 @@ export class Run {
       await shop.close();
       if (result.reason === 'stopped') throw new Error('Stopped.');
       const why = result.reason === 'timeout' ? 'took longer than 10 minutes' : "doesn't pass yet, even before any change";
-      throw Object.assign(new Error(`${this.command} ${why}. Fix that first, so a passing check means something.\n\n${result.output.slice(-1500)}`));
+      throw Object.assign(new Error(`${this.command} ${why}. Fix that first, so a passing check means something.\n\n${redact(result.output.slice(-1500)).clean}`));
     }
     this.shop = shop;
     this.set({ branch: shop.branch, shaky: Boolean(result.shaky) });
@@ -139,7 +139,7 @@ export class Run {
     this.set({ sizes: await this.shop.sizes() });
     if (result.reason === 'stopped' || applied.length === 1) {
       const reason = result.reason === 'stopped' ? 'You stopped before it was checked.' : result.reason === 'timeout' ? 'The check took too long with it.' : 'The check failed with it, so it was undone.';
-      for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: result.output.slice(-3000) });
+      for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: redact(result.output.slice(-3000)).clean });
       return this.set({});
     }
     const middle = Math.ceil(applied.length / 2);
@@ -183,6 +183,7 @@ export class Run {
   async fix(id) {
     const finding = this.state.findings.find((item) => item.id === id);
     if (!finding?.fixable || !['open', 'rejected', 'undone'].includes(finding.status)) throw new Error("That one can't be fixed automatically.");
+    if (this.state.phase === 'opened') throw new Error('The result is already open in your folder. Run Protect again to fix more.');
     if (this.stopper.signal.aborted) this.stopper = new AbortController();
     finding.status = 'checking';
     this.set({});
@@ -198,7 +199,8 @@ export class Run {
   async ask(pieces) {
     for await (const piece of pieces) this.set({ phase: 'working', answer: this.state.answer + piece });
     const sources = [];
-    const answer = this.state.answer.replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {
+    // Numbers are only given out here, so any the model wrote itself are dropped.
+    const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {
       const found = this.verify({ path: path.trim(), quote });
       if (!found) { this.state.unreadable++; return ' [source not found]'; }
       const at = sources.findIndex((item) => item.path === found.path && item.line === found.line);
@@ -211,12 +213,15 @@ export class Run {
 
   async diff(id) {
     const item = this.item(id);
-    if (item?.status === 'kept' || item?.status === 'checking' && item.commit) return this.shop.diff(item.commit).catch(() => '');
-    return '';
+    if (!item?.commit || !['kept', 'checking'].includes(item.status)) return '';
+    // Read from the project itself, because the separate copy is gone once the result is opened.
+    const text = await git(this.project.root, ['show', '--format=', '--no-color', '--no-ext-diff', '-U3', item.commit]).catch(() => '');
+    return redact(text).clean;
   }
 
   async undo(id) {
     const item = this.item(id);
+    if (!this.shop) throw new Error('The result is already open in your folder. Use git revert to undo one change.');
     if (item?.status !== 'kept' || this.state.phase === 'working' && this.job === 'shrink') throw new Error('Wait for the current run to finish, then undo it.');
     await this.alone(async () => {
       const start = await this.shop.head();
@@ -242,8 +247,9 @@ export class Run {
   async close() {
     this.stop();
     await this.lock;
-    if (this.shop) await this.shop.close();
+    const kept = this.shop ? await this.shop.close() : false;
     this.shop = null;
+    return kept ? this.state.branch : ''; // where any kept work still lives
   }
 
   /** What the screen needs, without the raw edits. */
