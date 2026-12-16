@@ -11,8 +11,18 @@ export function git(cwd, args, { timeout = 60_000 } = {}) {
   });
 }
 
-/** Runs the project's check command, such as its tests. Never throws: a failed check is a normal answer. */
-export function runCheck(cwd, command, { timeout = 10 * 60_000, signal } = {}) {
+/**
+ * Runs the project's check command, such as its tests. Never throws: a failed check is a normal answer.
+ * Some projects have tests that fail at random, so a failure is only believed if it happens twice in a row.
+ */
+export async function runCheck(cwd, command, options = {}) {
+  const first = await runOnce(cwd, command, options);
+  if (first.ok || first.reason) return first;
+  const second = await runOnce(cwd, command, options);
+  return { ...second, shaky: second.ok };
+}
+
+function runOnce(cwd, command, { timeout = 10 * 60_000, signal } = {}) {
   return new Promise((resolve) => {
     const started = performance.now();
     const env = { ...process.env, CI: '1', NO_COLOR: '1' };

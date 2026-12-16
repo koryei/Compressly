@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openProject } from '../src/repo.js';
 import { Run } from '../src/jobs.js';
+import { runCheck } from '../src/shell.js';
 import { makeProject, fakeModel, lines, SAMPLE } from './helpers.js';
 
 process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
@@ -118,4 +119,12 @@ test("a project's own commit rules can refuse a change", async () => {
   assert.equal(run.state.changes[0].status, 'rejected');
   assert.match(run.state.changes[0].reason, /subject not allowed/);
   await run.close();
+});
+
+test('a check that fails at random is run again before a change is blamed', async () => {
+  const flag = join(mkdtempSync(join(tmpdir(), 'flaky-')), 'seen');
+  const result = await runCheck(tmpdir(), `test -e "${flag}" || { touch "${flag}"; exit 1; }`);
+  assert.equal(result.ok, true);
+  assert.equal(result.shaky, true);
+  assert.equal((await runCheck(tmpdir(), 'exit 1')).ok, false);
 });

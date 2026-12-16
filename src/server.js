@@ -94,7 +94,7 @@ export async function startServer({ port = 0, version }) {
       app.status = { state: 'checking' };
       runCheck(project.root, command()).then((result) => {
         if (app.project !== project) return;
-        app.status = { state: result.ok ? 'working' : 'broken', ms: result.ms, output: result.ok ? '' : result.output.slice(-4000) };
+        app.status = { state: result.ok ? 'working' : 'broken', shaky: Boolean(result.shaky), output: result.ok ? '' : result.output.slice(-4000) };
         changed();
       });
     },

@@ -14,7 +14,7 @@ export class Run {
   constructor({ project, provider, job, wish, check, onChange }) {
     Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, notify: onChange });
     this.stopper = new AbortController();
-    this.state = { job, wish: this.wish, phase: 'packing', tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    this.state = { job, wish: this.wish, phase: 'packing', tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
   }
@@ -56,7 +56,7 @@ export class Run {
       throw Object.assign(new Error(`${this.command} ${why}. Fix that first, so a passing check means something.\n\n${result.output.slice(-1500)}`));
     }
     this.shop = shop;
-    this.set({ branch: shop.branch, checkMs: result.ms });
+    this.set({ branch: shop.branch, shaky: Boolean(result.shaky) });
   }
 
   async shrink(pieces) {
@@ -104,6 +104,7 @@ export class Run {
     if (!applied.length) return this.set({});
     this.set({ sizes: await this.shop.sizes() });
     const result = await this.shop.check(this.command, this.stopper.signal);
+    if (result.shaky) this.state.shaky = true;
     if (result.ok) {
       for (const { change } of applied) change.status = 'kept';
       return this.set({});
