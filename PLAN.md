@@ -29,6 +29,11 @@ Same model, same checks: whole project in view against one part at a time. The w
 | Dec 15 | commander.js | 251K | one look | 55 (0.7%) | 4 kept; 734 s, $0.05 |
 | Dec 15 | sqlglot | 2.2M | one look | 27 (0.03%) | 4 kept, 1 blocked; 827 s, $0.24 |
 | Dec 15 | Atrui | 963K | 15 looks, 9 lost to rate limits | 177 (0.3%) | 29 kept, 1 undone, 2 blocked; all tests pass; 39 min, $0.25. Too incomplete to compare |
+| Dec 15 | Adyen API packages | 1.08M | whole project, copies counted first | 1,342 (2.07%) | 45 kept, 1 undone, 26 blocked (17 because the edit did not match the file); 35 min, $0.50 |
+
+Protect on Compressly itself (44K to 54K tokens): one look found 2 problems ($0.03); three looks found 10 ($0.056). All were fixed.
+
+The comparison with one part at a time is still running on the same Adyen project. After two of six parts, working in parts had already removed 1,782 lines, more than the whole view's 1,342. So we do not claim that reading everything at once shrinks more.
 
 Percentages are of code outside tests. Well kept libraries barely shrink, so the fair test is an app that was built quickly. These runs were made before the safety fixes of Dec 15.
 
