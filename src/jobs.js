@@ -5,6 +5,7 @@ import { pack, buildMessages, planLooks } from './prompts.js';
 import { stream, jsonLines, costOf } from './model.js';
 import { redact } from './guard.js';
 import { readProject } from './repo.js';
+import { secondOpinion, excerpt } from './second.js';
 
 export const JOBS = ['shrink', 'protect', 'ask'];
 const KINDS = new Set(['duplicate', 'unused', 'simplify', 'slow']);
@@ -26,7 +27,7 @@ export class Run {
     // looks, looked and missed count every look of every pass: how many were planned, how many ran to their end
     // (whether or not an answer arrived), and how many of those were lost. They only grow, so the numbers stay
     // true when Shrink reads the project again.
-    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], cited: 0, verified: 0, deep: this.deep, earlier: this.earlier, sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], cited: 0, verified: 0, judged: 0, proved: 0, deep: this.deep, earlier: this.earlier, sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
     this.seen = new Set(); // edits already tried, so no pass offers the same change twice
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
@@ -54,6 +55,7 @@ export class Run {
         if (this.job === 'protect') await this.protect(looks, open, tokens);
         else if (this.deep) await this.askDeep(looks, open, tokens);
         else await this.ask(looks[0], open);
+        if (this.job === 'ask') await this.doubt();
       }
       // Stopping only ends Shrink quietly, and a stopped run must not report itself as finished.
       this.set({ phase: this.stopper.signal.aborted ? 'stopped' : 'done' });
@@ -388,6 +390,23 @@ export class Run {
       return `[[${at < 0 ? sources.push(found) : at + 1}]]`;
     }).replace(/[ \t]*\n[ \t]*(?=\[\[\d+\]\])/g, ' '); // numbers stay on the line of the claim they prove
     this.set({ answer, sources, cited, verified });
+  }
+
+  /** Asks for a second opinion on every point that has quotes, and says so next to the ones that aren't proved. */
+  async doubt() {
+    const rows = this.state.answer.split('\n');
+    const texts = new Map();
+    const textOf = (path) => { if (!texts.has(path)) texts.set(path, redact(this.project.files.find((file) => file.path === path).text).clean); return texts.get(path); };
+    const points = rows.flatMap((row, at) => {
+      const numbers = [...new Set([...row.matchAll(/\[\[(\d+)\]\]/g)].map((match) => Number(match[1])))];
+      if (!numbers.length) return [];
+      return [{ at, statement: row.replace(/ ?\[\[\d+\]\]/g, '').replace(/^\s*([-*]|\d+\.)\s+/, ''), excerpts: numbers.map((n) => this.state.sources[n - 1]).map(({ path, line }) => excerpt(path, textOf(path), line)) }];
+    });
+    const chances = await secondOpinion(this.provider, points, this.stopper.signal);
+    if (this.stopper.signal.aborted) return;
+    chances.forEach((chance, i) => { if (chance !== null && chance < 0.5) rows[points[i].at] += " (Check this one yourself: its quotes don't prove it alone.)"; });
+    const judged = chances.filter((chance) => chance !== null);
+    this.set({ answer: rows.join('\n'), judged: judged.length, proved: judged.filter((chance) => chance >= 0.5).length });
   }
 
   item(id) { return [...this.state.changes, ...this.state.findings].find((entry) => entry.id === id); }
