@@ -234,8 +234,11 @@ function runHead(run) {
 
 function drawList(run) {
   if (run.job === 'shrink') {
-    if (!run.changes.length) return `<p class="quiet">${busy() ? 'Changes appear here one by one as they are found.' : run.phase === 'done' ? 'Nothing worth removing. Your code is already tight.' : 'No changes were made.'}</p>`;
-    return run.changes.map((c) => `<button class="item ${c.status}" data-act="item" data-id="${c.id}" data-keep="${c.id}" ${picked === c.id ? 'aria-current="true"' : ''}><strong>${esc(c.title)}</strong><data>${c.delta ? `${c.delta > 0 ? '+' : '−'}${Math.abs(c.delta)}` : ''}</data><span>${KIND[c.kind]}</span><em>${STATUS[c.status]}</em></button>`).join('');
+    if (!run.changes.length) return `<p class="quiet">${busy() ? `Changes appear here one by one as they are found. ${esc(state.provider.label)} thinks before it answers, so a big project can take a few minutes to show its first one.` : run.phase === 'done' ? 'Nothing worth removing. Your code is already tight.' : 'No changes were made.'}</p>`;
+    // Once it's finished, what was kept comes first and what was blocked goes last.
+    const order = ['kept', 'undone', 'rejected'];
+    const shown = busy() ? run.changes : [...run.changes].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.delta - b.delta);
+    return shown.map((c) => `<button class="item ${c.status}" data-act="item" data-id="${c.id}" data-keep="${c.id}" ${picked === c.id ? 'aria-current="true"' : ''}><strong>${esc(c.title)}</strong><data>${c.delta ? `${c.delta > 0 ? '+' : '−'}${Math.abs(c.delta)}` : ''}</data><span>${KIND[c.kind]}</span><em>${STATUS[c.status]}</em></button>`).join('');
   }
   if (!run.findings.length) return `<p class="quiet">${busy() ? 'Problems appear here as they are found.' : run.phase === 'done' ? "Nothing found that could be confirmed in your code. That isn't a promise that it's safe." : 'No problems were listed.'}</p>`;
   return run.findings.map((f) => `<button class="item ${f.status}" data-act="item" data-id="${f.id}" data-keep="${f.id}" ${picked === f.id ? 'aria-current="true"' : ''}><strong>${esc(f.title)}</strong><data></data><span class="level ${f.severity}">${LEVEL[f.severity]}</span><em>${f.status === 'kept' ? 'Fixed' : STATUS[f.status]}</em></button>`).join('');
