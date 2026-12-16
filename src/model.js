@@ -36,7 +36,7 @@ export async function testProvider(provider) {
 }
 
 /** Sends one request and hands over the answer piece by piece as it arrives. */
-export async function* stream(provider, messages, { signal, onUsage, cacheKey } = {}) {
+export async function* stream(provider, messages, { signal, onUsage, onThinking, cacheKey } = {}) {
   const body = { model: provider.model, messages, stream: true, stream_options: { include_usage: true } };
   if (provider.id === 'savant') {
     // Savant always thinks before it answers. "low" is the least it allows, and the fastest.
@@ -69,6 +69,8 @@ export async function* stream(provider, messages, { signal, onUsage, cacheKey } 
       if (event.error) throw new Error(`${provider.label} stopped early. Try again.`);
       if (event.usage) onUsage?.(event.usage);
       const choice = event.choices?.[0];
+      // Savant keeps its thinking private and sends empty markers, which still show that it's working.
+      if (choice?.delta && 'reasoning' in choice.delta) onThinking?.();
       if (choice?.finish_reason) ended = choice.finish_reason;
       if (choice?.delta?.content) yield choice.delta.content;
     }
