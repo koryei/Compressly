@@ -34,9 +34,14 @@ export async function testProvider(provider) {
 }
 
 /** Sends one request and hands over the answer piece by piece as it arrives. */
-export async function* stream(provider, messages, { signal, onUsage } = {}) {
+export async function* stream(provider, messages, { signal, onUsage, cacheKey } = {}) {
   const body = { model: provider.model, messages, stream: true, stream_options: { include_usage: true } };
-  if (provider.id === 'savant') body.reasoning_effort = 'high';
+  if (provider.id === 'savant') {
+    // Savant always thinks before it answers. "low" is the least it allows, and the fastest.
+    body.reasoning_effort = provider.effort || 'low';
+    // Sends later looks at the same project to where it is already loaded, so it isn't read from scratch.
+    if (cacheKey) body.prompt_cache_key = cacheKey;
+  }
   let response;
   for (let attempt = 0; ; attempt++) {
     response = await reach(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: headers(provider), body: JSON.stringify(body), signal }, provider);

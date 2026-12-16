@@ -41,7 +41,7 @@ export function pack(files, contextTokens) {
     `=== HOUSE RULES ===\n${rules.map(show).join('\n') || 'None written down. Match the style of the surrounding code.'}`,
     `=== REPOSITORY ===\n${rest.map(show).join('\n')}`,
   ].join('\n\n');
-  return { text, tokens: estimateTokens(text.length), leftOut };
+  return { text, tokens: estimateTokens(text.length), leftOut, cacheKey: `compressly-${fence}` };
 }
 
 const EDITS = `"edits" is a list. Each edit is one of:

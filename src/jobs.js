@@ -37,7 +37,7 @@ export class Run {
       if (this.job === 'shrink') await this.prepare();
       const looks = planLooks(this.project.files, this.job);
       this.set({ phase: 'reading', looks: looks.length, looked: 0 });
-      const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, look.focus), { signal: this.stopper.signal, onUsage: (usage) => this.count(usage) });
+      const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, look.focus), { signal: this.stopper.signal, cacheKey: packed.cacheKey, onUsage: (usage) => this.count(usage) });
       if (this.job === 'shrink') await this.shrink(looks, open, packed.tokens);
       else await this[this.job](open(looks[0]));
       this.set({ phase: 'done' });
