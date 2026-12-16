@@ -45,7 +45,8 @@ export class Run {
       if (this.job === 'shrink') await this.shrink(looks, open, packed.tokens);
       else if (this.job === 'protect') await this.protect(looks, open, packed.tokens);
       else await this.ask(looks[0], open);
-      this.set({ phase: 'done' });
+      // Stopping only ends Shrink quietly, and a stopped run must not report itself as finished.
+      this.set({ phase: this.stopper.signal.aborted ? 'stopped' : 'done' });
     } catch (error) {
       const stopped = this.stopper.signal.aborted;
       this.set({ phase: stopped ? 'stopped' : 'failed', error: stopped ? '' : error.message });
