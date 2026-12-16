@@ -26,6 +26,11 @@ test('a quote is found by its whole line first, and by its words when the spacin
   assert.match(state.answer, /d {2}\[source not found\]$/);
 });
 
+test('source numbers stay next to the claim they prove', async () => {
+  const { state } = await ask('It adds.\n[[src/cart.js::return sum;]]\n[[src/invoice.js::return amount;]]\n\nNext.');
+  assert.equal(state.answer, 'It adds. [[1]] [[2]]\n\nNext.');
+});
+
 test('a deep question keeps only points whose every quote is real', async () => {
   const cart = { path: 'src/cart.js', quote: 'return sum;' };
   const { state, requests } = await ask(lines(

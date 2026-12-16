@@ -378,7 +378,7 @@ export class Run {
       verified++;
       const at = sources.findIndex((item) => item.path === found.path && item.line === found.line);
       return `[[${at < 0 ? sources.push(found) : at + 1}]]`;
-    });
+    }).replace(/[ \t]*\n[ \t]*(?=\[\[\d+\]\])/g, ' '); // numbers stay on the line of the claim they prove
     this.set({ answer, sources, cited, verified });
   }
 
