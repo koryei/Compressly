@@ -1,0 +1,393 @@
+{
+  "project": "https://github.com/vitejs/vite",
+  "commit": "25517bc10862ddcf6e72a56c4ad48d6d8e1ec3b8",
+  "facts": [
+    {
+      "id": 1,
+      "doc": "docs/config/server-options.md",
+      "find": "- **Default:** `5173`",
+      "replace": "- **Default:** `5183`",
+      "truth": "The dev server port defaults to 5173.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_DEV_PORT = 5173"
+    },
+    {
+      "id": 2,
+      "doc": "docs/config/server-options.md",
+      "find": "- **Default:** `'localhost'`",
+      "replace": "- **Default:** `'127.0.0.1'`",
+      "truth": "server.host defaults to the string 'localhost'.",
+      "code": "packages/vite/src/node/server/index.ts",
+      "quote": "host: 'localhost',"
+    },
+    {
+      "id": 3,
+      "doc": "docs/config/server-options.md",
+      "find": "- **Default:** `['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**']`",
+      "replace": "- **Default:** `['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yaml', '**/.git/**']`",
+      "truth": "server.fs.deny blocks '.yarnrc.yml' among its default patterns.",
+      "code": "packages/vite/src/node/server/index.ts",
+      "quote": "'.yarnrc.yml',"
+    },
+    {
+      "id": 4,
+      "doc": "docs/config/server-options.md",
+      "find": "`{ origin: /^https?:\\/\\/(?:(?:[^:]+\\.)?localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?$/ }`",
+      "replace": "`{ origin: /^http:\\/\\/(?:(?:[^:]+\\.)?localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?$/ }`",
+      "truth": "The default CORS origin regex matches both http and https loopback origins.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "/^https?:\\/\\/(?:(?:[^:]+\\.)?localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?$/"
+    },
+    {
+      "id": 5,
+      "doc": "docs/config/server-options.md",
+      "find": "  - `pnpm-workspace.yaml`",
+      "replace": "  - `pnpm-workspace.yml`",
+      "truth": "The workspace root search treats a pnpm-workspace.yaml file as proof of a workspace.",
+      "code": "packages/vite/src/node/server/searchRoot.ts",
+      "quote": "'pnpm-workspace.yaml',"
+    },
+    {
+      "id": 6,
+      "doc": "docs/config/server-options.md",
+      "find": "skips the `.git/`, `node_modules/`, `test-results/`",
+      "replace": "skips the `.git/`, `node_modules/`, `test-output/`",
+      "truth": "The default watcher ignore list includes '**/test-results/**'.",
+      "code": "packages/vite/src/node/watch.ts",
+      "quote": "'**/test-results/**', // Playwright"
+    },
+    {
+      "id": 7,
+      "doc": "docs/config/server-options.md",
+      "find": "`__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`",
+      "replace": "`__VITE_EXTRA_SERVER_ALLOWED_HOSTS`",
+      "truth": "Additional allowed hosts are read from the __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS environment variable.",
+      "code": "packages/vite/src/node/server/index.ts",
+      "quote": "process.env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS &&"
+    },
+    {
+      "id": 8,
+      "doc": "docs/config/build-options.md",
+      "find": "- **Default:** `'baseline-widely-available'`",
+      "replace": "- **Default:** `'baseline-newly-available'`",
+      "truth": "build.target defaults to the special value 'baseline-widely-available'.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "target: 'baseline-widely-available',"
+    },
+    {
+      "id": 9,
+      "doc": "docs/config/build-options.md",
+      "find": "- **Default:** `4096` (4 KiB)",
+      "replace": "- **Default:** `2048` (2 KiB)",
+      "truth": "build.assetsInlineLimit defaults to 4096 bytes.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_ASSETS_INLINE_LIMIT = 4096"
+    },
+    {
+      "id": 10,
+      "doc": "docs/config/build-options.md",
+      "find": "- **Default:** `assets`",
+      "replace": "- **Default:** `static`",
+      "truth": "build.assetsDir defaults to the directory name 'assets'.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "assetsDir: 'assets',"
+    },
+    {
+      "id": 11,
+      "doc": "docs/config/build-options.md",
+      "find": "- **Default:** `'lightningcss'`, but `false` if [`build.minify`](#build-minify) is disabled for client build",
+      "replace": "- **Default:** `'esbuild'`, but `false` if [`build.minify`](#build-minify) is disabled for client build",
+      "truth": "CSS minification for client builds defaults to lightningcss.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "(consumer === 'server' ? 'lightningcss' : !!merged.minify),"
+    },
+    {
+      "id": 12,
+      "doc": "docs/config/build-options.md",
+      "find": "the path would be `.vite/manifest.json`.",
+      "replace": "the path would be `.vite/build-manifest.json`.",
+      "truth": "With build.manifest set to true the manifest is written to .vite/manifest.json.",
+      "code": "packages/vite/src/node/plugins/manifest.ts",
+      "quote": ": '.vite/manifest.json'"
+    },
+    {
+      "id": 13,
+      "doc": "docs/config/build-options.md",
+      "find": "- **Default:** `'oxc'` for client build, `false` for SSR build",
+      "replace": "- **Default:** `'terser'` for client build, `false` for SSR build",
+      "truth": "Client builds are minified with oxc by default.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "minify: consumer === 'server' || isBundledDev ? false : 'oxc',"
+    },
+    {
+      "id": 14,
+      "doc": "docs/config/build-options.md",
+      "find": "- **Default:** `500`",
+      "replace": "- **Default:** `750`",
+      "truth": "build.chunkSizeWarningLimit defaults to 500 kB.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "chunkSizeWarningLimit: 500,"
+    },
+    {
+      "id": 15,
+      "doc": "docs/config/build-options.md",
+      "find": "Default `formats` are `['es', 'umd']`, or `['es', 'cjs']`, if multiple entries are used.",
+      "replace": "Default `formats` are `['es', 'iife']`, or `['es', 'cjs']`, if multiple entries are used.",
+      "truth": "Library builds default to ['es', 'umd'] for one entry and ['es', 'cjs'] for several entries.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "(libHasMultipleEntries ? ['es', 'cjs'] : ['es', 'umd'])"
+    },
+    {
+      "id": 16,
+      "doc": "docs/config/build-options.md",
+      "find": "- **Default:** `dist`",
+      "replace": "- **Default:** `build`",
+      "truth": "build.outDir defaults to 'dist'.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "outDir: 'dist',"
+    },
+    {
+      "id": 17,
+      "doc": "docs/config/shared-options.md",
+      "find": "- **Default:** `/`",
+      "replace": "- **Default:** `./`",
+      "truth": "The base option defaults to '/'.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "base: '/',"
+    },
+    {
+      "id": 18,
+      "doc": "docs/config/shared-options.md",
+      "find": "- **Default:** `\"public\"`",
+      "replace": "- **Default:** `\"static\"`",
+      "truth": "publicDir defaults to 'public'.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "publicDir: 'public',"
+    },
+    {
+      "id": 19,
+      "doc": "docs/config/shared-options.md",
+      "find": "- **Default:** `\"node_modules/.vite\"`",
+      "replace": "- **Default:** `\"node_modules/.cache/vite\"`",
+      "truth": "cacheDir defaults to node_modules/.vite under the package directory.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "cacheDir = path.join(pkgDir, `node_modules/.vite`)"
+    },
+    {
+      "id": 20,
+      "doc": "docs/config/shared-options.md",
+      "find": "- **Default:** `['module', 'browser', 'development|production']` (`defaultClientConditions`)",
+      "replace": "- **Default:** `['module', 'browser', 'production|development']` (`defaultClientConditions`)",
+      "truth": "Client resolve conditions are module, browser and the development|production placeholder, with node filtered out.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "const DEFAULT_CONDITIONS = ['module', 'browser', 'node', DEV_PROD_CONDITION]"
+    },
+    {
+      "id": 23,
+      "doc": "docs/config/shared-options.md",
+      "find": "- **Default:** `VITE_`",
+      "replace": "- **Default:** `APP_`",
+      "truth": "envPrefix defaults to the string 'VITE_'.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "envPrefix: 'VITE_',"
+    },
+    {
+      "id": 24,
+      "doc": "docs/config/shared-options.md",
+      "find": "- **Default:** `'spa'`",
+      "replace": "- **Default:** `'mpa'`",
+      "truth": "appType defaults to 'spa'.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "appType: 'spa',"
+    },
+    {
+      "id": 25,
+      "doc": "docs/config/preview-options.md",
+      "find": "- **Default:** `4173`",
+      "replace": "- **Default:** `4183`",
+      "truth": "The preview server port defaults to 4173.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_PREVIEW_PORT = 4173"
+    },
+    {
+      "id": 26,
+      "doc": "docs/config/ssr-options.md",
+      "find": "- **Default:** `node`",
+      "replace": "- **Default:** `webworker`",
+      "truth": "ssr.target defaults to 'node'.",
+      "code": "packages/vite/src/node/ssr/index.ts",
+      "quote": "target: 'node',"
+    },
+    {
+      "id": 27,
+      "doc": "docs/config/ssr-options.md",
+      "find": "- **Default:** `['node', 'module-sync']`",
+      "replace": "- **Default:** `['node', 'module']`",
+      "truth": "SSR external conditions default to ['node', 'module-sync'].",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "'module-sync',"
+    },
+    {
+      "id": 28,
+      "doc": "docs/config/ssr-options.md",
+      "find": "- **Default:** `['module', 'jsnext:main', 'jsnext']`",
+      "replace": "- **Default:** `['module', 'jsnext', 'jsnext:main']`",
+      "truth": "Server main fields default to module, jsnext:main, jsnext, which is the client list without 'browser'.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "DEFAULT_MAIN_FIELDS.filter((f) => f !== 'browser'),"
+    },
+    {
+      "id": 29,
+      "doc": "docs/config/worker-options.md",
+      "find": "- **Default:** `'iife'`",
+      "replace": "- **Default:** `'es'`",
+      "truth": "worker.format defaults to 'iife'.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "format: 'iife',"
+    },
+    {
+      "id": 31,
+      "doc": "docs/config/dep-optimization-options.md",
+      "find": "- **Default:** `'build'`",
+      "replace": "- **Default:** `'dev'`",
+      "truth": "optimizeDeps.disabled defaults to 'build'.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "disabled: 'build',"
+    },
+    {
+      "id": 33,
+      "doc": "docs/guide/cli.md",
+      "find": "create lock files in the `lock` subdirectory",
+      "replace": "create lock files in the `locks` subdirectory",
+      "truth": "Command lock files live in a directory named 'lock' inside cacheDir.",
+      "code": "packages/vite/src/node/commandLock.ts",
+      "quote": "const lockDir = path.resolve(config.cacheDir, 'lock')"
+    },
+    {
+      "id": 34,
+      "doc": "docs/guide/env-and-mode.md",
+      "find": "whether the app is running in the [server](./ssr.md#conditional-logic)",
+      "replace": "whether the app is running in the [client](./ssr.md#conditional-logic)",
+      "truth": "import.meta.env.SSR is defined as the string 'true' only for SSR builds and is undefined on the client.",
+      "code": "packages/vite/src/node/plugins/define.ts",
+      "quote": "define['import.meta.env.SSR'] = ssr + ''"
+    },
+    {
+      "id": 35,
+      "doc": "docs/guide/assets.md",
+      "find": "using the `?inline` or `?no-inline` suffix respectively",
+      "replace": "using the `?inline` or `?noinline` suffix respectively",
+      "truth": "Explicit no-inline imports use the `?no-inline` query.",
+      "code": "packages/vite/src/node/plugins/asset.ts",
+      "quote": "export const noInlineRE: RegExp = /[?&]no-inline\\b/"
+    },
+    {
+      "id": 36,
+      "doc": "docs/guide/assets.md",
+      "find": "can be explicitly imported as a URL using the `?url` suffix",
+      "replace": "can be explicitly imported as a URL using the `?link` suffix",
+      "truth": "Asset URL imports are detected with the `?url` query regex.",
+      "code": "packages/vite/src/node/utils.ts",
+      "quote": "export const urlRE: RegExp = /(\\?|&)url(?:&|$)/"
+    },
+    {
+      "id": 37,
+      "doc": "docs/guide/features.md",
+      "find": "import it with `?init`",
+      "replace": "import it with `?instantiate`",
+      "truth": "Manual WebAssembly initialization is triggered by the `.wasm?init` query.",
+      "code": "packages/vite/src/node/plugins/wasm.ts",
+      "quote": "const wasmInitRE = /(?<![?#].*)\\.wasm\\?init/"
+    },
+    {
+      "id": 38,
+      "doc": "docs/guide/features.md",
+      "find": "If you wish to retrieve the worker as a URL, add the `url` query:",
+      "replace": "If you wish to retrieve the worker as a URL, add the `worker_url` query:",
+      "truth": "Worker imports accept the `url` query alongside worker, sharedworker and inline.",
+      "code": "packages/vite/src/node/plugins/worker.ts",
+      "quote": "/(\\?|&)(?:(?:worker|sharedworker|inline|url)=?(?:&|$))+/g"
+    },
+    {
+      "id": 39,
+      "doc": "docs/guide/build.md",
+      "find": "`.js` will become `.mjs` and `.cjs` will become `.js`.",
+      "replace": "`.js` will become `.esm` and `.cjs` will become `.js`.",
+      "truth": "For packages without \"type\": \"module\", ES library output gets the .mjs extension.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "return format === 'es' ? 'mjs' : 'js'"
+    },
+    {
+      "id": 40,
+      "doc": "docs/guide/api-plugin.md",
+      "find": "The value of `enforce` can be either `\"pre\"` or `\"post\"`.",
+      "replace": "The value of `enforce` can be either `\"early\"` or `\"late\"`.",
+      "truth": "User plugins are sorted by enforce being exactly 'pre' or 'post'.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "if (p.enforce === 'pre') prePlugins.push(p)"
+    },
+    {
+      "id": 41,
+      "doc": "docs/guide/api-hmr.md",
+      "find": "- `'vite:afterUpdate'` when an update has just been applied",
+      "replace": "- `'vite:updated'` when an update has just been applied",
+      "truth": "The HMR client dispatches the 'vite:afterUpdate' event after applying an update.",
+      "code": "packages/vite/src/client/client.ts",
+      "quote": "await activeHmrClient.notifyListeners('vite:afterUpdate', payload)"
+    },
+    {
+      "id": 42,
+      "doc": "docs/guide/backend-integration.md",
+      "find": "Their key is the base name of the generated file prefixed with `_`.",
+      "replace": "Their key is the base name of the generated file prefixed with `~`.",
+      "truth": "Non-entry manifest chunks are keyed by the file basename with a single leading underscore.",
+      "code": "packages/vite/src/node/plugins/manifest.ts",
+      "quote": "`_${path.basename(chunk.fileName)}`"
+    },
+    {
+      "id": 43,
+      "doc": "docs/guide/ssr.md",
+      "find": "will generate `.vite/ssr-manifest.json` in build output directory",
+      "replace": "will generate `.vite/ssrmanifest.json` in build output directory",
+      "truth": "The SSR manifest is written to .vite/ssr-manifest.json in the output directory.",
+      "code": "packages/vite/src/node/ssr/ssrManifestPlugin.ts",
+      "quote": ": '.vite/ssr-manifest.json',"
+    },
+    {
+      "id": 44,
+      "doc": "docs/guide/index.md",
+      "find": "version 20.19+, 22.12+",
+      "replace": "version 20.19+, 22.10+",
+      "truth": "The CLI refuses to run below Node.js 20.19 or 22.12.",
+      "code": "packages/vite/src/node/cli.ts",
+      "quote": "`Vite requires Node.js version 20.19+ or 22.12+. ` +"
+    },
+    {
+      "id": 45,
+      "doc": "docs/guide/index.md",
+      "find": "`preact`, `preact-ts`, `lit`",
+      "replace": "`preact`, `preact-tsx`, `lit`",
+      "truth": "create-vite ships a template named preact-ts.",
+      "code": "packages/create-vite/src/index.ts",
+      "quote": "name: 'preact-ts',"
+    },
+    {
+      "id": 46,
+      "doc": "docs/guide/migration.md",
+      "find": "- `parseAst` / `parseAstAsync` functions are now deprecated in favor of `parseSync` / `parse` functions which have more features.",
+      "replace": "- `parseAst` / `parseAstAsync` functions are now deprecated in favor of `parse` / `parseSync` functions which have more features.",
+      "truth": "parseAst is deprecated in favour of parseSync and parseAstAsync in favour of parse.",
+      "code": "packages/vite/src/node/index.ts",
+      "quote": "/** @deprecated - use `parseSync` instead */"
+    },
+    {
+      "id": 47,
+      "doc": "docs/guide/performance.md",
+      "find": "which defaults to `['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']`",
+      "replace": "which defaults to `['.mjs', '.js', '.mts', '.tsx', '.json']`",
+      "truth": "resolve.extensions defaults to .mjs, .js, .mts, .ts, .jsx, .tsx and .json.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_EXTENSIONS: string[] = ["
+    }
+  ]
+}
