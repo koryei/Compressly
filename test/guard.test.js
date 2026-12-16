@@ -19,6 +19,18 @@ test('hides a random looking value next to a secret name, and keeps line numbers
   assert.equal(redact(block).clean.split('\n').indexOf('last'), 3);
 });
 
+test('hides keys without quotes, but not ordinary names', () => {
+  const value = 'aB3'.repeat(9);
+  for (const line of [`export AWS_SECRET_ACCESS_KEY=${value}`, `api_key: ${value}`]) assert.ok(!redact(line).clean.includes(value), line);
+  const code = 'const token = createTokenForSignedInUser2;\nlet password: PasswordFieldFromSettings;';
+  assert.equal(redact(code).clean, code);
+});
+
+test('swapping a web address for another one is blocked', () => {
+  assert.match(checkAdded("fetch('https://good.example/a')", "fetch('https://other.example/a')"), /new web address/);
+  assert.equal(checkAdded("fetch('https://good.example/a')", "fetch('https://good.example/b')"), '');
+});
+
 test('sharing code may move a network import, but may not add one', () => {
   assert.equal(checkAdded("import http from 'node:http';", "import http from 'node:http';\nimport 'node:http';"), '');
   assert.match(checkAdded('', "const https = require('https');"), /network/);

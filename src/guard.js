@@ -23,9 +23,14 @@ export function redact(text) {
     clean = clean.replace(pattern, (match) => `[REDACTED ${kind}]${'\n'.repeat(match.split('\n').length - 1)}`);
   }
   const named = /((?:secret|password|passwd|token|api[_-]?key|access[_-]?key)[\w-]*["']?\s*[:=]\s*["'])([A-Za-z0-9+/=_-]{20,})(?=["'])/gi;
+  // The same thing without quotes, as written in settings and shell files. Needs more digits, so ordinary names aren't hidden.
+  const bare = /((?:secret|password|passwd|token|api[_-]?key|access[_-]?key)[\w-]*(?:=|:[ \t]+))([A-Za-z0-9+/=_-]{20,})(?=\s|$)/gi;
   const random = (value) => /\d/.test(value) && /[a-z]/.test(value) && (/[A-Z]/.test(value) || /^[0-9a-f]{32,}$/.test(value));
-  for (const match of clean.matchAll(named)) if (random(match[2])) found.push({ kind: 'secret value', line: clean.slice(0, match.index).split('\n').length });
-  clean = clean.replace(named, (all, start, value) => (random(value) ? `${start}[REDACTED secret value]` : all));
+  const digits = (value) => (value.match(/\d/g) || []).length;
+  for (const [pattern, real] of [[named, random], [bare, (value) => random(value) && digits(value) > 2]]) {
+    for (const match of clean.matchAll(pattern)) if (real(match[2])) found.push({ kind: 'secret value', line: clean.slice(0, match.index).split('\n').length });
+    clean = clean.replace(pattern, (all, start, value) => (real(value) ? `${start}[REDACTED secret value]` : all));
+  }
   return { clean, found };
 }
 
@@ -57,6 +62,10 @@ export function checkAdded(before, after) {
   const count = (text, pattern) => (text.match(new RegExp(pattern, pattern.flags + 'g')) || []).length;
   const hit = RISKY.find(([, pattern]) => count(after, pattern) > count(before, pattern));
   if (hit) return `It adds code that ${hit[0]}.`;
+  // Swapping one address for another keeps the count the same, so new addresses are compared by name.
+  const sites = (text) => new Set([...text.matchAll(/https?:\/\/([^\s\/'"`)>]+)/gi)].map((match) => match[1].toLowerCase()));
+  const known = sites(before);
+  if ([...sites(after)].some((site) => !known.has(site))) return 'It points the code at a new web address.';
   if (NETWORK_MODULES.test(after) && !NETWORK_MODULES.test(before)) return 'It adds code that reaches the network.';
   return count(after, TEST_MARK) < count(before, TEST_MARK) ? 'It removes tests that are meant to judge it.' : '';
 }
