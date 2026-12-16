@@ -65,8 +65,12 @@ export function result(run, project) {
   return { ...base, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
 }
 
+/** Removes hidden control codes, so text from a model or a file can't take over the terminal. */
+const safe = (text) => String(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '');
+
 /** The result as plain text for a person. */
-function describe(answer, paint) {
+function describe(raw, paint) {
+  const answer = JSON.parse(JSON.stringify(raw), (_, value) => (typeof value === 'string' ? safe(value) : value));
   const rows = [];
   if (answer.job === 'ask') {
     rows.push(answer.answer.replace(/\[\[(\d+)\]\]/g, '[$1]'), '', ...answer.sources.map((source, i) => paint.quiet(`[${i + 1}] ${source.path}:${source.line}  ${source.quote}`)));
@@ -99,7 +103,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
 
   const colour = err.isTTY && !env.NO_COLOR;
   const paint = { star: (text) => (colour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text), quiet: (text) => (out.isTTY && !env.NO_COLOR ? `\x1b[2m${text}\x1b[0m` : text) };
-  const note = (text) => err.write(`${paint.star('✦')} ${text}\n`);
+  const note = (text) => err.write(`${paint.star('✦')} ${safe(text)}\n`);
   const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, status: 'failed', error: message }, null, 2)}\n`); else err.write(`${message}\n`); return 1; };
 
   let run;
