@@ -111,6 +111,8 @@ export class Run {
     const reader = (async () => {
       try {
         await this.readLooks(looks, open, tokens, (raw) => {
+          // An idea without any edits can't be tried, so it's counted as unreadable and not listed.
+          if (!Array.isArray(raw.edits) || !raw.edits.length) { this.set({ unreadable: this.state.unreadable + 1 }); return false; }
           // Looks overlap, so the same change can come back twice. Only the first one counts.
           const same = JSON.stringify(raw.edits);
           if (seen.has(same)) return false;
