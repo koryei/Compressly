@@ -4,7 +4,7 @@
 
 A small IDE for when your app is finished. It reads your whole codebase at once and does three things:
 
-- **Shrink** removes repeated, unused and slow code. Each change is tested with your project's own check, such as `npm test`. If the check fails, the change is undone.
+- **Shrink** removes repeated, unused and slow code. Each change is tested with your project's own check, such as `npm test`. If the check fails, the change is undone. On a big project it goes over the code again, up to three times, until a pass finds little.
 - **Protect** looks for security holes and leaked keys. Each problem points to the exact line, and you choose what to fix.
 - **Ask** answers questions about your code and documents together, and shows where each answer comes from.
 
