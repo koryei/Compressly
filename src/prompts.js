@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { estimateTokens } from './repo.js';
 import { redact } from './guard.js';
+import { findRepeats } from './repeats.js';
 
 const SYSTEM = `You are Compressly, a careful senior engineer. You are given one whole repository.
 
@@ -84,6 +85,20 @@ const RISKS = [
 ];
 const ZONE_LINES = 5000;
 const MAX_ZONES = 14;
+const REPEATS_PER_LOOK = 5;
+const MAX_REPEATS = 60;
+
+/** One look at a few pieces of code that Compressly counted in several files. */
+function repeatLook(groups) {
+  const names = groups.map((group) => group.names[0]);
+  const list = groups.map((group) => `- ${group.names.slice(0, 6).join(', ')}: in ${group.files} files, ${group.versions === 1 ? 'all the same' : `${group.versions} versions`}, about ${group.lines} lines each, for example in ${group.example}`);
+  return {
+    name: `copies of ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` and ${names.length - 2} more` : ''}`,
+    focus: `Only "duplicate" changes, and only for the repeated code listed here. A program counted it, so the numbers are right. Whether the copies do the same job is for you to judge.
+${list.join('\n')}
+For each one, put a single version in the place that fits this project best, or in a new shared file if there is none, and make the copies use it. Read every copy: versions that differ only in wording or formatting can be merged, and versions that behave differently stay as they are. Use one edit with "paths" that names every file with the same first line. If a copy was exported, export the shared one under the same name from the same file. Code in different packages of this repository can share a file through a relative import, unless the project publishes those packages separately. One change per shared piece, or one change for several that belong in the same file.`,
+  };
+}
 
 /**
  * Splits Shrink into several looks at the same project. Every look still sees every file; only its focus differs.
@@ -97,6 +112,8 @@ export function planLooks(files, job) {
     { name: 'unused code', focus: 'Only "unused" changes, anywhere in the project. For each one, make sure no other file, test, config, document or public export reaches it, including by name in a string.' },
     { name: 'slow code', focus: 'Only "slow" changes, anywhere in the project, where the same work is done again and again.' },
   ];
+  const repeats = findRepeats(files).slice(0, MAX_REPEATS);
+  for (let i = repeats.length; i > 0; i -= REPEATS_PER_LOOK) looks.unshift(repeatLook(repeats.slice(Math.max(0, i - REPEATS_PER_LOOK), i)));
   const code = files.filter((file) => file.code && !file.test);
   const size = Math.max(ZONE_LINES, code.reduce((sum, file) => sum + file.lines, 0) / MAX_ZONES);
   let zone = [];
