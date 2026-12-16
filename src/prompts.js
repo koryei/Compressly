@@ -46,14 +46,16 @@ export function pack(files, contextTokens) {
 
 const EDITS = `"edits" is a list. Each edit is one of:
   {"path":"src/a.js","find":"exact existing text","replace":"new text"}   "find" must be copied exactly, keep its indentation, and appear only once in that file
+  {"path":"src/a.js","from":"exact first line","to":"exact last line","replace":"new text"}   replaces a whole block. "from" is a full line that appears only once in the file; the block ends at the first line after it that equals "to". Use this for anything longer than a few lines, and "replace":"" to remove the block
   {"path":"src/new.js","create":"full text of a new file"}
   {"path":"src/old.js","delete":true}
+To make the same edit in many files, write "paths":["src/a.js","src/b.js"] instead of "path". Never write the same edit twice.
 Never edit tests, house rules, build files, automation or lock files.`;
 
 const TASKS = {
   shrink: `Make this codebase smaller and faster without changing what it does.
 Because you can see everything at once, look first for what nobody sees one file at a time:
-- "duplicate": the same job written in several files, even under different names. Keep one and use it everywhere.
+- "duplicate": the same job written in several files, even under different names. Keep one and use it everywhere. Start with what is repeated in the most files, and move everything that belongs together in one change: the more lines a change removes, the better.
 - "unused": code nothing reaches from any entry point, test, config, template or documented public API. Anything a package exports for others is used.
 - "simplify": long code that a shorter, equally clear version replaces, or that the language already provides.
 - "slow": repeated work, needless loops inside loops, or reading the same thing twice.
