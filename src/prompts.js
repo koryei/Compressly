@@ -76,9 +76,9 @@ After each claim about the project, cite it as [[path::one exact line copied fro
 };
 
 const RISKS = [
-  { name: 'ways in', focus: 'Only ways in: missing permission checks, injection, unsafe file paths, unsafe web requests, and input that is trusted too early.' },
-  { name: 'leaks', focus: 'Only leaks: private data or keys that reach logs, replies, errors, files or other companies.' },
-  { name: 'losses', focus: 'Only losses: races, missing limits, crashes a stranger can cause, and data or money that can be destroyed or counted wrong.' },
+  { name: 'ways a stranger could get in', focus: 'Only ways in: missing permission checks, injection, unsafe file paths, unsafe web requests, and input that is trusted too early.' },
+  { name: 'private data that could leak', focus: 'Only leaks: private data or keys that reach logs, replies, errors, files or other companies.' },
+  { name: 'things that could break or get lost', focus: 'Only losses: races, missing limits, crashes a stranger can cause, and data or money that can be destroyed or counted wrong.' },
 ];
 const ZONE_LINES = 5000;
 const MAX_ZONES = 14;
