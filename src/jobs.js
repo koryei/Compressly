@@ -14,7 +14,7 @@ export class Run {
   constructor({ project, provider, job, wish, check, onChange }) {
     Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, notify: onChange });
     this.stopper = new AbortController();
-    this.state = { job, wish: this.wish, phase: 'packing', tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, missed: 0, looks: 1, looked: 0, shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    this.state = { job, wish: this.wish, phase: 'packing', tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, missed: 0, looks: 1, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
   }
@@ -36,10 +36,15 @@ export class Run {
       this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
       if (this.job === 'shrink') await this.prepare();
       const looks = planLooks(this.project.files, this.job);
-      this.set({ phase: 'reading', looks: looks.length, looked: 0 });
-      const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, look.focus), { signal: this.stopper.signal, cacheKey: packed.cacheKey, onUsage: (usage) => this.count(usage) });
+      for (const look of looks) look.card = { name: look.name, status: 'waiting', found: 0, startedAt: 0 };
+      this.set({ phase: 'reading', looks: looks.length, looked: 0, board: looks.map((look) => look.card) });
+      const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, look.focus), {
+        signal: this.stopper.signal, cacheKey: packed.cacheKey, onUsage: (usage) => this.count(usage),
+        onThinking: () => { if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
+      });
       if (this.job === 'shrink') await this.shrink(looks, open, packed.tokens);
-      else await this[this.job](open(looks[0]));
+      else if (this.job === 'protect') await this.protect(looks, open, packed.tokens);
+      else await this.ask(looks[0], open);
       this.set({ phase: 'done' });
     } catch (error) {
       const stopped = this.stopper.signal.aborted;
@@ -71,10 +76,17 @@ export class Run {
     const atOnce = Math.min(5, Math.max(1, Math.floor(4_400_000 / tokens)));
     const problems = [];
     const read = async (look) => {
+      Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
+      this.set({});
       try {
-        for await (const raw of jsonLines(open(look), () => this.set({ unreadable: this.state.unreadable + 1 }))) found(raw);
+        for await (const raw of jsonLines(open(look), () => this.set({ unreadable: this.state.unreadable + 1 }))) {
+          look.card.status = 'writing';
+          if (found(raw)) look.card.found++;
+        }
+        look.card.status = 'done';
       } catch (error) {
         if (this.stopper.signal.aborted) throw error;
+        look.card.status = 'missed';
         problems.push(error);
       }
       this.set({ looked: this.state.looked + 1 });
@@ -101,7 +113,7 @@ export class Run {
         await this.readLooks(looks, open, tokens, (raw) => {
           // Looks overlap, so the same change can come back twice. Only the first one counts.
           const same = JSON.stringify(raw.edits);
-          if (seen.has(same)) return;
+          if (seen.has(same)) return false;
           seen.add(same);
           const change = {
             id: `c${this.state.changes.length + 1}`, status: 'waiting', reason: '', delta: 0, paths: [],
@@ -111,6 +123,7 @@ export class Run {
           this.state.changes.push(change);
           this.set({ phase: 'working' });
           wake();
+          return true;
         });
       } finally { finished = true; wake(); }
     })();
@@ -169,7 +182,7 @@ export class Run {
     return at < 0 ? null : { path: file.path, line: at + 1, quote: lines[at].trim().slice(0, 240) };
   }
 
-  async protect(pieces) {
+  async protect(looks, open, tokens) {
     // Leaked keys are found here on this computer, and the key itself is never shown or sent.
     for (const file of this.project.files) {
       if (file.test) continue;
@@ -178,18 +191,23 @@ export class Run {
       }
     }
     this.set({});
-    for await (const raw of jsonLines(pieces, () => this.set({ unreadable: this.state.unreadable + 1 }))) {
+    const seen = new Set();
+    await this.readLooks(looks, open, tokens, (raw) => {
       const given = Array.isArray(raw.sources) ? raw.sources : [];
       const sources = given.map((source) => this.verify(source)).filter(Boolean);
       // A finding that can't be pointed to is not shown as fact.
-      if (!sources.length || sources.length < given.length) { this.set({ unreadable: this.state.unreadable + 1 }); continue; }
+      if (!sources.length || sources.length < given.length) { this.set({ unreadable: this.state.unreadable + 1 }); return false; }
+      const same = sources.map((source) => `${source.path}:${source.line}`).sort().join(' ');
+      if (seen.has(same)) return false; // two looks can find the same problem
+      seen.add(same);
       this.state.findings.push({
         id: `f${this.state.findings.length + 1}`, severity: SEVERITY.includes(raw.severity) ? raw.severity : 'medium', title: plain(raw.title, 100), why: plain(raw.why, 700),
         sources, fixable: Array.isArray(raw.edits) && raw.edits.length > 0, status: 'open', reason: '', paths: [], raw,
       });
       this.state.findings.sort((a, b) => SEVERITY.indexOf(a.severity) - SEVERITY.indexOf(b.severity));
       this.set({ phase: 'working' });
-    }
+      return true;
+    });
   }
 
   async fix(id) {
@@ -208,8 +226,9 @@ export class Run {
     } finally { this.set({ phase }); }
   }
 
-  async ask(pieces) {
-    for await (const piece of pieces) this.set({ phase: 'working', answer: this.state.answer + piece });
+  async ask(look, open) {
+    Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
+    for await (const piece of open(look)) this.set({ phase: 'working', answer: this.state.answer + piece });
     const sources = [];
     // Numbers are only given out here, so any the model wrote itself are dropped.
     const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {
@@ -218,6 +237,7 @@ export class Run {
       const at = sources.findIndex((item) => item.path === found.path && item.line === found.line);
       return `[[${at < 0 ? sources.push(found) : at + 1}]]`;
     });
+    look.card.status = 'done';
     this.set({ answer, sources });
   }
 

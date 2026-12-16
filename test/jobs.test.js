@@ -144,6 +144,7 @@ test('every look sees the whole project, and only the focus at the end differs',
   const { model, state } = await go('shrink', lines(merge));
   assert.equal(model.requests.length, 4);
   assert.equal(state.looked, 4);
+  assert.deepEqual(state.board.map((look) => [look.status, look.found]), [['done', 1], ['done', 0], ['done', 0], ['done', 0]]);
   const starts = new Set(model.requests.map((request) => request.messages[1].content.split('=== TASK ===')[0]));
   assert.equal(starts.size, 1);
 });

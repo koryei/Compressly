@@ -75,6 +75,11 @@ If you find nothing real, return nothing.`,
 After each claim about the project, cite it as [[path::one exact line copied from that file]]. Never cite what you did not see. If the repository doesn't answer it, say so.`,
 };
 
+const RISKS = [
+  { name: 'ways in', focus: 'Only ways in: missing permission checks, injection, unsafe file paths, unsafe web requests, and input that is trusted too early.' },
+  { name: 'leaks', focus: 'Only leaks: private data or keys that reach logs, replies, errors, files or other companies.' },
+  { name: 'losses', focus: 'Only losses: races, missing limits, crashes a stranger can cause, and data or money that can be destroyed or counted wrong.' },
+];
 const ZONE_LINES = 5000;
 const MAX_ZONES = 14;
 
@@ -83,7 +88,8 @@ const MAX_ZONES = 14;
  * The first look loads the project, and the others reuse what was already read.
  */
 export function planLooks(files, job) {
-  if (job !== 'shrink') return [{ name: '', focus: '' }];
+  if (job === 'ask') return [{ name: 'your question', focus: '' }];
+  if (job === 'protect') return RISKS.map((look) => ({ ...look }));
   const looks = [
     { name: 'repeated code', focus: 'Only "duplicate" changes, anywhere in the project. Compare files far apart from each other, and code that does the same job under different names.' },
     { name: 'unused code', focus: 'Only "unused" changes, anywhere in the project. For each one, make sure no other file, test, config, document or public export reaches it, including by name in a string.' },
