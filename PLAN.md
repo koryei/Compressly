@@ -39,7 +39,15 @@ Protect on Atrui (963K tokens, 487 files): the first run finished 1 of 3 looks a
 
 Ask on Atrui: the first run was cut off after 30 minutes. The second took under 7 minutes and $0.03, and listed 12 places where the documents and the code disagree, with 31 quotes that were all found in the files. Seven were also checked by hand and all 7 are right, such as a documented limit of 15 turns and $1.00 where the code uses 40 turns and $5.00.
 
-So the launch leads with Protect and Ask. Shrink comes third, with its honest number.
+Ask on Fastify (Dec 16, 913K tokens, 15 minutes, $0.12): 19 places where the documents and the code disagree. All 19 are right: 18 confirmed by running Fastify, one by reading its settings. See `examples/fastify`.
+
+Ask on Vite (Dec 16, 1.66M tokens, $0.22): 11 disagreements, not all checked yet. It took 27 minutes in one request, which is why `ask --deep` splits a question into parts.
+
+Snap as a second opinion (Dec 16): on 86 claims about Vite's documents with a known answer, it backed none of the 43 false ones and 34 of the 43 true ones, in about 0.1 s each. On 30 points from the two answers above it backed 28, and none when given the wrong quotes. On the 11 Protect findings from Atrui it agreed with everything, including the overstated one, so Protect doesn't use it.
+
+Reading again (Dec 16, Fastify, 863,401 tokens by SubQ's count): once Savant starts thinking, the project can be reused. The next request took 863,360 tokens from memory and finished in 6 seconds instead of 24.
+
+So the launch leads with Ask and Protect. Shrink comes third, with its honest number.
 
 **The comparison came out against us.** On the same Adyen project, six separate parts removed more than the whole project in view, even after Shrink learned to repeat. The repeated run lost 28 looks to dropped or refused requests, most of them in its second pass, so it is not a clean comparison. We do not claim that reading everything at once shrinks more.
 
@@ -54,4 +62,5 @@ Percentages are of code outside tests. Well kept libraries barely shrink, so the
 - The npm name `compressly` is taken, so the package is `compressly-ide`.
 
 ## Later
-A direct connection to coding agents, so they ask Compressly about the project and spend fewer tokens reading files. Measure the saving before claiming one.
+- Measure Shrink again now that requests stay under SubQ's limits, and Protect on a project with planted holes.
+- Coding agents can connect with `compressly mcp`. Measure what they save before claiming anything.
