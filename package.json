@@ -1,0 +1,14 @@
+{
+  "name": "compressly-ide",
+  "version": "0.1.0",
+  "description": "A small, fast IDE that reads your whole codebase at once and makes it smaller, safer and easier to understand.",
+  "type": "module",
+  "bin": { "compressly": "bin/compressly.js" },
+  "scripts": {
+    "start": "node bin/compressly.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" },
+  "files": ["bin", "src", "web"],
+  "license": "MIT"
+}
