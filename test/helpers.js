@@ -29,6 +29,9 @@ export async function makeProject(files = SAMPLE) {
   return { root, git };
 }
 
+/** A script answers with this to act like a connection that drops before the answer is finished. */
+export const DROP = 'drop the connection';
+
 export async function fakeModel(answer) {
   const requests = [];
   const server = createServer(async (req, res) => {
@@ -40,6 +43,7 @@ export async function fakeModel(answer) {
     // A script can also ask for a provider that fails, to see what a run keeps when an answer never arrives.
     if (text && typeof text === 'object') { res.writeHead(text.status || 402); res.end('{"error":"nothing"}'); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (text === DROP) return res.end();
     const send = (event) => res.write(`data: ${JSON.stringify(event)}\n\n`);
     for (let i = 0; i < text.length; i += 37) send({ choices: [{ delta: { content: text.slice(i, i + 37) } }] });
     send({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 1000, completion_tokens: 100 } });
