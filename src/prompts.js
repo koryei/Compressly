@@ -3,7 +3,8 @@
 import { createHash } from 'node:crypto';
 import { estimateTokens } from './repo.js';
 import { redact } from './guard.js';
-import { findRepeats } from './repeats.js';
+import { findRepeats, findClones } from './repeats.js';
+import { findUnmentioned } from './unused.js';
 
 const SYSTEM = `You are Compressly, a careful senior engineer. You are given one whole repository.
 
@@ -97,7 +98,7 @@ const MAX_REPEATS = 60;
 /** One look at a few pieces of code that Compressly counted in several files. */
 function repeatLook(groups) {
   const names = groups.map((group) => group.names[0]);
-  const list = groups.map((group) => `- ${group.names.slice(0, 6).join(', ')}: in ${group.files} files, ${group.versions === 1 ? 'all the same' : `${group.versions} versions`}, about ${group.lines} lines each, for example in ${group.example}`);
+  const list = groups.map((group) => `- ${group.names.slice(0, 6).join(', ')}: in ${group.files} files, ${group.versions === 1 ? 'all the same' : `${group.versions} versions`}, about ${group.lines} lines each, ${group.places ? `with other names or small differences: ${group.places.join('; ')}` : `for example in ${group.example}`}`);
   return {
     name: `copies of ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` and ${names.length - 2} more` : ''}`,
     focus: `Only "duplicate" changes, and only for the repeated code listed here. A program counted it, so the numbers are right. Whether the copies do the same job is for you to judge.
@@ -139,7 +140,12 @@ export function planLooks(files, job, deep = false) {
     { name: 'unused code', focus: 'Only "unused" changes, anywhere in the project. For each one, make sure no other file, test, config, document or public export reaches it, including by name in a string.' },
     { name: 'slow code', focus: 'Only "slow" changes, anywhere in the project, where the same work is done again and again.' },
   ];
-  const repeats = findRepeats(files).slice(0, MAX_REPEATS);
+  const lonely = findUnmentioned(files);
+  if (lonely.length) looks[1].focus += `\nA program counted every word in the project. These names appear only where they are defined. Some may still be called by a framework, so judge each one:\n${lonely.map(({ name, path }) => `- ${name} in ${path}`).join('\n')}`;
+  const named = findRepeats(files);
+  const known = new Set(named.flatMap((group) => group.names));
+  const alike = findClones(files).filter((group) => group.extra >= 20 && !group.names.some((name) => known.has(name)));
+  const repeats = [...named, ...alike].sort((a, b) => b.extra - a.extra).slice(0, MAX_REPEATS);
   for (let i = repeats.length; i > 0; i -= REPEATS_PER_LOOK) looks.unshift(repeatLook(repeats.slice(Math.max(0, i - REPEATS_PER_LOOK), i)));
   const code = files.filter((file) => file.code && !file.test);
   const size = Math.max(ZONE_LINES, code.reduce((sum, file) => sum + file.lines, 0) / MAX_ZONES);
