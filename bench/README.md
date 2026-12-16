@@ -8,7 +8,7 @@ A document says one thing and the code does another. To notice, you have to see 
 3. Ask for every place where the documents and the code disagree.
 4. Count how many of the planted changes are reported.
 
-The facts were collected by another model using ordinary text search, so they don't favour reading everything at once. The code is never changed.
+The facts were collected by another model (DeepSeek) using ordinary text search, so they don't favour reading everything at once. It proposed 48. Five were dropped before the first run: in one the changed document was still true, in one no line of code decided it, and in three the changed line also appeared elsewhere in the same document. That leaves 43. The code is never changed.
 
 ## The three ways
 | Way | What each request sees |
@@ -17,10 +17,10 @@ The facts were collected by another model using ordinary text search, so they do
 | **Search** | The same documents, plus the code that a text search finds for each section of them, up to 100K tokens. |
 | **Parts** | The project cut into pieces of up to 100K tokens, one piece per request. |
 
-Whole and Search get the same documents in the same number of requests. Parts needs more requests, because the pieces have to cover the project. The model, its effort setting and the question are the same.
+Whole and Search get the same documents, about 12K tokens at a time, in the same number of requests. We tried four sizes without asking the model anything and kept the one that suits Search best: there it puts the proving line in view for 30 of the 43 facts. Parts needs more requests, because the pieces have to cover the project. The model, its effort setting and the question are the same.
 
 ## Rules, written before the first run
-- A planted change counts as **found** when a report quotes the changed line in the right document.
+- A planted change counts as **found** when a report quotes the changed words, from the changed line, in the right document.
 - It counts as **proved** when the report also quotes a line from the right code file.
 - Reports about anything else are counted separately. They may be real mistakes in the project or false alarms, and we don't score them without checking each one.
 - A request that fails is tried again once. If it fails again, its documents count as missed.
