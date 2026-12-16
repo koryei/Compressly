@@ -30,16 +30,20 @@ Same model, same checks: whole project in view against one part at a time. The w
 | Dec 15 | sqlglot | 2.2M | one look | 27 (0.03%) | 4 kept, 1 blocked; 827 s, $0.24 |
 | Dec 15 | Atrui | 963K | 15 looks, 9 lost to rate limits | 177 (0.3%) | 29 kept, 1 undone, 2 blocked; all tests pass; 39 min, $0.25. Too incomplete to compare |
 | Dec 15 | Adyen API packages | 1.08M | whole project, copies counted first | 1,342 (2.07%) | 45 kept, 1 undone, 26 blocked (17 because the edit did not match the file); 35 min, $0.50 |
+| Dec 15 | Adyen API packages | 1.08M | whole project, 3 passes | 3,513 (5.41%) | 100 kept, 8 undone, 22 blocked, 28 looks lost; 109 min, $1.33 |
+| Dec 15 | Adyen API packages | 1.08M | six parts of up to 192K, one pass each | 4,518 (6.96%) | 139 kept; 94 min, $0.85 |
 
 Protect on Compressly itself (44K to 54K tokens): one look found 2 problems ($0.03); three looks found 10 ($0.056). All were fixed.
 
-The comparison with one part at a time is still running on the same Adyen project. After two of six parts, working in parts had already removed 1,782 lines, more than the whole view's 1,342. So we do not claim that reading everything at once shrinks more.
+Protect on Atrui (963K tokens): 3 problems, 1 of 3 looks finished ($0.04). Ask on Atrui failed: Savant closed the connection after 30 minutes. Dropped looks and questions are now tried once more, and both runs are being repeated.
+
+**The comparison came out against us.** On the same Adyen project, six separate parts removed more than the whole project in view, even after Shrink learned to repeat. The repeated run lost 28 looks to dropped or refused requests, most of them in its second pass, so it is not a clean comparison. We do not claim that reading everything at once shrinks more.
 
 Percentages are of code outside tests. Well kept libraries barely shrink, so the fair test is an app that was built quickly. These runs were made before the safety fixes of Dec 15.
 
 ## Before launch
-- [ ] Real results on a large project
-- [ ] Comparison against one part at a time
+- [x] Real results on a large project
+- [x] Comparison against one part at a time
 - [x] Fix review findings
 - [x] Publish the repository
 - [ ] The post, the demo and the form
