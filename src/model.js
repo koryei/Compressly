@@ -35,6 +35,24 @@ export async function testProvider(provider) {
   if (bad) throw new Error(explain(response.status, provider));
 }
 
+const QUIET = 10 * 60_000; // Savant sends a sign of life every few seconds, so ten silent minutes means it's gone
+
+/** Passes pieces through, and gives up if nothing at all arrives for too long. */
+async function* untilQuiet(body, provider, limit = QUIET) {
+  const pieces = body[Symbol.asyncIterator]();
+  try {
+    while (true) {
+      let timer;
+      const silence = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${provider.label} went quiet for ten minutes. Try again.`)), limit); });
+      const { done, value } = await Promise.race([pieces.next(), silence]).finally(() => clearTimeout(timer));
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    pieces.return?.().catch(() => {}); // closes the connection when we stop early
+  }
+}
+
 /** Sends one request and hands over the answer piece by piece as it arrives. */
 export async function* stream(provider, messages, { signal, onUsage, onThinking, cacheKey } = {}) {
   const body = { model: provider.model, messages, stream: true, stream_options: { include_usage: true } };
@@ -56,7 +74,7 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
   const decoder = new TextDecoder();
   let buffer = '';
   let ended = '';
-  for await (const chunk of response.body) {
+  for await (const chunk of untilQuiet(response.body, provider)) {
     buffer += decoder.decode(chunk, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop();
