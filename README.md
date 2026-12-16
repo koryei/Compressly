@@ -1,4 +1,4 @@
-![Compressly. It reads your whole codebase at once, then makes it smaller.](brand/banner.png)
+![Compressly. It reads your whole codebase at once, and shows you what's wrong with it.](brand/banner.png)
 
 # Compressly
 
@@ -36,9 +36,9 @@ Compressly opens in its own window. It asks your name, your SubQ key and which p
 Go to your project's folder, then:
 
 ```
-compressly shrink
-compressly protect
 compressly ask "Where do the documents and the code disagree?"
+compressly protect
+compressly shrink
 ```
 
 | Option | What it does |

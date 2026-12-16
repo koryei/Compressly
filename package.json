@@ -1,7 +1,7 @@
 {
   "name": "compressly-ide",
   "version": "0.1.0",
-  "description": "A small, fast IDE that reads your whole codebase at once and makes it smaller, safer and easier to understand.",
+  "description": "A small IDE that reads your whole codebase at once, and shows you what's wrong with it.",
   "type": "module",
   "bin": { "compressly": "bin/compressly.js" },
   "scripts": {
