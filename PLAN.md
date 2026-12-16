@@ -28,6 +28,7 @@ Same model, same checks: whole project in view against one part at a time. The w
 | Dec 15 | Express | 205K | 4 looks | 138 (2.8%) | 16 kept, 1 undone, 3 blocked; mostly in its examples; 859 s, $0.14 |
 | Dec 15 | commander.js | 251K | one look | 55 (0.7%) | 4 kept; 734 s, $0.05 |
 | Dec 15 | sqlglot | 2.2M | one look | 27 (0.03%) | 4 kept, 1 blocked; 827 s, $0.24 |
+| Dec 15 | Atrui | 963K | 15 looks, 9 lost to rate limits | 177 (0.3%) | 29 kept, 1 undone, 2 blocked; all tests pass; 39 min, $0.25. Too incomplete to compare |
 
 Percentages are of code outside tests. Well kept libraries barely shrink, so the fair test is an app that was built quickly. These runs were made before the safety fixes of Dec 15.
 
