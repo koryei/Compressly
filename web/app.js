@@ -232,6 +232,14 @@ function runHead(run) {
     ${run.phase === 'opened' ? `<p class="good">Your folder is now on ${esc(run.branch)}. Your other branches haven't changed, and nothing was uploaded.</p>` : ''}`;
 }
 
+const ago = (since) => { const s = Math.max(0, Math.round((Date.now() - since) / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
+
+/** What each look is doing right now, so a long wait is never a blank screen. */
+function drawBoard(run) {
+  const said = { waiting: () => 'Waiting', reading: (l) => `Reading, ${ago(l.startedAt)}`, thinking: (l) => `Thinking, ${ago(l.startedAt)}`, writing: (l) => (l.found ? `${l.found} found so far` : 'Writing'), done: (l) => (l.found ? `${l.found} found` : 'Nothing found'), missed: () => "Didn't finish" };
+  return `<h2>What I'm doing</h2><ul class="board">${run.board.map((look) => `<li class="${look.status}"><i></i><span>${esc(look.name[0].toUpperCase() + look.name.slice(1))}</span><em>${run.job === 'ask' && look.status === 'done' ? 'Answered' : said[look.status](look)}</em></li>`).join('')}</ul>`;
+}
+
 function drawList(run) {
   if (run.job === 'shrink') {
     if (!run.changes.length) return `<p class="quiet">${busy() ? `Changes appear here one by one as they are found. ${esc(state.provider.label)} thinks before it answers, so a big project can take a few minutes to show its first one.` : run.phase === 'done' ? 'Nothing worth removing. Your code is already tight.' : 'No changes were made.'}</p>`;
@@ -264,6 +272,7 @@ const sourceButton = (s, label = '') => `<button class="source" data-act="file" 
 
 function drawDetail(run) {
   if (opened) return drawFile();
+  if (busy() && run.board.length && !picked) return drawBoard(run);
   if (run.job === 'ask') return run.sources.length ? `<h2>Where this comes from</h2><div class="sources">${run.sources.map((s, i) => sourceButton(s, `<em>${i + 1}</em>`)).join('')}</div>` : '';
   const item = [...run.changes, ...run.findings].find((entry) => entry.id === picked);
   if (!item) return run.changes.length || run.findings.length ? '<p class="quiet">Choose one on the left to see it.</p>' : '';
