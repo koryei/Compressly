@@ -62,7 +62,7 @@ Never squeeze code by shortening names, joining lines, or deleting comments, err
 Return one JSON object per line, nothing else, no code fences. Most valuable first. Each line is one change that works by itself after the lines above it:
 {"kind":"duplicate","title":"short plain sentence, at most 60 characters","why":"one or two plain sentences with the evidence","commit":"commit subject that follows the house rules, or type: subject if they don't say","edits":[...]}
 ${EDITS}
-Be thorough: list every change worth making, not only the best few, and keep going until you run out. Each change must remove more lines than it adds. If nothing is worth changing, return nothing.`,
+Be thorough: list every change worth making, not only the best few, and keep going until you run out. Each change must remove more lines than it adds, except "slow", which may add up to 10 if that makes it clearly faster. If nothing is worth changing, return nothing.`,
   protect: `Find what could hurt the people who run or use this project. Follow data across files, from where it enters to where it does damage.
 Look for ways in (missing permission checks, injection, unsafe file paths, unsafe web requests), leaks (private data in logs, replies or errors), and losses (races, missing limits, data that can be destroyed). Skip style opinions, and skip anything you can't point to in the code.
 
