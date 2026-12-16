@@ -61,7 +61,8 @@ export async function* stream(provider, messages, { signal, onUsage, cacheKey } 
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
       if (data === '[DONE]') { ended ||= 'stop'; continue; }
-      const event = JSON.parse(data);
+      let event;
+      try { event = JSON.parse(data); } catch { continue; } // one garbled line shouldn't throw away a whole run
       if (event.error) throw new Error(`${provider.label} stopped early. Try again.`);
       if (event.usage) onUsage?.(event.usage);
       const choice = event.choices?.[0];
