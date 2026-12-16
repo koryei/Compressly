@@ -7,6 +7,7 @@ import { home } from './config.js';
 import { checkPath, checkAdded } from './guard.js';
 import { countLines } from './repo.js';
 
+const MOST_FILES = 1000;
 const INSTALLED = ['node_modules', '.venv', 'venv', 'vendor', 'target'];
 
 export class Workshop {
@@ -45,39 +46,67 @@ export class Workshop {
     return full;
   }
 
+  /** Works out what one file looks like after one edit. Throws a plain reason when the edit doesn't fit. */
+  edited(path, now, isNew, edit) {
+    if (typeof edit.create === 'string') {
+      if (now !== null) throw new Error('It tries to create a file that already exists.');
+      return edit.create.endsWith('\n') ? edit.create : `${edit.create}\n`;
+    }
+    if (now === null || (!isNew && !this.files.has(path) && !this.made.has(path))) throw new Error("It edits a file that wasn't part of what was read.");
+    if (edit.delete === true) return null;
+    if (typeof edit.replace !== 'string') throw new Error('One of its edits is incomplete.');
+    const missing = (text) => new Error(this.files.get(path)?.text.includes(text) ? 'An earlier change already reworked this code.' : "The text it wants to change isn't in the file.");
+    if (typeof edit.from === 'string' && typeof edit.to === 'string') {
+      // Names only the first and last line of a block, so removing a long one doesn't mean copying all of it.
+      const lines = now.split('\n');
+      const same = (line, text) => line.trimEnd() === text.trimEnd();
+      const starts = lines.flatMap((line, i) => (same(line, edit.from) ? [i] : []));
+      if (!edit.from.trim() || !edit.to.trim()) throw new Error('One of its edits is incomplete.');
+      if (starts.length > 1) throw new Error('The text it wants to change appears more than once.');
+      const end = starts.length ? lines.findIndex((line, i) => i >= starts[0] && same(line, edit.to)) : -1;
+      if (end < 0) throw missing(edit.from);
+      lines.splice(starts[0], end - starts[0] + 1, ...(edit.replace === '' ? [] : edit.replace.replace(/\n$/, '').split('\n')));
+      return lines.join('\n');
+    }
+    if (typeof edit.find !== 'string' || !edit.find) throw new Error('One of its edits is incomplete.');
+    const places = now.split(edit.find).length - 1;
+    if (places > 1) throw new Error('The text it wants to change appears more than once.');
+    if (!places) throw missing(edit.find);
+    return now.replace(edit.find, () => edit.replace);
+  }
+
   /** Writes one change and commits it. Throws a plain reason when the change isn't allowed or doesn't fit. */
   async apply(change, { mustShrink }) {
     if (!Array.isArray(change.edits) || !change.edits.length) throw new Error('It came without any edits.');
-    const after = new Map();
-    const before = new Map();
+    // One edit can name many files. Those files stand alone: if one doesn't fit, it is left as it was.
+    const steps = new Map();
+    const shared = new Set();
     for (const edit of change.edits) {
-      const blocked = checkPath(this.dir, edit?.path);
-      if (blocked) throw new Error(blocked);
-      const full = await this.locate(edit.path);
-      if (!before.has(edit.path)) {
-        const text = await readFile(full, 'utf8').catch(() => null);
-        before.set(edit.path, text);
-        after.set(edit.path, text);
-      }
-      const now = after.get(edit.path);
-      if (typeof edit.create === 'string') {
-        if (now !== null) throw new Error('It tries to create a file that already exists.');
-        after.set(edit.path, edit.create.endsWith('\n') ? edit.create : `${edit.create}\n`);
-      } else if (now === null || (before.get(edit.path) !== null && !this.files.has(edit.path) && !this.made.has(edit.path))) {
-        throw new Error("It edits a file that wasn't part of what was read.");
-      } else if (edit.delete === true) {
-        after.set(edit.path, null);
-      } else {
-        if (typeof edit.find !== 'string' || typeof edit.replace !== 'string' || !edit.find) throw new Error('One of its edits is incomplete.');
-        const places = now.split(edit.find).length - 1;
-        if (places !== 1) {
-          if (places) throw new Error('The text it wants to change appears more than once.');
-          const overlaps = this.files.get(edit.path)?.text.includes(edit.find);
-          throw new Error(overlaps ? 'An earlier change already reworked this code.' : "The text it wants to change isn't in the file.");
-        }
-        after.set(edit.path, now.replace(edit.find, () => edit.replace));
+      const many = Array.isArray(edit?.paths);
+      for (const path of many ? new Set(edit.paths) : [edit?.path]) {
+        const blocked = checkPath(this.dir, path);
+        if (blocked) throw new Error(blocked);
+        steps.set(path, [...(steps.get(path) || []), edit]);
+        if (many) shared.add(path);
       }
     }
+    if (steps.size > MOST_FILES) throw new Error(`It touches more than ${MOST_FILES} files at once.`);
+    const after = new Map();
+    const before = new Map();
+    let skipped = 0;
+    for (const [path, edits] of steps) {
+      const text = await readFile(await this.locate(path), 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
+      try {
+        let now = text;
+        for (const edit of edits) now = this.edited(path, now, text === null, edit);
+        before.set(path, text);
+        after.set(path, now);
+      } catch (error) {
+        if (!shared.has(path)) throw error;
+        skipped++;
+      }
+    }
+    if (skipped > after.size) throw new Error("It doesn't fit most of the files it names.");
     const all = (side) => [...side.values()].map((text) => text || '').join('\n');
     const added = checkAdded(all(before), all(after));
     if (added) throw new Error(added);
@@ -98,7 +127,7 @@ export class Workshop {
     const fallback = `refactor: ${change.title[0].toLowerCase()}${change.title.slice(1)}`.slice(0, 72).trim();
     // Commit rules often live outside the files Savant read, so try the most common style before giving up.
     await this.commit(subject).catch((error) => { if (subject === fallback) throw error; return this.commit(fallback); });
-    return { commit: await this.head(), delta, paths: [...after.keys()] };
+    return { commit: await this.head(), delta, paths: [...after.keys()], skipped };
   }
 
   /** Commits normally, so the project's own commit rules get their say and can refuse a change. */
