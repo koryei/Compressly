@@ -20,9 +20,9 @@ let map = null;
 let point = -1;       // which part of the answer is traced on the map
 
 const JOBS = {
-  shrink: { name: 'Shrink', line: 'Remove repeated, unused and slow code. Every change has to pass your check or it gets undone.', go: 'Shrink this project' },
-  protect: { name: 'Protect', line: 'Follow data through every file to find security holes and leaked keys, then fix the ones you pick.', go: 'Check this project' },
   ask: { name: 'Ask', line: 'Ask about the code and the documents together. Answers point to the exact line.', go: 'Ask' },
+  protect: { name: 'Protect', line: 'Follow data through every file to find security holes and leaked keys, then fix the ones you pick.', go: 'Check this project' },
+  shrink: { name: 'Shrink', line: 'Remove repeated, unused and slow code. Every change has to pass your check or it gets undone.', go: 'Shrink this project' },
 };
 const ICONS = {
   folder: 'M2 4h4l1.5 2H14v7H2z', home: 'M2 7.5 8 2.5l6 5V13H2z', shrink: 'M2 2l4 4M6 2.5V6H2.5M14 14l-4-4M10 13.5V10h3.5', protect: 'M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z',
