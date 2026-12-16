@@ -42,8 +42,9 @@ test('protect --fix saves the fix on a branch', async () => {
 });
 
 test('ask answers a person in plain text with its sources', async () => {
-  const { code, out } = await cli(['ask', 'How do totals work?'], 'They add up. [[src/cart.js::return sum;]]');
+  const { code, out } = await cli(['ask', 'How do totals work?'], '\u001b[2JThey add up. [[src/cart.js::return sum;]]');
   assert.equal(code, 0);
+  assert.ok(!out.includes('\u001b'), 'control codes are removed');
   assert.match(out, /They add up\. \[1\]\n\n\[1\] src\/cart\.js:6 {2}return sum;/);
 });
 
