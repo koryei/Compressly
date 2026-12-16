@@ -121,7 +121,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
         if (state.phase === 'checking') once('checking', `First I make sure your check passes: ${check}`);
         if (state.phase === 'reading') once('reading', `I'm reading all ${count(project.files.length - state.leftOut.length, 'file')} at once, about ${count(state.tokens, 'token')}. ${provider.label} thinks before it answers, so this can take a few minutes.`);
         if (state.pass > 1 && state.phase === 'reading') once(`pass ${state.pass}`, `Pass ${state.pass}: reading the project again as it is now.`);
-        if (state.looks > 1) for (const { name, status, found } of state.board) if (['done', 'missed'].includes(status)) once(`look ${state.pass} ${name}`, `Looked at ${name}: ${status === 'missed' ? "didn't finish" : found ? `${found} found` : 'nothing'}`);
+        if (state.looks > 1) for (const { name, status, found, reason } of state.board) if (['done', 'missed'].includes(status)) once(`look ${state.pass} ${name}`, `Looked at ${name}: ${status === 'missed' ? `didn't finish. ${reason}` : found ? `${found} found` : 'nothing'}`);
         for (const item of state.changes) if (LABEL[item.status]) once(item.id, `${LABEL[item.status].padEnd(7)} ${item.status === 'kept' ? `${item.delta > 0 ? '+' : ''}${item.delta}  ` : ''}${item.title}${item.reason ? `. ${item.reason}` : ''}`);
       },
     });
