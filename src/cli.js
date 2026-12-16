@@ -104,7 +104,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   const colour = err.isTTY && !env.NO_COLOR;
   const paint = { star: (text) => (colour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text), quiet: (text) => (out.isTTY && !env.NO_COLOR ? `\x1b[2m${text}\x1b[0m` : text) };
   const note = (text) => err.write(`${paint.star('✦')} ${safe(text)}\n`);
-  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, status: 'failed', error: message }, null, 2)}\n`); else err.write(`${message}\n`); return 1; };
+  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, status: 'failed', error: message }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
 
   let run;
   try {
@@ -135,7 +135,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
     }
     const answer = result(run, project);
     out.write(`${values.json ? JSON.stringify(answer, null, 2) : describe(answer, paint)}\n`);
-    if (run.state.error && !values.json) err.write(`${run.state.error}\n`);
+    if (run.state.error && !values.json) err.write(`${safe(run.state.error)}\n`);
     return run.state.phase === 'done' ? 0 : 1;
   } catch (error) {
     return fail(error.message);
