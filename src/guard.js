@@ -1,0 +1,50 @@
+// The rules Savant can't talk its way around. They are enforced here in code, so even if a file in the
+// project tricks the model, a bad change still can't get through.
+import { isRules, isSecretFile, isTest, inside } from './repo.js';
+
+const SECRETS = [
+  ['AWS key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
+  ['GitHub token', /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g],
+  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/g],
+  ['Stripe key', /\b[rs]k_live_[A-Za-z0-9]{16,}/g],
+  ['Google key', /\bAIza[A-Za-z0-9_-]{35}\b/g],
+  ['AI provider key', /\bsk-[A-Za-z0-9_-]{24,}/g],
+  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g],
+  ['password in a link', /\b[a-z][a-z0-9+]*:\/\/[^\s:/@'"`$<{]+:[^\s@/'"`$<{]+@/g],
+];
+
+/** Replaces anything that looks like a real key with a label, before a file leaves this computer. */
+export function redact(text) {
+  const found = [];
+  let clean = text;
+  for (const [kind, pattern] of SECRETS) {
+    for (const match of text.matchAll(pattern)) found.push({ kind, line: text.slice(0, match.index).split('\n').length });
+    clean = clean.replace(pattern, `[REDACTED ${kind}]`);
+  }
+  return { clean, found };
+}
+
+// Things a cleanup has no reason to add: running programs, running text as code, or reaching the network.
+const RISKY = [
+  ['runs another program', /child_process|\bsubprocess\b|os\.system|\bpopen\b|Runtime\.getRuntime|exec\.Command|\bspawn(?:Sync)?\s*\(|\bexec(?:Sync|File)?\s*\(/],
+  ['runs text as code', /\beval\s*\(|new Function\s*\(|\b__import__\s*\(|pickle\.loads|vm\.runIn/],
+  ['reaches the network', /https?:\/\/|\bfetch\s*\(|XMLHttpRequest|WebSocket|urllib|\brequests\.|net\.(?:connect|Dial)|http\.(?:Get|Post|request)/],
+];
+
+export const PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)\/|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|setup\.py|pyproject\.toml|Cargo\.toml|go\.mod)$/;
+
+export function checkPath(root, path) {
+  if (typeof path !== 'string' || !path || !inside(root, path) || path.startsWith('/')) return 'It points outside the project.';
+  if (isSecretFile(path)) return 'It touches a file that holds secrets.';
+  if (isRules(path)) return "It edits the project's own rules.";
+  if (PROTECTED.test(path)) return 'It edits build or automation settings.';
+  if (isTest(path)) return 'It edits the tests that are meant to judge it.';
+  return '';
+}
+
+/** Compares a file before and after, and names any new power the change would give it. */
+export function checkAdded(before, after) {
+  const count = (text, pattern) => (text.match(new RegExp(pattern, 'g')) || []).length;
+  const hit = RISKY.find(([, pattern]) => count(after, pattern) > count(before, pattern));
+  return hit ? `It adds code that ${hit[0]}.` : '';
+}
