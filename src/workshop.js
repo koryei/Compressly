@@ -127,9 +127,14 @@ export class Workshop {
       await mkdir(dirname(full), { recursive: true });
       await writeFile(full, text);
     }
-    await git(this.dir, ['add', '-A', '--', ...after.keys()]);
-    const subject = String(change.commit || `refactor: ${change.title}`).replace(/\s+/g, ' ').slice(0, 72).trim();
-    const fallback = `refactor: ${change.title[0].toLowerCase()}${change.title.slice(1)}`.slice(0, 72).trim();
+    await git(this.dir, ['add', '-A', '--', ...after.keys()]).catch(async (error) => {
+      // A write git refuses leaves a new file behind, and the next try would call that file already there.
+      for (const [path, text] of before) if (text === null) await rm(join(this.dir, path), { force: true });
+      throw error;
+    });
+    const title = change.title || 'Untitled change';
+    const subject = String(change.commit || `refactor: ${title}`).replace(/\s+/g, ' ').slice(0, 72).trim();
+    const fallback = `refactor: ${title[0].toLowerCase()}${title.slice(1)}`.slice(0, 72).trim();
     // Commit rules often live outside the files Savant read, so try the most common style before giving up.
     await this.commit(subject).catch((error) => { if (subject === fallback) throw error; return this.commit(fallback); });
     return { commit: await this.head(), delta, paths: [...after.keys()], skipped };
