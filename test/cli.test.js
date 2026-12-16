@@ -61,3 +61,12 @@ test('uses the connected model, then the key from the environment', () => {
   assert.equal(pickProvider({ provider: null }, { SUBQ_API_KEY: 'x' }).id, 'savant');
   assert.throws(() => pickProvider({ provider: null }, {}), /No model is connected/);
 });
+
+test("a failing check can't write control codes to the terminal", async () => {
+  // The check's own output reaches the person too, so it is cleaned like everything else.
+  const { code, err } = await cli(['shrink', '--check', String.raw`printf '\033[2J\033[H\r'; exit 1`]);
+  assert.equal(code, 1);
+  assert.ok(!err.includes('\u001b'), 'no escape codes');
+  assert.ok(!err.includes('\r'), 'no carriage returns');
+  assert.match(err, /even before any change/);
+});

@@ -42,6 +42,29 @@ test('a second request while a project opens is refused, and nothing is lost', a
   await app.close();
 });
 
+test('a check that cannot start is reported, not fatal', async () => {
+  const app = await startServer({ version: '0.1.0' });
+  const page = await (await fetch(app.url)).text();
+  const key = /content="([0-9a-f]{48})"/.exec(page)[1];
+  const { root } = await makeProject();
+  await app.open(root);
+  const post = (name, body) => fetch(`${app.url}api/${name}`, { method: 'POST', headers: { 'x-compressly': key }, body: JSON.stringify(body) });
+  // A null byte can't be handed to a program, so this command fails before it starts.
+  await post('command', { command: 'ech\u0000o hi' });
+  const stray = [];
+  const watch = (error) => stray.push(error);
+  process.on('unhandledRejection', watch);
+  try {
+    assert.equal((await post('check', {})).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(stray, []);
+    assert.equal((await post('name', { name: 'Sam' })).status, 200);
+  } finally {
+    process.off('unhandledRejection', watch);
+    await app.close();
+  }
+});
+
 test('never keeps a password stored in a git link', () => {
   assert.deepEqual(parseRemote('https://user:secret@github.com/a/b.git'), { host: 'github.com', name: 'a/b' });
   assert.deepEqual(parseRemote('git@github.com:a/b.git'), { host: 'github.com', name: 'a/b' });
