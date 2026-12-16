@@ -34,10 +34,11 @@ export function redact(text) {
   return { clean, found };
 }
 
-// Things a cleanup has no reason to add: running programs, running text as code, or reaching the network.
+// Things a cleanup has no reason to add: running programs, running text as code, deleting files, or reaching the network.
 const RISKY = [
   ['runs another program', /child_process|worker_threads|\bsubprocess\b|os\.system|\bpopen\b|Runtime\.getRuntime|ProcessBuilder|exec\.Command|\b(?:spawn(?:Sync)?|fork|exec(?:Sync|File|FileSync)?)\s*\(/],
   ['runs text as code', /\beval\s*\(|new Function\s*\(|\b__import__\s*\(|import_module\s*\(|pickle\.loads|vm\.runIn/],
+  ['deletes files', /\b(?:rmSync|unlinkSync|rmdirSync|truncateSync|unlink|rmdir|rmtree|removeSync|RemoveAll|remove_dir_all|remove_file)\s*\(|\bfs(?:Promises)?\.rm\s*\(|\bos\.[Rr]emove\s*\(/],
   ['reaches the network', /https?:\/\/|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|urllib|\brequests\.|new\s+(?:net\.)?Socket|net\.(?:connect|createConnection|Dial)|http\.(?:Get|Post|request)/],
 ];
 // Loading one of these is fine if the touched files already did, since sharing code may move the import.
@@ -46,7 +47,7 @@ const NETWORK_MODULES = /['"](?:node:)?(?:https?|http2|net|dgram|dns|tls)(?:\/[\
 const TEST_MARK = /#\[(?:\w+::)?test\b|#\[cfg\(test\)\]|\bdef test_|^\s*(?:it|test|describe)(?:\.\w+)?\s*\(/m;
 
 // Build, automation and test settings. Changing one could switch off the check that judges every change.
-export const PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)\/|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|Rakefile|Gemfile|setup\.(py|cfg)|pyproject\.toml|pytest\.ini|tox\.ini|Cargo\.toml|build\.rs|go\.(mod|work)|pom\.xml|build\.gradle(\.kts)?|requirements[^/]*\.txt|[jt]sconfig[^/]*\.json|\.mocharc[^/]*|\.babelrc[^/]*|karma\.conf\.[cm]?[jt]s|[^/]+\.config\.([cm]?[jt]s|json)|(jest|vitest)[.-]setup\.[cm]?[jt]sx?)$/i;
+export const PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)(\/|$)|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|Rakefile|Gemfile|setup\.(py|cfg)|pyproject\.toml|pytest\.ini|tox\.ini|Cargo\.toml|build\.rs|go\.(mod|work)|pom\.xml|build\.gradle(\.kts)?|requirements[^/]*\.txt|[jt]sconfig[^/]*\.json|\.mocharc[^/]*|\.babelrc[^/]*|karma\.conf\.[cm]?[jt]s|[^/]+\.config\.([cm]?[jt]s|json)|(jest|vitest)[.-]setup\.[cm]?[jt]sx?)$/i;
 
 export function checkPath(root, path) {
   if (typeof path !== 'string' || !path || !inside(root, path) || path.startsWith('/')) return 'It points outside the project.';
