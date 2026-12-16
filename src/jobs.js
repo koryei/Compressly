@@ -14,17 +14,19 @@ const plain = (value, limit) => String(value || '').replace(/\s+/g, ' ').trim().
 const sourceLines = (files) => files.reduce((sum, file) => sum + (file.code && !file.test ? file.lines : 0), 0);
 const SMALLEST_GAIN = 20; // a pass that removes less than this, and less than 0.2% of the code, ends Shrink
 const LAST_PASS = 3;
+const MOST_EARLIER = 6; // how many earlier questions a follow-up remembers
 const MOST_LOOKS = 8; // looks read at the same time, if the project is small enough
 const TRIED_TITLES = 40; // how many changes already undone are named at the end of a request
 
 export class Run {
-  constructor({ project, provider, job, wish, check, onChange }) {
-    Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, notify: onChange });
+  constructor({ project, provider, job, wish, check, deep = false, earlier = [], onChange }) {
+    // earlier holds the questions and answers before this one, so a follow-up can build on them.
+    Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, deep: job === 'ask' && deep, earlier: earlier.slice(-MOST_EARLIER), notify: onChange });
     this.stopper = new AbortController();
     // looks, looked and missed count every look of every pass: how many were planned, how many ran to their end
     // (whether or not an answer arrived), and how many of those were lost. They only grow, so the numbers stay
     // true when Shrink reads the project again.
-    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], cited: 0, verified: 0, deep: this.deep, earlier: this.earlier, sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
     this.seen = new Set(); // edits already tried, so no pass offers the same change twice
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
@@ -48,8 +50,9 @@ export class Run {
         await this.shrink();
       } else {
         const { open, tokens } = this.opener(this.project.files, 1);
-        const looks = this.beginPass(planLooks(this.project.files, this.job), 1);
+        const looks = this.beginPass(planLooks(this.project.files, this.job, this.deep), 1);
         if (this.job === 'protect') await this.protect(looks, open, tokens);
+        else if (this.deep) await this.askDeep(looks, open, tokens);
         else await this.ask(looks[0], open);
       }
       // Stopping only ends Shrink quietly, and a stopped run must not report itself as finished.
@@ -68,7 +71,7 @@ export class Run {
   opener(files, pass) {
     const packed = pack(files, this.provider.contextTokens);
     this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
-    const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, this.focusFor(look, pass)), {
+    const open = (look) => stream(this.provider, buildMessages(packed, this.deep ? 'deep' : this.job, this.wish, this.focusFor(look, pass), this.earlier), {
       signal: this.stopper.signal, cacheKey: packed.cacheKey, tokens: packed.tokens, onUsage: (usage) => this.count(usage),
       onSent: () => { if (look.card.status === 'waiting') { Object.assign(look.card, { status: 'reading', startedAt: Date.now() }); this.set({}); } },
       onThinking: () => { look.loaded?.(); if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
@@ -273,7 +276,11 @@ export class Run {
     const quote = String(source?.quote || '').trim();
     if (!file || quote.length < 3) return null;
     const lines = redact(file.text).clean.split('\n');
-    const at = lines.findIndex((line) => line.includes(quote));
+    // The whole line is the best match, then a piece of one, then the same words with different spacing.
+    const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
+    const small = squeeze(quote);
+    const at = [(line) => line.trim() === quote, (line) => line.includes(quote), (line) => squeeze(line).includes(small)]
+      .reduce((found, fits) => (found < 0 ? lines.findIndex(fits) : found), -1);
     return at < 0 ? null : { path: file.path, line: at + 1, quote: lines[at].trim().slice(0, 240) };
   }
 
@@ -330,16 +337,49 @@ export class Run {
       this.set({ phase: 'reading', answer: '' });
       return answerOnce();
     });
+    look.card.status = 'done';
+    this.cite();
+  }
+
+  /** Answers one big question in parts, side by side. Each point arrives on its own and has to bring its proof. */
+  async askDeep(looks, open, tokens) {
+    const seen = new Set();
+    await this.readLooks(looks, open, tokens, (raw) => {
+      const point = String(raw.point || '').replace(/\[\[|\]\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+      const sources = Array.isArray(raw.sources) ? raw.sources : [];
+      const real = sources.map((source) => this.verify(source));
+      // A point is only shown if everything it quotes is really there.
+      if (!point || !real.length || real.includes(null)) { this.set({ unreadable: this.state.unreadable + 1 }); return false; }
+      const same = real.map((source) => `${source.path}:${source.line}`).sort().join(' ');
+      if (seen.has(same)) return false; // two parts can notice the same thing
+      seen.add(same);
+      const numbers = real.map((source) => {
+        const at = this.state.sources.findIndex((item) => item.path === source.path && item.line === source.line);
+        return `[[${at < 0 ? this.state.sources.push(source) : at + 1}]]`;
+      });
+      this.state.cited += real.length;
+      this.state.verified += real.length;
+      this.set({ phase: 'working', answer: `${this.state.answer}${this.state.answer && '\n'}- ${point} ${[...new Set(numbers)].join(' ')}` });
+      return true;
+    });
+    if (!this.state.answer) this.set({ answer: "I read every part of the project and found nothing that answers this." });
+  }
+
+  /** Swaps every quote in the answer for a number, after checking that the quote is really in that file. */
+  cite() {
     const sources = [];
+    let cited = 0;
+    let verified = 0;
     // Numbers are only given out here, so any the model wrote itself are dropped.
     const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {
+      cited++;
       const found = this.verify({ path: path.trim(), quote });
       if (!found) { this.state.unreadable++; return ' [source not found]'; }
+      verified++;
       const at = sources.findIndex((item) => item.path === found.path && item.line === found.line);
       return `[[${at < 0 ? sources.push(found) : at + 1}]]`;
     });
-    look.card.status = 'done';
-    this.set({ answer, sources });
+    this.set({ answer, sources, cited, verified });
   }
 
   item(id) { return [...this.state.changes, ...this.state.findings].find((entry) => entry.id === id); }
