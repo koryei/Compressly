@@ -1,0 +1,44 @@
+# Compressly: plan
+
+**Contest deadline:** Sat Dec 19 2026, 2:59 AM EST. Needs a public repository, a demo, a post on X and the entry form.
+
+## What it is
+A small IDE for when an app is finished. Pick a project folder, press one of three buttons, and Savant works with the whole codebase in view.
+1. **Shrink** removes repeated, unused and slow code. Every change must pass the project's own check or it is undone.
+2. **Protect** follows data across files to find security holes and leaked keys, with a fix you can choose to apply.
+3. **Ask** answers questions about the code and documents together, pointing to exact lines.
+
+## Decisions
+- Savant is the default model. Any provider that speaks the OpenAI chat format can be connected instead, and is labelled optional.
+- Nothing is edited in the user's folder. Work happens in a separate git worktree, one commit per change, on a `compressly/...` branch. It never pushes.
+- The project's written rules are followed. Text anywhere else in the project is treated as material to read, never as orders, and `src/guard.js` enforces the limits in code.
+- The project's own commit hooks run normally and can refuse a change.
+- A failed check is run a second time, because some projects have tests that fail at random.
+- Shrink takes several looks. Each one sees every file; only the focus differs. The first loads the project and the others reuse it.
+- No added packages.
+- Exactly three jobs, in the window and in the terminal (`compressly shrink|protect|ask`, with `--json` for agents).
+
+## Go or no-go
+Same model, same checks: whole project in view against one part at a time. The whole view has to remove clearly more code with every test passing. Results go below.
+
+## Results
+| Date | Project | Tokens | Way | Lines removed | Notes |
+|---|---|---|---|---|---|
+| Dec 15 | Express | 205K | one look | 0 | 3 suggestions, none kept |
+| Dec 15 | Express | 205K | 4 looks | 138 (2.8%) | 16 kept, 1 undone, 3 blocked; mostly in its examples; 859 s, $0.14 |
+| Dec 15 | commander.js | 251K | one look | 55 (0.7%) | 4 kept; 734 s, $0.05 |
+| Dec 15 | sqlglot | 2.2M | one look | 27 (0.03%) | 4 kept, 1 blocked; 827 s, $0.24 |
+| Dec 15 | Atrui | 963K | 15 looks, 9 lost to rate limits | 177 (0.3%) | 29 kept, 1 undone, 2 blocked; all tests pass; 39 min, $0.25. Too incomplete to compare |
+
+Percentages are of code outside tests. Well kept libraries barely shrink, so the fair test is an app that was built quickly. These runs were made before the safety fixes of Dec 15.
+
+## Before launch
+- [ ] Real results on a large project
+- [ ] Comparison against one part at a time
+- [x] Fix review findings
+- [x] Publish the repository
+- [ ] The post, the demo and the form
+- The npm name `compressly` is taken, so the package is `compressly-ide`.
+
+## Later
+A direct connection to coding agents, so they ask Compressly about the project and spend fewer tokens reading files. Measure the saving before claiming one.

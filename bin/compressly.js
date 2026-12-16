@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { startServer } from '../src/server.js';
+import { runCli, isJob, HELP } from '../src/cli.js';
+
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log(version); process.exit(); }
+if (isJob(args[0])) {
+  // Ctrl+C stops the job, cleans up the separate copy and still reports what was finished.
+  const code = await runCli(args, { onRun: (run) => { for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => run.stop()); } });
+  await new Promise((resolve) => process.stdout.write('', resolve)); // let a long result finish printing
+  process.exit(code);
+}
+if (args.includes('--help') || args.includes('-h')) { console.log(HELP); process.exit(); }
+const portAt = args.indexOf('--port');
+const port = portAt < 0 ? 0 : Number(args[portAt + 1]);
+const folder = args.find((arg, i) => !arg.startsWith('--') && (portAt < 0 || i !== portAt + 1));
+
+const app = await startServer({ port, version });
+if (folder) await app.open(resolve(folder)).catch((error) => console.error(error.message));
+console.log(`Compressly is open at ${app.url}\nPress Ctrl+C to close it.`);
+if (!args.includes('--no-open')) openWindow(app.url);
+
+let closing = false;
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (closing) return; closing = true; await app.close(); process.exit(); });
+
+/** Opens its own window when Chrome is installed, and a normal browser tab when it isn't. */
+function openWindow(url) {
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const [file, list] = process.platform === 'darwin'
+    ? existsSync(chrome) ? [chrome, [`--app=${url}`, '--window-size=1360,880']] : ['open', [url]]
+    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  spawn(file, list, { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+}

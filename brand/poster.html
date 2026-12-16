@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Compressly brand</title>
+<link rel="stylesheet" href="../web/style.css">
+<style>
+@font-face { font-family: Newsreader; src: url(../web/fonts/newsreader.woff2); font-weight: 200 800; }
+@font-face { font-family: Hanken; src: url(../web/fonts/hanken-grotesk.woff2); font-weight: 100 900; }
+@font-face { font-family: Code; src: url(../web/fonts/jetbrains-mono.woff2); font-weight: 100 800; }
+html, body { height: auto; } body { overflow: visible; width: 1600px; background: var(--ground); }
+.hero { position: relative; height: 760px; background: var(--blue); color: #fff; overflow: hidden; }
+.hero .loose { position: absolute; left: 930px; top: 0; width: 670px; height: 760px; background: none; }
+.hero div { position: absolute; left: 72px; bottom: 64px; }
+.hero h1 { font-size: 196px; line-height: .9; letter-spacing: -.035em; margin-left: -8px; }
+.hero p { font-size: 30px; margin-top: 34px; }
+.hero .star { position: absolute; left: 72px; top: 68px; }
+.screen { padding: 88px 72px 0; } .screen img { width: 100%; display: block; border: 1px solid var(--edge); }
+.screen p { font-size: 20px; color: var(--soft); margin-top: 18px; }
+section { padding: 96px 72px 0; } section h2 { font: 300 52px/1.1 Newsreader, serif; letter-spacing: -.02em; margin-bottom: 40px; }
+.voice { display: grid; grid-template-columns: 1fr 1fr; gap: 26px 80px; } .voice p { display: grid; grid-template-columns: 40px 1fr; gap: 22px; font: 300 36px/1.25 Newsreader, serif; letter-spacing: -.01em; align-items: start; } .voice canvas { margin-top: 5px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; }
+.type b { display: block; font-weight: 400; font-size: 84px; line-height: 1.1; } .type div { margin-bottom: 26px; } .type span { color: var(--soft); font-size: 18px; }
+.colours { display: grid; grid-template-columns: 2fr 1.2fr 1fr; grid-template-rows: 190px 120px; } .colours div { padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between; font-size: 17px; } .colours b { font-weight: 600; }
+footer { margin: 96px 72px 72px; display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; } footer p { font-size: 20px; color: var(--soft); max-width: 30em; }
+</style></head><body>
+<div class="hero"><canvas class="loose"></canvas><canvas class="star" id="s"></canvas><div><h1>Compressly</h1><p>It reads your whole codebase at once, then makes it smaller.</p></div></div>
+<div class="screen"><img src="app.png" alt="Compressly after a run"><p id="cap"></p></div>
+<section><h2>How it talks</h2><div class="voice" id="voice"></div></section>
+<section class="two"><div class="type"><h2>Type</h2>
+<div><b style="font-family:Newsreader;font-weight:300;letter-spacing:-.02em">Newsreader</b><span>When Compressly speaks</span></div>
+<div><b style="font-family:Hanken;font-weight:500;letter-spacing:-.02em">Hanken Grotesk</b><span>Buttons, lists and labels</span></div>
+<div><b style="font-family:Code;font-size:64px;line-height:1.4">JetBrains Mono</b><span>Your code, and nothing else</span></div></div>
+<div><h2>Colour</h2><div class="colours">
+<div style="background:#2b4bff;color:#fff"><b>Press blue</b><span>Start here, or removed<br>#2B4BFF</span></div><div style="background:#f2f1ee;color:#0b0b0c"><b>Paper</b><span>#F2F1EE</span></div><div style="background:#0b0b0c;border:1px solid #2a2a2e"><b>Ink</b><span>#0B0B0C</span></div>
+<div style="background:#62cf8b;color:#0b0b0c"><b>Passed</b><span>#62CF8B</span></div><div style="background:#eeb753;color:#0b0b0c"><b>Undone</b><span>#EEB753</span></div><div style="background:#ff7a6e;color:#0b0b0c"><b>Broken</b><span>#FF7A6E</span></div></div>
+<h2 style="margin:56px 0 28px">Numbers</h2><canvas id="n"></canvas></div></section>
+<footer><canvas id="big"></canvas><p>One star, one blue, square pixels. Every pixel stands for lines of your code, so when the code shrinks, the picture does too.</p></footer>
+<script type="module">
+import { star, number, press } from '../web/pixels.js';
+await document.fonts.ready;
+star(document.querySelector('#s'), { size: 14, color: '#fff' });
+star(document.querySelector('#big'), { size: 12, color: '#2b4bff' });
+const f = await (await fetch('facts.json')).json();
+number(document.querySelector('#n'), f.lines, { size: 14 });
+document.querySelector('#cap').textContent = f.caption;
+for (const line of f.voice) { const p = document.createElement('p'); const c = document.createElement('canvas'); p.append(c, line); document.querySelector('#voice').append(p); star(c, { size: 4, color: '#93a5ff' }); }
+press(document.querySelector('.loose'), 0.42);
+</script></body></html>
