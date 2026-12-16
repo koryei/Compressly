@@ -74,6 +74,7 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
   const decoder = new TextDecoder();
   let buffer = '';
   let ended = '';
+  let whole = false; // the provider has said the answer is whole, so the rest of the connection doesn't matter
   for await (const chunk of untilQuiet(response.body, provider)) {
     buffer += decoder.decode(chunk, { stream: true });
     const lines = buffer.split('\n');
@@ -81,7 +82,7 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
     for (const line of lines) {
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
-      if (data === '[DONE]') { ended ||= 'stop'; continue; }
+      if (data === '[DONE]') { ended ||= 'stop'; whole = true; continue; }
       let event;
       try { event = JSON.parse(data); } catch { continue; } // one garbled line shouldn't throw away a whole run
       if (event.error) throw new Error(`${provider.label} stopped early. Try again.`);
@@ -92,6 +93,7 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
       if (choice?.finish_reason) ended = choice.finish_reason;
       if (choice?.delta?.content) yield choice.delta.content;
     }
+    if (whole) break;
   }
   if (!ended) throw new Error(`The connection to ${provider.label} dropped before it finished.`);
   if (ended === 'length') throw new Error(`${provider.label} ran out of room before it finished. Everything above is still good; run it again for more.`);
