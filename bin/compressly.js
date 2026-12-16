@@ -3,13 +3,18 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { startServer } from '../src/server.js';
+import { runCli, isJob, HELP } from '../src/cli.js';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const args = process.argv.slice(2);
-if (args.includes('--help')) {
-  console.log('compressly [folder]   Open Compressly, with a project if you name one.\n  --no-open           Print the address without opening a window.\n  --port <number>     Use a fixed port.');
-  process.exit();
+if (args.includes('--version')) { console.log(version); process.exit(); }
+if (isJob(args[0])) {
+  // Ctrl+C stops the job, cleans up the separate copy and still reports what was finished.
+  const code = await runCli(args, { onRun: (run) => { for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => run.stop()); } });
+  await new Promise((resolve) => process.stdout.write('', resolve)); // let a long result finish printing
+  process.exit(code);
 }
+if (args.includes('--help') || args.includes('-h')) { console.log(HELP); process.exit(); }
 const portAt = args.indexOf('--port');
 const port = portAt < 0 ? 0 : Number(args[portAt + 1]);
 const folder = args.find((arg, i) => !arg.startsWith('--') && (portAt < 0 || i !== portAt + 1));
