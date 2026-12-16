@@ -1,6 +1,7 @@
 // Plants wrong facts in a project's documents and counts which way of reading finds them. The rules are in README.md.
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { git } from '../src/shell.js';
 import { readProject, estimateTokens } from '../src/repo.js';
 import { pack, buildMessages } from '../src/prompts.js';
@@ -19,7 +20,7 @@ Return one JSON object per line, nothing else, no code fences:
 {"doc":"path of the document","says":"the exact line copied from the document","code":"path of the code file","quote":"one exact line copied from that code file","why":"one plain sentence"}
 Be thorough. Check every value the documents state. If everything agrees, return nothing.`;
 
-const { positionals: [way], values } = parseArgs({ allowPositionals: true, options: { in: { type: 'string' }, out: { type: 'string' }, key: { type: 'string', default: new URL('./vite.json', import.meta.url).pathname } } });
+const { positionals: [way], values } = parseArgs({ allowPositionals: true, options: { in: { type: 'string' }, out: { type: 'string' }, key: { type: 'string', default: fileURLToPath(new URL('./vite.json', import.meta.url)) } } });
 if (!['whole', 'search', 'parts'].includes(way) || !values.in || !values.out) throw new Error('Use: node bench/run.js whole|search|parts --in <folder> --out <file>');
 
 const key = JSON.parse(await readFile(values.key, 'utf8'));
