@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runCli, pickProvider } from '../src/cli.js';
+import { makeProject, fakeModel, lines, SAMPLE } from './helpers.js';
+
+process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+
+const merge = { kind: 'duplicate', title: 'One total', why: 'Same loop twice.', commit: 'refactor: share the total', edits: [{ path: 'src/invoice.js', find: SAMPLE['src/invoice.js'].trim(), replace: "export { cartTotal as invoiceAmount } from './cart.js';" }] };
+const guard = { severity: 'high', title: 'Bad input crashes it', why: 'x', commit: 'fix: guard', sources: [{ path: 'src/cart.js', quote: 'let sum = 0;' }], edits: [{ path: 'src/cart.js', find: '  let sum = 0;', replace: '  if (!Array.isArray(items)) return 0;\n  let sum = 0;' }] };
+
+async function cli(args, answer = '') {
+  const model = await fakeModel(answer);
+  const { root, git } = await makeProject();
+  const said = { out: '', err: '' };
+  const pipe = (name) => ({ write: (text) => { said[name] += text; } });
+  const code = await runCli([...args, '--in', root], { out: pipe('out'), err: pipe('err'), env: { COMPRESSLY_BASE_URL: model.provider.baseUrl, COMPRESSLY_MODEL: 'fake' } });
+  model.close();
+  return { code, git, root, ...said };
+}
+
+test('shrink prints only JSON on stdout and leaves the work on a branch', async () => {
+  const { code, out, git } = await cli(['shrink', '--json'], lines(merge));
+  const answer = JSON.parse(out);
+  assert.equal(code, 0);
+  assert.equal(answer.linesRemoved, 6);
+  assert.equal(answer.changes[0].status, 'kept');
+  assert.equal(git('branch', '--show-current').trim(), 'trunk');
+  assert.equal(git('status', '--porcelain'), '');
+  assert.match(git('branch', '--list', answer.branch), /compressly\/shrink-/);
+  assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
+});
+
+test('protect --fix saves the fix on a branch', async () => {
+  const { code, out, git } = await cli(['protect', '--fix', '--json'], lines(guard));
+  const answer = JSON.parse(out);
+  assert.equal(code, 0);
+  assert.equal(answer.problems[0].status, 'kept');
+  assert.match(git('show', `${answer.branch}:src/cart.js`), /Array\.isArray/);
+});
+
+test('ask answers a person in plain text with its sources', async () => {
+  const { code, out } = await cli(['ask', 'How do totals work?'], 'They add up. [[src/cart.js::return sum;]]');
+  assert.equal(code, 0);
+  assert.match(out, /They add up\. \[1\]\n\n\[1\] src\/cart\.js:6 {2}return sum;/);
+});
+
+test('a wrong command and a failed run have different exit codes', async () => {
+  assert.equal((await cli(['ask'])).code, 2);
+  assert.equal((await cli(['shrink', '--nope'])).code, 2);
+  const failed = await cli(['shrink', '--check', 'exit 1', '--json']);
+  assert.equal(failed.code, 1);
+  assert.match(JSON.parse(failed.out).error, /even before any change/);
+});
+
+test('uses the connected model, then the key from the environment', () => {
+  assert.equal(pickProvider({ provider: { id: 'saved' } }, { SUBQ_API_KEY: 'x' }).id, 'saved');
+  assert.equal(pickProvider({ provider: null }, { SUBQ_API_KEY: 'x' }).id, 'savant');
+  assert.throws(() => pickProvider({ provider: null }, {}), /No model is connected/);
+});
