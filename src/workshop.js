@@ -6,8 +6,11 @@ import { git, runCheck } from './shell.js';
 import { home } from './config.js';
 import { checkPath, checkAdded } from './guard.js';
 import { countLines } from './repo.js';
+import { fitLoosely } from './fit.js';
+import { canRead, reads } from './syntax.js';
 
 const MOST_FILES = 1000;
+const MOST_READ = 40; // files looked at for broken code after each change
 const INSTALLED = ['node_modules', '.venv', 'venv', 'vendor', 'target'];
 
 export class Workshop {
@@ -30,7 +33,7 @@ export class Workshop {
     return shop;
   }
 
-  check(command, signal) { return runCheck(this.dir, command, { signal }); }
+  check(command, signal, again) { return runCheck(this.dir, command, { signal, again }); }
   async head() { return (await git(this.dir, ['rev-parse', 'HEAD'])).trim(); }
   async backTo(commit) { await git(this.dir, ['reset', '-q', '--hard', commit]); }
 
@@ -71,8 +74,17 @@ export class Workshop {
     if (typeof edit.find !== 'string' || !edit.find) throw new Error('One of its edits is incomplete.');
     const places = now.split(edit.find).length - 1;
     if (places > 1) throw new Error('The text it wants to change appears more than once.');
-    if (!places) throw missing(edit.find);
+    if (!places) {
+      const fitted = fitLoosely(now, edit.find, edit.replace);
+      if (fitted === null) throw missing(edit.find);
+      return fitted;
+    }
     return now.replace(edit.find, () => edit.replace);
+  }
+
+  async whichRead(paths) {
+    const fine = await Promise.all(paths.map((path) => reads(join(this.dir, path))));
+    return paths.filter((_, i) => fine[i]);
   }
 
   /** Writes one change and commits it. Throws a plain reason when the change isn't allowed or doesn't fit. */
@@ -120,6 +132,9 @@ export class Workshop {
     if (mustShrink && delta >= (change.kind === 'slow' ? 11 : 0)) throw new Error("It doesn't make the code smaller.");
     if ([...after].every(([path, text]) => text === before.get(path))) throw new Error("It doesn't change anything.");
 
+    // Only files that could be read before the change are judged after it. Some projects use a dialect we can't read.
+    const judged = [...after.keys()].filter((path) => canRead(path) && before.get(path) !== null && after.get(path) !== null).slice(0, MOST_READ);
+    const readable = await this.whichRead(judged);
     for (const [path, text] of after) {
       if (before.get(path) === null) this.made.add(path);
       const full = join(this.dir, path);
@@ -132,6 +147,8 @@ export class Workshop {
       for (const [path, text] of before) if (text === null) await rm(join(this.dir, path), { force: true });
       throw error;
     });
+    // Broken code would fail the whole check too, but finding out here takes a moment instead of minutes.
+    if ((await this.whichRead(readable)).length < readable.length) throw new Error("It leaves code that can't be read.");
     const title = change.title || 'Untitled change';
     const subject = String(change.commit || `refactor: ${title}`).replace(/\s+/g, ' ').slice(0, 72).trim();
     const fallback = `refactor: ${title[0].toLowerCase()}${title.slice(1)}`.slice(0, 72).trim();
