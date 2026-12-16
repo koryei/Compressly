@@ -1,0 +1,281 @@
+{
+  "job": "ask",
+  "status": "done",
+  "project": "fastify",
+  "tokensRead": 912865,
+  "seconds": 897,
+  "listPriceDollars": 0.11636520000000002,
+  "answer": "Here are the document/code disagreements I found.\n\n1. **OPTIONS/DELETE bodies and the catch-all parser.** The docs say the catch-all parser is never run for these methods; the code calls `contentTypeParser.run('')` when a body is sent without `Content-Type`, and `''` is the catch-all key.\n[[1]]\n[[2]]\n[[3]]\n\n2. **Bad URL handling.** The docs say a malformed URL falls through to `defaultRoute`; Fastify installs its own `onBadUrl` handler that answers `400`.\n[[4]]\n[[5]]\n[[6]]\n\n3. **`maxParamLength` overflow.** The docs say the not-found route is invoked; the default code sends `414 URI Too Long`.\n[[7]]\n[[8]]\n\n4. **`asString` is not a real content-type parser option.** The docs use `{ asString: true }`; the code only reads `opts.parseAs`.\n[[9]]\n[[10]]\n[[11]]\n\n5. **Stream content type.** The docs promise `application/octet-stream`; the test shows no content type for a stream sent without one.\n[[12]]\n[[13]]\n[[14]]\n\n6. **Two error-code descriptions are swapped.** The docs describe `FST_ERR_CTP_EMPTY_JSON_BODY` as invalid JSON and `FST_ERR_CTP_INVALID_JSON_BODY` as an empty body; the code defines the opposite.\n[[15]]\n[[16]]\n[[17]]\n[[18]]\n\n7. **Old AJV error wording.** The docs show `should have required property`; the current tests and AJV v8 output use `must have required property`.\n[[19]]\n[[20]]\n\n8. **Constraint strategy method name.** The docs example uses `deriveVersion`; the actual strategy API uses `deriveConstraint`.\n[[21]]\n[[22]]\n\n9. **`setReplySerializer` is not limited to `2xx`.** The docs say the function is called only for `2xx`; the code calls it with whatever status code the reply has.\n[[23]]\n[[24]]\n\n10. **`onSend` returning `null` still gets `Content-Length: 0`.** The docs say it will not be set; the code sets it for both `undefined` and `null`.\n[[25]]\n[[26]]\n[[27]]\n\n11. **`validatorCompiler`/`serializerCompiler` start as `undefined`, not `null`.** The docs say `null` until startup; the tests assert `undefined`.\n[[28]]\n[[29]]\n[[30]]\n\n12. **`TRACE` body validation.** The docs list `TRACE` as a method whose body can be validated; by default `TRACE` is bodyless, so a body schema throws.\n[[31]]\n[[32]]\n[[33]]\n\n13. **Default `clientErrorHandler` is not always a `400`.** The docs say it responds with `400`; the code responds `408` for request timeouts and `431` for oversized headers.\n[[34]]\n[[35]]\n[[36]]\n\n14. **StandardJS vs neostandard.** Contributor docs still name StandardJS; the repository lints with neostandard.\n[[37]]\n[[38]]\n[[39]]\n\n15. **Returning `undefined` from an async handler is allowed.** The docs say it cannot be returned; the test “promise was fulfilled with undefined” expects a `200` empty response.\n[[40]]\n[[41]]\n[[42]]\n\n16. **`preSerialization` is called for a `null` payload.** The docs say it is not; with `reply.send(null)` and no serializer, the code reaches the JSON branch and calls it.\n[[43]]\n[[44]]\n[[45]]\n[[46]]\n\n17. **Request decorators are not put on the prototype.** The guide comment says `decorateRequest('isHappy', false)` adds to the Request prototype; the code assigns each property on the request instance.\n[[47]]\n[[48]]\n\n18. **`request.routeOptions.version` is the `Accept-Version` header, not the matched route version.** The docs describe it as the endpoint version.\n[[49]]\n[[50]]\n\n19. **`reply.routeOptions` is not the same object as `request.routeOptions`.** The docs say it is; the request getter builds a fresh object on every access.\n[[51]]\n[[52]]\n[[53]]\n[[54]]",
+  "sources": [
+    {
+      "path": "docs/Reference/ContentTypeParser.md",
+      "line": 33,
+      "quote": "[catch-all](#catch-all) parser is not executed, and the payload is simply not"
+    },
+    {
+      "path": "lib/handle-request.js",
+      "line": 80,
+      "quote": "request[kRouteContext].contentTypeParser.run('', handler, request, reply)"
+    },
+    {
+      "path": "lib/content-type-parser.js",
+      "line": 76,
+      "quote": "this.customParsers.set('', parser)"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1094,
+      "quote": "will invoke the defaultRoute, unless you specify the onBadUrl option."
+    },
+    {
+      "path": "fastify.js",
+      "line": 703,
+      "quote": "function onBadUrl (path, req, res) {"
+    },
+    {
+      "path": "fastify.js",
+      "line": 721,
+      "quote": "res.writeHead(400, {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1076,
+      "quote": "characters. If the maximum length limit is reached, the not found route will"
+    },
+    {
+      "path": "fastify.js",
+      "line": 746,
+      "quote": "res.writeHead(414, {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2350,
+      "quote": "fastify.addContentTypeParser('text/json', { asString: true }, fastify.getDefaultJsonParser('ignore', 'ignore'))"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2406,
+      "quote": "fastify.addContentTypeParser('text/json', { asString: true }, fastify.defaultTextParser)"
+    },
+    {
+      "path": "lib/content-type-parser.js",
+      "line": 62,
+      "quote": "if (opts.parseAs !== undefined) {"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 299,
+      "quote": "*send* will set it to `'application/octet-stream'`."
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 741,
+      "quote": "sendStream(payload, res, reply)"
+    },
+    {
+      "path": "test/internals/reply.test.js",
+      "line": 585,
+      "quote": "t.assert.strictEqual(result.headers.get('content-type'), null)"
+    },
+    {
+      "path": "docs/Reference/Errors.md",
+      "line": 402,
+      "quote": "| <a id=\"fst_err_ctp_empty_json_body\">FST_ERR_CTP_EMPTY_JSON_BODY</a> | Body is not valid JSON but content-type is set to <code>application/json</code>. | Check if the request body is valid JSON. | [#5925](https://github.com/fastify/fastify"
+    },
+    {
+      "path": "lib/errors.js",
+      "line": 142,
+      "quote": "\"Body cannot be empty when content-type is set to 'application/json'\","
+    },
+    {
+      "path": "docs/Reference/Errors.md",
+      "line": 403,
+      "quote": "| <a id=\"fst_err_ctp_invalid_json_body\">FST_ERR_CTP_INVALID_JSON_BODY</a> | Body cannot be empty when content-type is set to <code>application/json</code>. | Check the request body. | [#1253](https://github.com/fastify/fastify/pull/1253) |"
+    },
+    {
+      "path": "lib/errors.js",
+      "line": 147,
+      "quote": "\"Body is not valid JSON but content-type is set to 'application/json'\","
+    },
+    {
+      "path": "docs/Reference/Validation-and-Serialization.md",
+      "line": 996,
+      "quote": "\"message\": \"body should have required property 'name'\""
+    },
+    {
+      "path": "test/validation-error-handling.test.js",
+      "line": 60,
+      "quote": "message: \"body must have required property 'name'\""
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 974,
+      "quote": "deriveVersion: (req, ctx) => {"
+    },
+    {
+      "path": "test/constrained-routes.test.js",
+      "line": 123,
+      "quote": "deriveConstraint: (req, ctx) => {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1739,
+      "quote": "handlers. Note: the function parameter is called only for status `2xx`. Check"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 497,
+      "quote": "return this[kRouteContext][kReplySerializerDefault](payload, this.raw.statusCode)"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 236,
+      "quote": "> to `0`, whereas the `Content-Length` header will not be set if the payload is"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 701,
+      "quote": "if (payload === undefined || payload === null) {"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 709,
+      "quote": "reply[kReplyHeaders]['content-length'] = '0'"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1774,
+      "quote": "`null` until the server starts, then it will be a function with the signature"
+    },
+    {
+      "path": "test/schema-feature.test.js",
+      "line": 146,
+      "quote": "t.assert.strictEqual(fastify.validatorCompiler, undefined)"
+    },
+    {
+      "path": "test/schema-feature.test.js",
+      "line": 147,
+      "quote": "t.assert.strictEqual(fastify.serializerCompiler, undefined)"
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 44,
+      "quote": "TRACE, SEARCH, PROPFIND, PROPPATCH, LOCK or QUERY method."
+    },
+    {
+      "path": "fastify.js",
+      "line": 163,
+      "quote": "'TRACE'"
+    },
+    {
+      "path": "lib/route.js",
+      "line": 679,
+      "quote": "if (this[kSupportedHTTPMethods].bodyless.has(method) && schema?.body) {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 768,
+      "quote": "that listens to `error` events emitted by client connections and responds with a"
+    },
+    {
+      "path": "fastify.js",
+      "line": 1017,
+      "quote": "errorCode = '408'"
+    },
+    {
+      "path": "fastify.js",
+      "line": 1022,
+      "quote": "errorCode = '431'"
+    },
+    {
+      "path": "docs/Guides/Contributing.md",
+      "line": 80,
+      "quote": "project uses [StandardJS](https://standardjs.com) for code formatting."
+    },
+    {
+      "path": "docs/Guides/Write-Plugin.md",
+      "line": 73,
+      "quote": "We use [`standard`](https://standardjs.com/) since it works without the need to"
+    },
+    {
+      "path": "eslint.config.js",
+      "line": 2,
+      "quote": "const neostandard = require('neostandard')"
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 421,
+      "quote": "> * `undefined` cannot be returned. See [promise-resolution](#promise-resolution)."
+    },
+    {
+      "path": "test/async-await.test.js",
+      "line": 406,
+      "quote": "test('promise was fulfilled with undefined', async (t) => {"
+    },
+    {
+      "path": "test/async-await.test.js",
+      "line": 85,
+      "quote": "t.assert.strictEqual(result.status, 200)"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 176,
+      "quote": "> `stream`, or `null`."
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 196,
+      "quote": "if (payload !== null) {"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 235,
+      "quote": "} else if (!hasContentType || contentType.mediaType.indexOf('json') !== -1) {"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 229,
+      "quote": "preSerializationHook(this, payload)"
+    },
+    {
+      "path": "docs/Guides/Plugins-Guide.md",
+      "line": 226,
+      "quote": "fastify.decorateRequest('isHappy', false) // This will be added to the Request object prototype, yay speed!"
+    },
+    {
+      "path": "lib/request.js",
+      "line": 87,
+      "quote": "this[prop.key] = prop.value"
+    },
+    {
+      "path": "docs/Reference/Request.md",
+      "line": 227,
+      "quote": "- `version` - A semver compatible string that defines the version of the"
+    },
+    {
+      "path": "lib/request.js",
+      "line": 194,
+      "quote": "const version = context.server.hasConstraintStrategy('version') ? this.raw.headers['accept-version'] : undefined"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 215,
+      "quote": "same object as [`request.routeOptions`](./Request.md)."
+    },
+    {
+      "path": "lib/request.js",
+      "line": 195,
+      "quote": "const options = {"
+    },
+    {
+      "path": "lib/request.js",
+      "line": 210,
+      "quote": "return options"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 126,
+      "quote": "return this.request.routeOptions"
+    }
+  ]
+}
