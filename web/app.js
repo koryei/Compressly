@@ -186,7 +186,27 @@ function startScreen(job) {
     </form></section>`;
 }
 
-const PHASE = { packing: 'Packing your project', checking: 'Making sure your check passes first', reading: 'Reading every file at once', working: 'Working', done: 'Finished', stopped: 'Stopped', failed: "Couldn't finish", opened: 'Opened on its own branch' };
+/** What Compressly says about the run. Every number comes from the run itself. */
+function say(run) {
+  const files = plural(state.project.files.length - run.leftOut.length, 'file');
+  const all = [...run.changes, ...run.findings];
+  const of = (status) => all.filter((item) => item.status === status).length;
+  const saved = run.job === 'shrink' ? -run.changes.filter((c) => c.status === 'kept').reduce((sum, c) => sum + c.delta, 0) : 0;
+  if (run.phase === 'packing') return 'Getting your project ready.';
+  if (run.phase === 'checking') return 'First I make sure your check passes.';
+  if (run.phase === 'reading') return `I'm reading all ${files} at once.`;
+  if (run.phase === 'opened') return "It's in your folder, on its own branch.";
+  if (run.phase === 'failed') return saved ? `I stopped early, but kept ${plural(saved, 'line')} of savings.` : "I couldn't finish this one.";
+  if (run.phase === 'stopped') return saved ? `Stopped. I'd already removed ${plural(saved, 'line')}.` : 'Stopped.';
+  if (run.job === 'ask') return run.phase === 'done' ? "Here's what I found." : "I'm writing your answer.";
+  if (run.job === 'protect') {
+    if (run.phase === 'working') return `I've found ${plural(all.length, 'problem')} so far.`;
+    return all.length ? `I found ${plural(all.length, 'problem')}${of('kept') ? ` and fixed ${of('kept')}` : ''}.` : "I didn't find a problem I can prove.";
+  }
+  if (run.phase === 'working') return run.looked === run.looks && !of('checking') && !of('waiting') ? 'Wrapping up.' : of('checking') ? `I'm testing ${plural(of('checking'), 'change')} now.` : `I'm looking for more. ${of('kept')} kept so far.`;
+  if (saved) return `I removed ${plural(saved, 'line')}${of('undone') ? ` and undid what broke` : ''}.`;
+  return all.length ? 'Nothing I tried passed your check.' : 'Your code is already tight.';
+}
 const KIND = { duplicate: 'Repeated', unused: 'Unused', simplify: 'Simpler', slow: 'Faster' };
 const STATUS = { waiting: 'Waiting', checking: 'Checking', kept: 'Kept', undone: 'Undone', rejected: 'Blocked', open: '' };
 const LEVEL = { high: 'High', medium: 'Medium', low: 'Low' };
@@ -199,12 +219,14 @@ function runHead(run) {
   const kept = [...run.changes, ...run.findings].filter((item) => item.status === 'kept').length;
   const seconds = Math.round(((run.endedAt || Date.now()) - run.startedAt) / 1000);
   const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  const facts = [`${size(run.tokens)} tokens in one read`, time, run.cost === null ? '' : `$${run.cost.toFixed(2)} at list price`, run.shaky ? 'your check fails at random sometimes, so failures are run twice' : '', run.leftOut.length ? `${plural(run.leftOut.length, 'large document')} left out` : '', run.unreadable && run.job !== 'ask' ? `${plural(run.unreadable, 'answer')} dropped because ${run.unreadable === 1 ? "it couldn't" : "they couldn't"} be confirmed` : ''].filter(Boolean);
+  const facts = [`${size(run.tokens)} tokens in one read`, time, run.cost === null ? '' : `$${run.cost.toFixed(2)} at list price`, run.looks > 1 ? `look ${Math.min(run.looks, run.looked + (busy() ? 1 : 0))} of ${run.looks}` : '', run.missed ? `${plural(run.missed, 'look')} didn't finish` : '', run.shaky ? 'your check fails at random sometimes, so failures are run twice' : '', run.leftOut.length ? `${plural(run.leftOut.length, 'large document')} left out` : '', run.unreadable && run.job !== 'ask' ? `${plural(run.unreadable, 'answer')} dropped because ${run.unreadable === 1 ? "it couldn't" : "they couldn't"} be confirmed` : ''].filter(Boolean);
   const buttons = busy() ? `<button class="second" data-act="stop" data-keep="stop">${icon('stop')}Stop</button>` : `${kept && run.phase !== 'opened' ? '<button class="main" data-act="finish" data-keep="finish">Open the result</button>' : ''}<button class="second" data-act="again" data-keep="again">${run.job === 'ask' ? 'Ask something else' : 'Run again'}</button>`;
   const before = codeFiles().reduce((sum, file) => sum + file.lines, 0);
+  // Tests are never touched, so savings are measured against the code that could shrink.
+  const source = codeFiles().reduce((sum, file) => sum + (file.test ? 0 : file.lines), 0);
   const saved = run.job === 'shrink' ? before - linesNow() : 0;
-  return `<div><canvas class="star" data-star="3"></canvas><div><h1>${PHASE[run.phase]}</h1><p>${facts.map(esc).join('<span class="dot"></span>')}</p></div></div>
-    ${run.job === 'shrink' ? `<div class="total"><canvas data-number></canvas><span>${saved > 0 ? `lines, ${count(saved)} fewer (${((saved / before) * 100).toFixed(1)}%)` : 'lines of code'}</span></div>` : ''}
+  return `<div><canvas class="star" data-star="3"></canvas><div><h1 aria-live="polite">${esc(say(run))}</h1><p>${facts.map(esc).join('<span class="dot"></span>')}</p></div></div>
+    ${run.job === 'shrink' ? `<div class="total"><canvas data-number></canvas><span>${saved > 0 ? `lines, ${count(saved)} fewer (${((saved / Math.max(1, source)) * 100).toFixed(1)}% of code outside tests)` : 'lines of code'}</span></div>` : ''}
     <div class="row">${buttons}</div>
     ${run.error ? `<pre class="error">${esc(run.error)}</pre>` : ''}
     ${run.phase === 'opened' ? `<p class="good">Your folder is now on ${esc(run.branch)}. Your other branches haven't changed, and nothing was uploaded.</p>` : ''}`;
