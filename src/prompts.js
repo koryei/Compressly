@@ -76,6 +76,11 @@ ${EDITS}
 If you find nothing real, return nothing.`,
   ask: `Answer the question below using the whole repository, code and documents together. Start with the answer. Use short paragraphs and plain words.
 After each claim about the project, cite it as [[path::one exact line copied from that file]]. Never cite what you did not see. If the repository doesn't answer it, say so.`,
+  deep: `Answer the question below for one part of the repository, using everything you know about the rest of it. Others are looking at the other parts, so be complete about yours and don't describe the whole.
+
+Return one JSON object per line, nothing else, no code fences. Most important first. Each line is one separate point that answers the question:
+{"point":"one to three plain sentences that make sense on their own","sources":[{"path":"src/a.js","quote":"one exact line copied from that file"}]}
+Every point needs at least one source, and a point that compares two places needs a source from each. If your part adds nothing to the answer, return nothing.`,
 };
 
 const RISKS = [
@@ -100,11 +105,32 @@ For each one, put a single version in the place that fits this project best, or 
   };
 }
 
+const PART_TOKENS = 12_000; // how much of the project one part is responsible for, if the project is small enough
+const MAX_PARTS = 24;
+
+/**
+ * Splits one big question into looks at different parts. Each still sees the whole project, so it can connect its
+ * part to any other file. Documents come first, because they are where a person would start.
+ */
+function planParts(files) {
+  const useful = files.filter((file) => !file.test && file.text.trim());
+  const size = (file) => estimateTokens(file.text.length);
+  const limit = Math.max(PART_TOKENS, useful.reduce((sum, file) => sum + size(file), 0) / MAX_PARTS);
+  const parts = [];
+  let room = 0;
+  for (const file of [...useful.filter((file) => !file.code), ...useful.filter((file) => file.code)]) {
+    if (!parts.length || room < size(file) && parts.length < MAX_PARTS) { parts.push([]); room = limit; }
+    parts.at(-1).push(file.path); room -= size(file);
+  }
+  return parts.map((paths) => ({ name: paths.length === 1 ? paths[0] : `${paths[0]} and ${paths.length - 1} more`, focus: `Your part is these files:\n${paths.join('\n')}` }));
+}
+
 /**
  * Splits Shrink into several looks at the same project. Every look still sees every file; only its focus differs.
  * The first look loads the project, and the others reuse what was already read.
  */
-export function planLooks(files, job) {
+export function planLooks(files, job, deep = false) {
+  if (job === 'ask' && deep) return planParts(files);
   if (job === 'ask') return [{ name: 'your question', focus: '' }];
   if (job === 'protect') return RISKS.map((look) => ({ ...look }));
   const looks = [
@@ -132,10 +158,13 @@ export function planLooks(files, job) {
   return looks;
 }
 
-export function buildMessages(packed, job, wish, focus = '') {
-  const extra = wish ? `\n\n${job === 'ask' ? 'QUESTION' : 'WHAT THE PERSON WANTS YOU TO FOCUS ON'}:\n${wish}` : '';
+/** Earlier questions go after the project, so the project itself can still be reused from memory. */
+const told = (earlier) => (earlier.length ? `\n\n=== EARLIER IN THIS CONVERSATION ===\n${earlier.map(({ question, answer }) => `QUESTION: ${question}\nYOUR ANSWER: ${answer}`).join('\n\n')}` : '');
+
+export function buildMessages(packed, job, wish, focus = '', earlier = []) {
+  const extra = wish ? `\n\n${['ask', 'deep'].includes(job) ? 'QUESTION' : 'WHAT THE PERSON WANTS YOU TO FOCUS ON'}:\n${wish}` : '';
   return [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `${packed.text}\n\n=== TASK ===\n${TASKS[job]}${focus && `\n\nYOUR FOCUS THIS TIME:\n${focus}`}${extra}` },
+    { role: 'user', content: `${packed.text}${told(earlier)}\n\n=== TASK ===\n${TASKS[job]}${focus && `\n\nYOUR FOCUS THIS TIME:\n${focus}`}${extra}` },
   ];
 }
