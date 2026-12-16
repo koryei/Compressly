@@ -2,17 +2,20 @@
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, saveConfig, makeProvider, publicConfig } from './config.js';
+import { home, loadConfig, saveConfig, makeProvider, publicConfig } from './config.js';
 import { openProject, summarise } from './repo.js';
-import { runCheck } from './shell.js';
+import { git, runCheck } from './shell.js';
 import { testProvider } from './model.js';
 import { redact } from './guard.js';
 import { Run, JOBS } from './jobs.js';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
+const SAMPLE = 'https://github.com/fastify/fastify';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 const PAGES = new Set(['app.js', 'style.css', 'pixels.js', 'mark.svg', 'fonts/newsreader.woff2', 'fonts/hanken-grotesk.woff2', 'fonts/jetbrains-mono.woff2']);
 
@@ -89,6 +92,16 @@ export async function startServer({ port = 0, version }) {
     },
     async pick() { needIdle(); const path = await pickFolder(); if (path) await open(path); },
     async open({ path }) { await open(path); },
+    /** A real project to try Compressly on: big enough that reading it all at once means something. */
+    async sample() {
+      needIdle();
+      const folder = join(home(), 'samples', 'fastify');
+      if (!existsSync(join(folder, '.git'))) {
+        await rm(folder, { recursive: true, force: true }); // left over from a download that was cut off
+        await git(homedir(), ['clone', '-q', '--depth', '1', SAMPLE, folder], { timeout: 3 * 60_000 }).catch(() => { throw new Error("I couldn't download the sample. Check your internet connection, or choose a folder."); });
+      }
+      await open(folder);
+    },
     async command({ command: next }) {
       needProject(); needIdle();
       endCheck();
@@ -116,16 +129,18 @@ export async function startServer({ port = 0, version }) {
         changed();
       });
     },
-    async run({ job, wish }) {
+    async run({ job, wish, deep, follow }) {
       needProject(); needIdle();
       if (!app.config.provider) throw new Error('Connect a model first.');
       if (!JOBS.includes(job)) throw new Error('Choose one of the three jobs.');
       if (job === 'ask' && !String(wish || '').trim()) throw new Error('Type a question first.');
+      const last = app.run?.state;
+      const earlier = follow && last?.job === 'ask' && last.phase === 'done' ? [...last.earlier, { question: last.wish, answer: last.answer.replace(/ ?\[\[\d+\]\]/g, '') }] : [];
       await alone(async () => {
         await app.run?.close();
         app.run = null;
         app.project = await openProject(app.project.root); // read the files as they are now
-        app.run = new Run({ project: app.project, provider: app.config.provider, job, wish, check: command(), onChange: changed });
+        app.run = new Run({ project: app.project, provider: app.config.provider, job, wish, check: command(), deep: Boolean(deep), earlier, onChange: changed });
       });
       app.run.start();
     },
