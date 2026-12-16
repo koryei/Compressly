@@ -108,6 +108,12 @@ export async function startServer({ port = 0, version }) {
         app.checking = null;
         app.status = { state: result.ok ? 'working' : 'broken', shaky: Boolean(result.shaky), output: result.ok ? '' : redact(result.output).clean.slice(-4000) };
         changed();
+      }, (error) => {
+        // A command that can't even start is a broken check, not a reason for the whole app to stop.
+        if (app.checking !== mine) return;
+        app.checking = null;
+        app.status = { state: 'broken', output: redact(error.message).clean.slice(-4000) };
+        changed();
       });
     },
     async run({ job, wish }) {
