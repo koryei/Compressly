@@ -159,3 +159,23 @@ test('the same change from two looks is only tried once', async () => {
   assert.deepEqual(run.state.changes.map((change) => change.status), ['kept']);
   await run.close();
 });
+
+test('one edit can remove a block from many files, and leaves alone the one that differs', async () => {
+  const block = (extra = '') => `function sum(list) {\n  let total = 0;\n${extra}  for (const n of list) total += n;\n  return total;\n}\nexport const run = (list) => sum(list);\n`;
+  const names = ['a', 'b', 'c'].map((name) => `src/${name}.js`);
+  const files = {
+    ...SAMPLE, ...Object.fromEntries(names.map((name) => [name, block()])), 'src/odd.js': block().replace('function sum(', 'function add(').replace('sum(list);', 'add(list);'),
+    'test/all.test.js': "import test from 'node:test';\nimport assert from 'node:assert';\nimport { run as a } from '../src/a.js';\nimport { run as b } from '../src/b.js';\nimport { run as odd } from '../src/odd.js';\ntest('sums', () => { assert.equal(a([1, 2]), 3); assert.equal(b([1, 2]), 3); assert.equal(odd([1, 2]), 3); });\n",
+  };
+  const share = { kind: 'duplicate', title: 'One sum', why: 'x', commit: 'refactor: share sum', edits: [
+    { path: 'src/sum.js', create: block().replace('function', 'export function').replace(/\nexport const.*/, '') },
+    { paths: [...names, 'src/odd.js'], from: 'function sum(list) {', to: '}', replace: "import { sum } from './sum.js';" },
+  ] };
+  const { run, root, git, state } = await go('shrink', lines(share), { files });
+  assert.equal(state.changes[0].status, 'kept', state.changes[0].reason);
+  assert.equal(state.changes[0].skipped, 1);
+  assert.equal(state.changes[0].delta, 5 - 12);
+  assert.equal(git('show', `${state.branch}:src/a.js`), "import { sum } from './sum.js';\nexport const run = (list) => sum(list);\n");
+  assert.equal(git('show', `${state.branch}:src/odd.js`), readFileSync(join(root, 'src/odd.js'), 'utf8'));
+  await run.close();
+});
