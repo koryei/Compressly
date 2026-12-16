@@ -252,16 +252,19 @@ function drawList(run) {
   return run.findings.map((f) => `<button class="item ${f.status}" data-act="item" data-id="${f.id}" data-keep="${f.id}" ${picked === f.id ? 'aria-current="true"' : ''}><strong>${esc(f.title)}</strong><data></data><span class="level ${f.severity}">${LEVEL[f.severity]}</span><em>${f.status === 'kept' ? 'Fixed' : STATUS[f.status]}</em></button>`).join('');
 }
 
+const MOST_ROWS = 2000; // a change across hundreds of files would freeze the window
 function drawDiff(text) {
   let line = 0;
-  return text.split('\n').map((row) => {
+  const rows = text.split('\n');
+  const rest = rows.length - MOST_ROWS;
+  return rows.slice(0, MOST_ROWS).map((row) => {
     if (row.startsWith('diff ')) return `<b>${esc(row.split(' b/').pop())}</b>`;
     if (/^(index|---|\+\+\+|new file|deleted file|similarity|\\)/.test(row)) return '';
     if (row.startsWith('@@')) { line = Number(/\+(\d+)/.exec(row)?.[1] || 1) - 1; return '<hr>'; }
     const tone = row[0] === '+' ? 'add' : row[0] === '-' ? 'cut' : '';
     if (tone !== 'cut') line++;
     return `<div class="${tone}"><i>${tone === 'cut' ? '' : line}</i><span>${esc(row) || ' '}</span></div>`;
-  }).join('');
+  }).join('') + (rest > 0 ? `<b>${plural(rest, 'more line')}. Open the result to read them all.</b>` : '');
 }
 
 function drawFile() {
@@ -278,7 +281,7 @@ function drawDetail(run) {
   if (!item) return run.changes.length || run.findings.length ? '<p class="quiet">Choose one on the left to see it.</p>' : '';
   const idle = !busy();
   const canFix = item.fixable && idle && ['open', 'rejected', 'undone'].includes(item.status) && run.phase !== 'opened';
-  return `<h2>${esc(item.title)}</h2><p>${esc(item.why)}</p>${item.reason ? `<p class="reason">${esc(item.reason)}</p>` : ''}
+  return `<h2>${esc(item.title)}</h2><p>${esc(item.why)}</p>${item.reason ? `<p class="reason">${esc(item.reason)}</p>` : ''}${item.paths?.length > 1 ? `<p class="cost">Changes ${plural(item.paths.length, 'file')}${item.skipped ? `. ${plural(item.skipped, 'file')} didn't match and ${item.skipped === 1 ? 'was' : 'were'} left alone` : ''}.</p>` : ''}
     ${canFix || (item.status === 'kept' && idle && run.phase !== 'opened') ? `<div class="row">${canFix ? `<button class="main" data-act="fix" data-id="${item.id}" ${state.command ? '' : 'disabled'}>Fix it</button>${state.command ? '' : '<span class="cost">Add a check command at the top first.</span>'}` : ''}${item.status === 'kept' ? `<button class="second" data-act="undo" data-id="${item.id}">${icon('undo')}Undo this</button>` : ''}</div>` : ''}
     ${item.sources ? `<div class="sources">${item.sources.map((s) => sourceButton(s)).join('')}</div>` : ''}
     ${diffs[item.id] ? `<div class="code diff" tabindex="0">${drawDiff(diffs[item.id])}</div>` : ''}
