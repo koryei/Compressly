@@ -14,6 +14,7 @@ const plain = (value, limit) => String(value || '').replace(/\s+/g, ' ').trim().
 const sourceLines = (files) => files.reduce((sum, file) => sum + (file.code && !file.test ? file.lines : 0), 0);
 const SMALLEST_GAIN = 20; // a pass that removes less than this, and less than 0.2% of the code, ends Shrink
 const LAST_PASS = 3;
+const MOST_LOOKS = 8; // looks read at the same time, if the project is small enough
 const TRIED_TITLES = 40; // how many changes already undone are named at the end of a request
 
 export class Run {
@@ -68,8 +69,9 @@ export class Run {
     const packed = pack(files, this.provider.contextTokens);
     this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
     const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, this.focusFor(look, pass)), {
-      signal: this.stopper.signal, cacheKey: packed.cacheKey, onUsage: (usage) => this.count(usage),
-      onThinking: () => { if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
+      signal: this.stopper.signal, cacheKey: packed.cacheKey, tokens: packed.tokens, onUsage: (usage) => this.count(usage),
+      onSent: () => { if (look.card.status === 'waiting') { Object.assign(look.card, { status: 'reading', startedAt: Date.now() }); this.set({}); } },
+      onThinking: () => { look.loaded?.(); if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
     });
     return { open, tokens: packed.tokens };
   }
@@ -123,13 +125,10 @@ export class Run {
 
   /** Runs every look, a few at a time, and puts what they find in one line to be tested. */
   async readLooks(looks, open, tokens, found) {
-    // Savant allows 5M tokens in flight. Staying under that leaves room for a count that was a little low.
-    const atOnce = Math.min(5, Math.max(1, Math.floor(4_400_000 / tokens)));
+    const atOnce = Math.min(MOST_LOOKS, Math.max(1, Math.floor(4_400_000 / tokens))); // src/pace.js keeps them under the limits
     const problems = [];
     const rest = [...looks];
     const read = async (look) => {
-      Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
-      this.set({});
       try {
         for await (const raw of jsonLines(open(look), () => this.set({ unreadable: this.state.unreadable + 1 }))) {
           look.card.status = 'writing';
@@ -146,11 +145,14 @@ export class Run {
       this.set({ looked: this.state.looked + 1 });
     };
     const worker = async () => { while (rest.length && !this.stopper.signal.aborted) await read(rest.shift()); };
-    const first = read(rest.shift());
-    // The first look loads the project. Measured with Savant, others can reuse it a few seconds later, long before
-    // the first one has finished thinking. A bigger project gets a longer head start.
+    // The first look loads the project. Once Savant starts thinking it has read everything, and the others can reuse
+    // that: measured on 863,401 tokens, the next request took all but 41 of them from memory. The timer is for
+    // providers that never say they are thinking.
+    const opening = rest.shift();
+    const loaded = new Promise((resolve) => { opening.loaded = resolve; });
+    const first = read(opening);
     let timer;
-    await Promise.race([first, new Promise((resolve) => { timer = setTimeout(resolve, 15_000 + tokens / 50); })]);
+    await Promise.race([first, loaded, new Promise((resolve) => { timer = setTimeout(resolve, 15_000 + tokens / 50); })]);
     clearTimeout(timer);
     await Promise.all([first.then(worker), ...Array.from({ length: atOnce - 1 }, worker)]);
     if (problems.length) this.set({ missed: this.state.missed + problems.length });
@@ -313,12 +315,11 @@ export class Run {
   }
 
   async ask(look, open) {
-    Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
     const answerOnce = async () => { for await (const piece of open(look)) this.set({ phase: 'working', answer: this.state.answer + piece }); };
     await answerOnce().catch((error) => {
       if (!error.passing || this.stopper.signal.aborted) throw error;
       // A dropped connection often works the second time. The half answer goes, so nothing is said twice.
-      Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
+      look.card.status = 'waiting';
       this.set({ phase: 'reading', answer: '' });
       return answerOnce();
     });
