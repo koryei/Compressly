@@ -1,10 +1,17 @@
 // Talks to Savant, or to any other provider that speaks the same common format.
+import { Pace } from './pace.js';
+
 const wait = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
 });
 
 const WAITS = [5000, 15_000, 30_000, 60_000, 60_000]; // how long to pause before each new try
+
+// Savant's limits are 5M tokens a minute and 5M being worked on. Staying a little under leaves room for a count
+// that was slightly low. Every run in this window shares them, because the provider counts them together.
+const savantPace = new Pace({ perMinute: 4_700_000, atOnce: 4_700_000, requests: 10 });
+const noWait = { take: async () => () => {}, full() {} }; // other providers have their own limits, which we don't know
 
 const headers = (provider) => ({ 'content-type': 'application/json', ...(provider.key && { authorization: `Bearer ${provider.key}` }) });
 
@@ -57,8 +64,22 @@ async function* untilQuiet(body, provider, signal, limit = QUIET) {
   }
 }
 
+/** Reads why a request was refused. Only the short code is used, never the provider's own text. */
+async function refusal(response) {
+  const text = await response.text().catch(() => '');
+  try { return JSON.parse(text).error?.code || ''; } catch { return ''; }
+}
+
 /** Sends one request and hands over the answer piece by piece as it arrives. */
-export async function* stream(provider, messages, { signal, onUsage, onThinking, cacheKey } = {}) {
+export async function* stream(provider, messages, options = {}) {
+  const pace = options.pace || (provider.id === 'savant' ? savantPace : noWait);
+  let end = () => {};
+  try {
+    yield* answer(provider, messages, options, async () => { end(); end = await pace.take(options.tokens || 0, options.signal); }, pace);
+  } finally { end(); }
+}
+
+async function* answer(provider, messages, { signal, onUsage, onThinking, onSent, cacheKey }, room, pace) {
   const body = { model: provider.model, messages, stream: true, stream_options: { include_usage: true } };
   if (provider.id === 'savant') {
     // Savant always thinks before it answers. "low" is the least it allows, and the fastest.
@@ -68,14 +89,18 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
   }
   let response;
   for (let attempt = 0; ; attempt++) {
+    await room();
+    onSent?.();
     response = await reach(`${provider.baseUrl}/chat/completions`, { method: 'POST', headers: headers(provider), body: JSON.stringify(body), signal }, provider);
     if (response.ok) break;
-    await response.body?.cancel();
+    const code = await refusal(response);
     // Limits are counted per minute, so it's worth waiting a few minutes before giving up.
     const busy = response.status === 429 || response.status >= 500;
     if (!busy) throw new Error(explain(response.status, provider));
     if (attempt === WAITS.length) throw passing(explain(response.status, provider));
-    await wait(WAITS[attempt] * (0.8 + Math.random() * 0.4), signal);
+    // A full minute is worth waiting out exactly. A busy model gives no time, so each wait is longer than the last.
+    if (code === 'rate_limit_exceeded' && pace !== noWait) pace.full();
+    else await wait(WAITS[attempt] * (0.8 + Math.random() * 0.4), signal);
   }
   const decoder = new TextDecoder();
   let buffer = '';
