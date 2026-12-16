@@ -65,7 +65,7 @@ export function result(run, project) {
     branch: kept.length ? state.branch : undefined,
   };
   const pick = (item) => ({ status: item.status, title: item.title, why: item.why, files: item.paths, commit: item.status === 'kept' ? item.commit : undefined, reason: item.reason || undefined });
-  if (state.job === 'ask') return { ...base, answer: state.answer, sources: state.sources, quotes: state.cited, quotesFoundInSource: state.verified, missedLooks: state.missed };
+  if (state.job === 'ask') return { ...base, answer: state.answer, sources: state.sources, quotes: state.cited, quotesFoundInSource: state.verified, pointsChecked: state.judged, pointsProved: state.proved, missedLooks: state.missed };
   if (state.job === 'protect') return { ...base, problems: state.findings.map((item) => ({ severity: item.severity, ...pick(item), fixable: item.fixable, sources: item.sources })) };
   return { ...base, passes: state.pass, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
 }
@@ -80,6 +80,7 @@ function describe(raw, paint) {
   if (answer.job === 'ask') {
     rows.push(answer.answer.replace(/\[\[(\d+)\]\]/g, '[$1]'), '', ...answer.sources.map((source, i) => paint.quiet(`[${i + 1}] ${source.path}:${source.line}  ${source.quote}`)));
     if (answer.quotes) rows.push('', `${answer.quotesFoundInSource} of ${count(answer.quotes, 'quote')} found in the source.`);
+    if (answer.pointsChecked) rows.push(`${answer.pointsProved} of ${count(answer.pointsChecked, 'point')} proved by their quotes, says a second model.`);
     if (answer.missedLooks) rows.push(`${count(answer.missedLooks, 'part')} didn't finish, so there may be more to say.`);
   } else if (answer.job === 'protect') {
     rows.push(answer.problems.length ? `I found ${count(answer.problems.length, 'problem')}.` : "I didn't find a problem I can prove. That isn't a promise that it's safe.");
