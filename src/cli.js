@@ -13,6 +13,7 @@ export const HELP = `Compressly reads your whole codebase at once. It does three
   compressly ask "question"     Ask about the code and documents together
 
   compressly [folder]           Open the window instead
+  compressly mcp                Let a coding agent use all three, over MCP
 
 Options
   --in <folder>       The project. The current folder if you leave it out.
