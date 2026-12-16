@@ -116,7 +116,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
         const { state } = run;
         if (state.phase === 'checking') once('checking', `First I make sure your check passes: ${check}`);
         if (state.phase === 'reading') once('reading', `I'm reading all ${count(project.files.length - state.leftOut.length, 'file')} at once, about ${count(state.tokens, 'token')}. ${provider.label} thinks before it answers, so this can take a few minutes.`);
-        if (state.looks > 1 && state.looked) once(`look ${state.looked}`, `Look ${state.looked} of ${state.looks} is done.`);
+        if (state.looks > 1) for (const { name, status, found } of state.board) if (['done', 'missed'].includes(status)) once(`look ${name}`, `Looked at ${name}: ${status === 'missed' ? "didn't finish" : found ? `${found} found` : 'nothing'}`);
         for (const item of state.changes) if (LABEL[item.status]) once(item.id, `${LABEL[item.status].padEnd(7)} ${item.status === 'kept' ? `${item.delta > 0 ? '+' : ''}${item.delta}  ` : ''}${item.title}${item.reason ? `. ${item.reason}` : ''}`);
       },
     });
