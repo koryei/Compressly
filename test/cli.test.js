@@ -42,8 +42,9 @@ test('protect --fix saves the fix on a branch', async () => {
 });
 
 test('ask answers a person in plain text with its sources', async () => {
-  const { code, out } = await cli(['ask', 'How do totals work?'], 'They add up. [[src/cart.js::return sum;]]');
+  const { code, out } = await cli(['ask', 'How do totals work?'], '\u001b[2JThey add up. [[src/cart.js::return sum;]]');
   assert.equal(code, 0);
+  assert.ok(!out.includes('\u001b'), 'control codes are removed');
   assert.match(out, /They add up\. \[1\]\n\n\[1\] src\/cart\.js:6 {2}return sum;/);
 });
 
@@ -59,4 +60,13 @@ test('uses the connected model, then the key from the environment', () => {
   assert.equal(pickProvider({ provider: { id: 'saved' } }, { SUBQ_API_KEY: 'x' }).id, 'saved');
   assert.equal(pickProvider({ provider: null }, { SUBQ_API_KEY: 'x' }).id, 'savant');
   assert.throws(() => pickProvider({ provider: null }, {}), /No model is connected/);
+});
+
+test("a failing check can't write control codes to the terminal", async () => {
+  // The check's own output reaches the person too, so it is cleaned like everything else.
+  const { code, err } = await cli(['shrink', '--check', String.raw`printf '\033[2J\033[H\r'; exit 1`]);
+  assert.equal(code, 1);
+  assert.ok(!err.includes('\u001b'), 'no escape codes');
+  assert.ok(!err.includes('\r'), 'no carriage returns');
+  assert.match(err, /even before any change/);
 });

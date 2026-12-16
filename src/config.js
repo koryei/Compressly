@@ -27,12 +27,20 @@ export async function loadConfig() {
   }
 }
 
-export async function saveConfig(config) {
-  await mkdir(home(), { recursive: true, mode: 0o700 });
-  const draft = `${file()}.new`;
-  await writeFile(draft, JSON.stringify(config, null, 2), { mode: 0o600 });
-  await chmod(draft, 0o600);
-  await rename(draft, file());
+let saving = Promise.resolve();
+
+/** Saves one at a time, in order, so two quick changes can't overwrite each other. */
+export function saveConfig(config) {
+  const text = JSON.stringify(config, null, 2);
+  const next = saving.then(async () => {
+    await mkdir(home(), { recursive: true, mode: 0o700 });
+    const draft = `${file()}.${process.pid}.new`;
+    await writeFile(draft, text, { mode: 0o600 });
+    await chmod(draft, 0o600);
+    await rename(draft, file());
+  });
+  saving = next.catch(() => {});
+  return next;
 }
 
 /** Checks what the person typed and returns a complete provider, or throws a readable reason. */

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openProject } from '../src/repo.js';
 import { Run } from '../src/jobs.js';
+import { Workshop } from '../src/workshop.js';
 import { runCheck } from '../src/shell.js';
 import { makeProject, fakeModel, lines, SAMPLE } from './helpers.js';
 
@@ -158,4 +159,63 @@ test('the same change from two looks is only tried once', async () => {
   assert.equal(model.requests.length, 4);
   assert.deepEqual(run.state.changes.map((change) => change.status), ['kept']);
   await run.close();
+});
+
+test('one edit can remove a block from many files, and leaves alone the one that differs', async () => {
+  const block = (extra = '') => `function sum(list) {\n  let total = 0;\n${extra}  for (const n of list) total += n;\n  return total;\n}\nexport const run = (list) => sum(list);\n`;
+  const names = ['a', 'b', 'c'].map((name) => `src/${name}.js`);
+  const files = {
+    ...SAMPLE, ...Object.fromEntries(names.map((name) => [name, block()])), 'src/odd.js': block().replace('function sum(', 'function add(').replace('sum(list);', 'add(list);'),
+    'test/all.test.js': "import test from 'node:test';\nimport assert from 'node:assert';\nimport { run as a } from '../src/a.js';\nimport { run as b } from '../src/b.js';\nimport { run as odd } from '../src/odd.js';\ntest('sums', () => { assert.equal(a([1, 2]), 3); assert.equal(b([1, 2]), 3); assert.equal(odd([1, 2]), 3); });\n",
+  };
+  const share = { kind: 'duplicate', title: 'One sum', why: 'x', commit: 'refactor: share sum', edits: [
+    { path: 'src/sum.js', create: block().replace('function', 'export function').replace(/\nexport const.*/, '') },
+    { paths: [...names, 'src/odd.js', 'test/all.test.js'], from: 'function sum(list) {', to: '}', replace: "import { sum } from './sum.js';" },
+  ] };
+  const { run, root, git, state } = await go('shrink', lines(share), { files });
+  assert.equal(state.changes[0].status, 'kept', state.changes[0].reason);
+  assert.equal(state.changes[0].skipped, 2);
+  assert.ok(!state.changes[0].paths.includes('test/all.test.js'));
+  assert.equal(state.changes[0].delta, 5 - 12);
+  assert.equal(git('show', `${state.branch}:src/a.js`), "import { sum } from './sum.js';\nexport const run = (list) => sum(list);\n");
+  assert.equal(git('show', `${state.branch}:src/odd.js`), readFileSync(join(root, 'src/odd.js'), 'utf8'));
+  await run.close();
+});
+
+test('a problem with no title can still be fixed', async () => {
+  const untitled = { severity: 'high', title: '', why: 'x', commit: 'fix: guard', sources: [{ path: 'src/cart.js', quote: 'let sum = 0;' }], edits: [{ path: 'src/cart.js', find: '  let sum = 0;', replace: '  if (!Array.isArray(items)) return 0;\n  let sum = 0;' }] };
+  const { run, state } = await go('protect', lines(untitled));
+  await run.fix('f1');
+  assert.equal(state.findings[0].status, 'kept', state.findings[0].reason);
+  await run.close();
+});
+
+test('a run stopped while the check is running says it stopped, not done', async () => {
+  const { root } = await makeProject();
+  const model = await fakeModel(lines(merge));
+  const project = await openProject(root);
+  let stopped = false;
+  const run = new Run({
+    project, provider: model.provider, job: 'shrink', check: 'sleep 1; exit 0',
+    onChange() {
+      if (!stopped && run.state.changes.some((change) => change.status === 'checking')) { stopped = true; run.stop(); }
+    },
+  });
+  await run.start();
+  model.close();
+  assert.equal(run.state.phase, 'stopped');
+  assert.equal(run.state.error, '');
+  assert.deepEqual(run.state.changes.map((change) => change.status), ['undone']);
+  await run.close();
+});
+
+test('a write git refuses leaves nothing behind for the next try', async () => {
+  const { root } = await makeProject({ ...SAMPLE, '.gitignore': 'dist\n' });
+  const project = await openProject(root);
+  const shop = await Workshop.open(project, 'shrink');
+  const change = { kind: 'simplify', title: 'Add a helper', why: 'x', edits: [{ path: 'dist/total.js', create: 'export const total = 1;\n' }] };
+  await assert.rejects(shop.apply(change, { mustShrink: false }), /ignored/);
+  await shop.backTo('HEAD');
+  await assert.rejects(shop.apply(change, { mustShrink: false }), /ignored/);
+  await shop.close();
 });

@@ -62,11 +62,15 @@ export function result(run, project) {
   const pick = (item) => ({ status: item.status, title: item.title, why: item.why, files: item.paths, commit: item.status === 'kept' ? item.commit : undefined, reason: item.reason || undefined });
   if (state.job === 'ask') return { ...base, answer: state.answer, sources: state.sources };
   if (state.job === 'protect') return { ...base, problems: state.findings.map((item) => ({ severity: item.severity, ...pick(item), fixable: item.fixable, sources: item.sources })) };
-  return { ...base, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
+  return { ...base, passes: state.pass, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
 }
 
+/** Removes hidden control codes, so text from a model or a file can't take over the terminal. */
+const safe = (text) => String(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '');
+
 /** The result as plain text for a person. */
-function describe(answer, paint) {
+function describe(raw, paint) {
+  const answer = JSON.parse(JSON.stringify(raw), (_, value) => (typeof value === 'string' ? safe(value) : value));
   const rows = [];
   if (answer.job === 'ask') {
     rows.push(answer.answer.replace(/\[\[(\d+)\]\]/g, '[$1]'), '', ...answer.sources.map((source, i) => paint.quiet(`[${i + 1}] ${source.path}:${source.line}  ${source.quote}`)));
@@ -99,8 +103,8 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
 
   const colour = err.isTTY && !env.NO_COLOR;
   const paint = { star: (text) => (colour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text), quiet: (text) => (out.isTTY && !env.NO_COLOR ? `\x1b[2m${text}\x1b[0m` : text) };
-  const note = (text) => err.write(`${paint.star('✦')} ${text}\n`);
-  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, status: 'failed', error: message }, null, 2)}\n`); else err.write(`${message}\n`); return 1; };
+  const note = (text) => err.write(`${paint.star('✦')} ${safe(text)}\n`);
+  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, status: 'failed', error: message }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
 
   let run;
   try {
@@ -116,7 +120,8 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
         const { state } = run;
         if (state.phase === 'checking') once('checking', `First I make sure your check passes: ${check}`);
         if (state.phase === 'reading') once('reading', `I'm reading all ${count(project.files.length - state.leftOut.length, 'file')} at once, about ${count(state.tokens, 'token')}. ${provider.label} thinks before it answers, so this can take a few minutes.`);
-        if (state.looks > 1) for (const { name, status, found } of state.board) if (['done', 'missed'].includes(status)) once(`look ${name}`, `Looked at ${name}: ${status === 'missed' ? "didn't finish" : found ? `${found} found` : 'nothing'}`);
+        if (state.pass > 1 && state.phase === 'reading') once(`pass ${state.pass}`, `Pass ${state.pass}: reading the project again as it is now.`);
+        if (state.looks > 1) for (const { name, status, found, reason } of state.board) if (['done', 'missed'].includes(status)) once(`look ${state.pass} ${name}`, `Looked at ${name}: ${status === 'missed' ? `didn't finish. ${reason}` : found ? `${found} found` : 'nothing'}`);
         for (const item of state.changes) if (LABEL[item.status]) once(item.id, `${LABEL[item.status].padEnd(7)} ${item.status === 'kept' ? `${item.delta > 0 ? '+' : ''}${item.delta}  ` : ''}${item.title}${item.reason ? `. ${item.reason}` : ''}`);
       },
     });
@@ -131,7 +136,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
     }
     const answer = result(run, project);
     out.write(`${values.json ? JSON.stringify(answer, null, 2) : describe(answer, paint)}\n`);
-    if (run.state.error && !values.json) err.write(`${run.state.error}\n`);
+    if (run.state.error && !values.json) err.write(`${safe(run.state.error)}\n`);
     return run.state.phase === 'done' ? 0 : 1;
   } catch (error) {
     return fail(error.message);

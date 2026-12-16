@@ -4,18 +4,28 @@ import { Workshop } from './workshop.js';
 import { pack, buildMessages, planLooks } from './prompts.js';
 import { stream, jsonLines, costOf } from './model.js';
 import { redact } from './guard.js';
+import { readProject } from './repo.js';
 
 export const JOBS = ['shrink', 'protect', 'ask'];
 const KINDS = new Set(['duplicate', 'unused', 'simplify', 'slow']);
 const SEVERITY = ['high', 'medium', 'low'];
 const plain = (value, limit) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, limit);
+// The code a pass could still shrink. Tests are never edited, so they don't count.
+const sourceLines = (files) => files.reduce((sum, file) => sum + (file.code && !file.test ? file.lines : 0), 0);
+const SMALLEST_GAIN = 20; // a pass that removes less than this, and less than 0.2% of the code, ends Shrink
+const LAST_PASS = 3;
+const TRIED_TITLES = 40; // how many changes already undone are named at the end of a request
 
 export class Run {
   constructor({ project, provider, job, wish, check, onChange }) {
     Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, notify: onChange });
     this.stopper = new AbortController();
-    this.state = { job, wish: this.wish, phase: 'packing', tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, missed: 0, looks: 1, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    // looks, looked and missed count every look of every pass: how many were planned, how many ran to their end
+    // (whether or not an answer arrived), and how many of those were lost. They only grow, so the numbers stay
+    // true when Shrink reads the project again.
+    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
+    this.seen = new Set(); // edits already tried, so no pass offers the same change twice
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
   }
 
@@ -32,25 +42,66 @@ export class Run {
 
   async start() {
     try {
-      const packed = pack(this.project.files, this.provider.contextTokens);
-      this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
-      if (this.job === 'shrink') await this.prepare();
-      const looks = planLooks(this.project.files, this.job);
-      for (const look of looks) look.card = { name: look.name, status: 'waiting', found: 0, startedAt: 0 };
-      this.set({ phase: 'reading', looks: looks.length, looked: 0, board: looks.map((look) => look.card) });
-      const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, look.focus), {
-        signal: this.stopper.signal, cacheKey: packed.cacheKey, onUsage: (usage) => this.count(usage),
-        onThinking: () => { if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
-      });
-      if (this.job === 'shrink') await this.shrink(looks, open, packed.tokens);
-      else if (this.job === 'protect') await this.protect(looks, open, packed.tokens);
-      else await this.ask(looks[0], open);
-      this.set({ phase: 'done' });
+      if (this.job === 'shrink') {
+        await this.prepare();
+        await this.shrink();
+      } else {
+        const { open, tokens } = this.opener(this.project.files, 1);
+        const looks = this.beginPass(planLooks(this.project.files, this.job), 1);
+        if (this.job === 'protect') await this.protect(looks, open, tokens);
+        else await this.ask(looks[0], open);
+      }
+      // Stopping only ends Shrink quietly, and a stopped run must not report itself as finished.
+      this.set({ phase: this.stopper.signal.aborted ? 'stopped' : 'done' });
     } catch (error) {
       const stopped = this.stopper.signal.aborted;
       this.set({ phase: stopped ? 'stopped' : 'failed', error: stopped ? '' : error.message });
     }
     this.set({ endedAt: Date.now() });
+  }
+
+  /**
+   * Packs one reading of the project and builds the request for each of its looks. Every request in a pass starts
+   * with the same text, so the provider reads the project once and the rest of the pass is nearly free.
+   */
+  opener(files, pass) {
+    const packed = pack(files, this.provider.contextTokens);
+    this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
+    const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, this.focusFor(look, pass)), {
+      signal: this.stopper.signal, cacheKey: packed.cacheKey, onUsage: (usage) => this.count(usage),
+      onThinking: () => { if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
+    });
+    return { open, tokens: packed.tokens };
+  }
+
+  /** Gives a pass's looks their cards. The board only ever shows the pass that is running now. */
+  beginPass(looks, pass) {
+    for (const look of looks) look.card = { name: look.name, status: 'waiting', found: 0, startedAt: 0 };
+    this.set({ pass, phase: 'reading', looks: this.state.looks + looks.length, board: looks.map((look) => look.card) });
+    return looks;
+  }
+
+  /**
+   * What one look is told to concentrate on. From the second pass the end of the request also says what was already
+   * tried, so it isn't offered again. It stays at the end: putting it before the project would change the shared
+   * start of every request and throw away what the provider already read.
+   */
+  focusFor(look, pass) {
+    const tried = pass > 1 ? this.triedTitles() : '';
+    return [look.focus, tried].filter(Boolean).join('\n\n');
+  }
+
+  /** One short line each for the changes that were undone or blocked, newest last. Titles come from a model. */
+  triedTitles() {
+    const gone = this.state.changes.filter((change) => change.status === 'undone' || change.status === 'rejected');
+    if (!gone.length) return '';
+    const list = gone.slice(-TRIED_TITLES).map((change) => `- ${plain(change.title, 90)}`);
+    return `I already tried these and they were undone or blocked. Don't offer them again unless your edit is different:\n${list.join('\n')}`;
+  }
+
+  /** How many lines the kept changes have taken away so far. */
+  keptLines() {
+    return this.state.changes.filter((change) => change.status === 'kept').reduce((sum, change) => sum - change.delta, 0);
   }
 
   /** Opens the separate copy and proves the check passes before anything is touched. */
@@ -64,7 +115,7 @@ export class Run {
       await shop.close();
       if (result.reason === 'stopped') throw new Error('Stopped.');
       const why = result.reason === 'timeout' ? 'took longer than 10 minutes' : "doesn't pass yet, even before any change";
-      throw Object.assign(new Error(`${this.command} ${why}. Fix that first, so a passing check means something.\n\n${redact(result.output.slice(-1500)).clean}`));
+      throw Object.assign(new Error(`${this.command} ${why}. Fix that first, so a passing check means something.\n\n${redact(result.output).clean.slice(-1500)}`));
     }
     this.shop = shop;
     this.set({ branch: shop.branch, shaky: Boolean(result.shaky) });
@@ -75,6 +126,7 @@ export class Run {
     // Savant allows 5M tokens in flight. Staying under that leaves room for a count that was a little low.
     const atOnce = Math.min(5, Math.max(1, Math.floor(4_400_000 / tokens)));
     const problems = [];
+    const rest = [...looks];
     const read = async (look) => {
       Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
       this.set({});
@@ -86,12 +138,13 @@ export class Run {
         look.card.status = 'done';
       } catch (error) {
         if (this.stopper.signal.aborted) throw error;
-        look.card.status = 'missed';
+        // A dropped connection often works the second time, so the look goes to the back of the line once.
+        if (error.passing && !look.again) { look.again = true; look.card.status = 'waiting'; rest.push(look); return this.set({}); }
+        Object.assign(look.card, { status: 'missed', reason: error.message });
         problems.push(error);
       }
       this.set({ looked: this.state.looked + 1 });
     };
-    const rest = [...looks];
     const worker = async () => { while (rest.length && !this.stopper.signal.aborted) await read(rest.shift()); };
     const first = read(rest.shift());
     // The first look loads the project. Measured with Savant, others can reuse it a few seconds later, long before
@@ -100,23 +153,54 @@ export class Run {
     await Promise.race([first, new Promise((resolve) => { timer = setTimeout(resolve, 15_000 + tokens / 50); })]);
     clearTimeout(timer);
     await Promise.all([first.then(worker), ...Array.from({ length: atOnce - 1 }, worker)]);
+    if (problems.length) this.set({ missed: this.state.missed + problems.length });
     if (problems.length === looks.length) throw problems[0];
-    if (problems.length) this.set({ missed: problems.length });
   }
 
-  async shrink(looks, open, tokens) {
+  /**
+   * Shrink works in passes. Once a pass has ended (every look read, every change tested) the copy is read again as
+   * it now is, the repeated code is counted again, and another pass plans fresh looks. It stops when a pass barely
+   * helped, after the third pass, when the person stops, or when a whole pass was lost.
+   */
+  async shrink() {
+    let pass = 1;
+    let files = this.project.files;
+    while (true) {
+      const before = this.keptLines();
+      const { open, tokens } = this.opener(files, pass);
+      const looks = this.beginPass(planLooks(files, 'shrink'), pass);
+      let lost = false;
+      try {
+        await this.runPass(looks, open, tokens);
+      } catch (error) {
+        if (pass === 1) throw error; // nothing is saved yet, so the person is shown why it failed
+        lost = true; // a lost pass 2 or 3 must never lose or hide what the passes before it kept
+      }
+      // The limit is 0.2% of the code, but never less than 20 lines: a tiny project would stop after one change.
+      const kept = this.keptLines() - before;
+      const limit = Math.max(SMALLEST_GAIN, Math.round(sourceLines(files) * 0.002));
+      if (lost || this.stopper.signal.aborted || pass >= LAST_PASS || kept < limit) break;
+      pass++;
+      // Read the copy again as it now is, by the same rules as the first reading: secret files and generated files
+      // are skipped, and keys are hidden before anything is sent. The person's own folder is never read here.
+      files = (await this.alone(() => readProject(this.shop.dir))).files;
+    }
+  }
+
+  /** Reads every look of one pass and tests the changes they find as they arrive. */
+  async runPass(looks, open, tokens) {
     let finished = false;
     let wake = () => {};
-    const seen = new Set();
     const reader = (async () => {
       try {
         await this.readLooks(looks, open, tokens, (raw) => {
           // An idea without any edits can't be tried, so it's counted as unreadable and not listed.
           if (!Array.isArray(raw.edits) || !raw.edits.length) { this.set({ unreadable: this.state.unreadable + 1 }); return false; }
-          // Looks overlap, so the same change can come back twice. Only the first one counts.
+          // Looks overlap, and later passes see the same code, so the same change can come back more than once.
+          // Only the first one counts.
           const same = JSON.stringify(raw.edits);
-          if (seen.has(same)) return false;
-          seen.add(same);
+          if (this.seen.has(same)) return false;
+          this.seen.add(same);
           const change = {
             id: `c${this.state.changes.length + 1}`, status: 'waiting', reason: '', delta: 0, paths: [],
             kind: KINDS.has(raw.kind) ? raw.kind : 'simplify', title: plain(raw.title, 90) || 'Untitled change', why: plain(raw.why, 400),
@@ -166,7 +250,7 @@ export class Run {
     this.set({ sizes: await this.shop.sizes() });
     if (result.reason === 'stopped' || applied.length === 1) {
       const reason = result.reason === 'stopped' ? 'You stopped before it was checked.' : result.reason === 'timeout' ? 'The check took too long with it.' : 'The check failed with it, so it was undone.';
-      for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: redact(result.output.slice(-3000)).clean });
+      for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: redact(result.output).clean.slice(-3000) });
       return this.set({});
     }
     const middle = Math.ceil(applied.length / 2);
@@ -230,7 +314,14 @@ export class Run {
 
   async ask(look, open) {
     Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
-    for await (const piece of open(look)) this.set({ phase: 'working', answer: this.state.answer + piece });
+    const answerOnce = async () => { for await (const piece of open(look)) this.set({ phase: 'working', answer: this.state.answer + piece }); };
+    await answerOnce().catch((error) => {
+      if (!error.passing || this.stopper.signal.aborted) throw error;
+      // A dropped connection often works the second time. The half answer goes, so nothing is said twice.
+      Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
+      this.set({ phase: 'reading', answer: '' });
+      return answerOnce();
+    });
     const sources = [];
     // Numbers are only given out here, so any the model wrote itself are dropped.
     const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {

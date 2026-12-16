@@ -26,7 +26,7 @@ function runOnce(cwd, command, { timeout = 10 * 60_000, signal } = {}) {
   return new Promise((resolve) => {
     const started = performance.now();
     const env = { ...process.env, CI: '1', NO_COLOR: '1' };
-    delete env.SUBQ_API_KEY;
+    for (const name of ['SUBQ_API_KEY', 'COMPRESSLY_API_KEY']) delete env[name]; // the project's code has no business with these
     delete env.NODE_TEST_CONTEXT;
     const child = spawn(command, { cwd, env, shell: true, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';

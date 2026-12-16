@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { startServer } from '../src/server.js';
 import { parseRemote } from '../src/repo.js';
-import { makeProvider } from '../src/config.js';
+import { makeProvider, saveConfig, loadConfig } from '../src/config.js';
 import { pack } from '../src/prompts.js';
+import { makeProject } from './helpers.js';
 
 const home = mkdtempSync(join(tmpdir(), 'compressly-home-'));
 process.env.COMPRESSLY_HOME = home;
@@ -25,6 +26,43 @@ test('only answers its own page, and keeps the settings private', async () => {
   assert.equal(statSync(join(home, 'config.json')).mode & 0o777, 0o600);
   assert.equal((await fetch(`${app.url}../package.json`)).status, 404);
   await app.close();
+});
+
+test('quick saves are kept in order', async () => {
+  await Promise.all(['one', 'two', 'three'].map((name) => saveConfig({ name, commands: {} })));
+  assert.equal((await loadConfig()).name, 'three');
+});
+
+test('a second request while a project opens is refused, and nothing is lost', async () => {
+  const { root } = await makeProject();
+  const app = await startServer({ version: '0.1.0' });
+  const first = app.open(root);
+  await assert.rejects(async () => app.open(root), /Stop the current run first/);
+  await first;
+  await app.close();
+});
+
+test('a check that cannot start is reported, not fatal', async () => {
+  const app = await startServer({ version: '0.1.0' });
+  const page = await (await fetch(app.url)).text();
+  const key = /content="([0-9a-f]{48})"/.exec(page)[1];
+  const { root } = await makeProject();
+  await app.open(root);
+  const post = (name, body) => fetch(`${app.url}api/${name}`, { method: 'POST', headers: { 'x-compressly': key }, body: JSON.stringify(body) });
+  // A null byte can't be handed to a program, so this command fails before it starts.
+  await post('command', { command: 'ech\u0000o hi' });
+  const stray = [];
+  const watch = (error) => stray.push(error);
+  process.on('unhandledRejection', watch);
+  try {
+    assert.equal((await post('check', {})).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(stray, []);
+    assert.equal((await post('name', { name: 'Sam' })).status, 200);
+  } finally {
+    process.off('unhandledRejection', watch);
+    await app.close();
+  }
 });
 
 test('never keeps a password stored in a git link', () => {

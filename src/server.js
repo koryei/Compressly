@@ -32,7 +32,7 @@ async function pickFolder() {
 
 export async function startServer({ port = 0, version }) {
   const token = randomBytes(24).toString('hex');
-  const app = { config: await loadConfig(), project: null, status: { state: 'unknown' }, run: null, update: { state: 'checking', version } };
+  const app = { config: await loadConfig(), project: null, status: { state: 'unknown' }, run: null, starting: false, checking: null, update: { state: 'checking', version } };
   const listeners = new Set();
   let timer = null;
 
@@ -40,19 +40,28 @@ export async function startServer({ port = 0, version }) {
   const command = () => (app.project ? app.config.commands[app.project.root] ?? app.project.check : '');
   // Screens get a fresh picture at most 12 times a second, however fast the model writes.
   const changed = () => { timer ||= setTimeout(() => { timer = null; const data = `data: ${JSON.stringify(view())}\n\n`; for (const res of listeners) res.write(data); }, 80); };
-  const busy = () => app.run && ['packing', 'checking', 'reading', 'working'].includes(app.run.state.phase);
+  const busy = () => app.starting || app.run && ['packing', 'checking', 'reading', 'working'].includes(app.run.state.phase);
   const needIdle = () => { if (busy()) throw new Error('Stop the current run first.'); };
   const needProject = () => { if (!app.project) throw new Error('Choose a project folder first.'); };
   const needRun = () => { if (!app.run) throw new Error('Nothing has run yet.'); return app.run; };
 
-  async function open(path) {
+  /** Ends a check that is still running in the project folder, so it can't outlive what it was checking. */
+  const endCheck = () => { if (app.checking) { app.checking.abort(); app.checking = null; app.status = { state: 'unknown' }; } };
+  /** Holds the door while something slow happens, so a second click can't slip in halfway. */
+  async function alone(work) {
     needIdle();
+    app.starting = true;
+    try { return await work(); } finally { app.starting = false; }
+  }
+
+  const open = (path) => alone(async () => {
     const project = await openProject(String(path || '').trim());
+    endCheck();
     await app.run?.close();
     Object.assign(app, { project, run: null, status: { state: 'unknown' } });
     app.config.lastProject = project.root;
     await saveConfig(app.config);
-  }
+  });
 
   async function checkUpdate() {
     try {
@@ -82,6 +91,7 @@ export async function startServer({ port = 0, version }) {
     async open({ path }) { await open(path); },
     async command({ command: next }) {
       needProject(); needIdle();
+      endCheck();
       app.config.commands[app.project.root] = String(next || '').trim().slice(0, 500);
       app.status = { state: 'unknown' };
       await saveConfig(app.config);
@@ -90,11 +100,19 @@ export async function startServer({ port = 0, version }) {
       needProject();
       if (!command()) throw new Error('Add a command that proves your project works, such as npm test.');
       if (app.status.state === 'checking') return;
-      const project = app.project;
+      const mine = new AbortController();
+      app.checking = mine;
       app.status = { state: 'checking' };
-      runCheck(project.root, command()).then((result) => {
-        if (app.project !== project) return;
-        app.status = { state: result.ok ? 'working' : 'broken', shaky: Boolean(result.shaky), output: result.ok ? '' : redact(result.output.slice(-4000)).clean };
+      runCheck(app.project.root, command(), { signal: mine.signal }).then((result) => {
+        if (app.checking !== mine) return;
+        app.checking = null;
+        app.status = { state: result.ok ? 'working' : 'broken', shaky: Boolean(result.shaky), output: result.ok ? '' : redact(result.output).clean.slice(-4000) };
+        changed();
+      }, (error) => {
+        // A command that can't even start is a broken check, not a reason for the whole app to stop.
+        if (app.checking !== mine) return;
+        app.checking = null;
+        app.status = { state: 'broken', output: redact(error.message).clean.slice(-4000) };
         changed();
       });
     },
@@ -103,16 +121,18 @@ export async function startServer({ port = 0, version }) {
       if (!app.config.provider) throw new Error('Connect a model first.');
       if (!JOBS.includes(job)) throw new Error('Choose one of the three jobs.');
       if (job === 'ask' && !String(wish || '').trim()) throw new Error('Type a question first.');
-      await app.run?.close();
-      app.run = null;
-      app.project = await openProject(app.project.root); // read the files as they are now
-      app.run = new Run({ project: app.project, provider: app.config.provider, job, wish, check: command(), onChange: changed });
+      await alone(async () => {
+        await app.run?.close();
+        app.run = null;
+        app.project = await openProject(app.project.root); // read the files as they are now
+        app.run = new Run({ project: app.project, provider: app.config.provider, job, wish, check: command(), onChange: changed });
+      });
       app.run.start();
     },
     async stop() { needRun().stop(); },
     async undo({ id }) { await needRun().undo(id); },
     async fix({ id }) { await needRun().fix(id); },
-    async finish() { await needRun().finish(); app.project = { ...app.project, branch: app.run.state.branch }; },
+    async finish() { endCheck(); await needRun().finish(); app.project = { ...app.project, branch: app.run.state.branch }; },
     async leave() { needIdle(); const branch = await app.run?.close(); app.run = null; return { branch }; },
     async diff({ id }) { return { diff: await needRun().diff(id) }; },
     async file({ path }) {
@@ -174,6 +194,6 @@ export async function startServer({ port = 0, version }) {
   return {
     url: `http://127.0.0.1:${server.address().port}/`,
     open,
-    async close() { for (const res of listeners) res.end(); await app.run?.close(); server.close(); },
+    async close() { endCheck(); for (const res of listeners) res.end(); await app.run?.close(); server.close(); },
   };
 }
