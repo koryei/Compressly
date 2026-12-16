@@ -23,6 +23,7 @@ The same job is often written in several files under different names. Searching 
 - It never edits your folder while it works. Changes are made in a separate copy and saved on their own branch, one commit each.
 - It never uploads to GitHub or changes your main branch.
 - It can't edit your tests, your project rules, your build files or anything outside the project, even if a file in the project tricks the model. Those limits are in the code.
+- One limit to know about: your check command runs the changed code on your computer, the same way running your tests does. Compressly blocks changes that add network access or start other programs, but a list like that can't catch everything. Use it on projects you trust.
 - Files that hold secrets are not read, and text that looks like a key is hidden before anything is sent.
 - **Your code is sent to the model provider you connect.** Only use it on code you're allowed to share with them.
 - It runs your project's check command on your computer. Only open projects you trust.

@@ -4,7 +4,7 @@ A local IDE that gives an AI model a whole repository at once to shrink it, find
 
 ## Rules
 - No added packages. Node 22 or newer, plain JavaScript modules, plain HTML and CSS.
-- Never edit the user's own folder. All changes go through `src/workshop.js`.
+- Never edit the user's own folder. All changes go through `src/workshop.js`. The one thing that runs there is "Check now", which is the user's own command.
 - Safety limits belong in `src/guard.js` as code, not only in the prompt.
 - Every number on screen comes from the run itself. No invented figures.
 - Run `node --test` before each commit.
