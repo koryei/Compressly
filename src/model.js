@@ -17,12 +17,15 @@ function explain(status, provider) {
   return `${provider.label} had a problem (error ${status}). Try again in a minute.`;
 }
 
+// A problem that may be gone on the next try, unlike a refused key or an empty account.
+const passing = (message, cause) => Object.assign(new Error(message, { cause }), { passing: true });
+
 async function reach(url, options, provider) {
   try {
     return await fetch(url, { redirect: 'error', ...options }); // never follow a redirect with the key attached
   } catch (error) {
     if (options.signal?.aborted) throw options.signal.reason;
-    throw new Error(`Can't reach ${provider.label}. Check your internet connection and the address.`, { cause: error });
+    throw passing(`Can't reach ${provider.label}. Check your internet connection and the address.`, error);
   }
 }
 
@@ -35,16 +38,17 @@ export async function testProvider(provider) {
   if (bad) throw new Error(explain(response.status, provider));
 }
 
+const dropped = (provider, cause) => passing(`The connection to ${provider.label} dropped before it finished.`, cause);
 const QUIET = 10 * 60_000; // Savant sends a sign of life every few seconds, so ten silent minutes means it's gone
 
 /** Passes pieces through, and gives up if nothing at all arrives for too long. */
-async function* untilQuiet(body, provider, limit = QUIET) {
+async function* untilQuiet(body, provider, signal, limit = QUIET) {
   const pieces = body[Symbol.asyncIterator]();
   try {
     while (true) {
       let timer;
-      const silence = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${provider.label} went quiet for ten minutes. Try again.`)), limit); });
-      const { done, value } = await Promise.race([pieces.next(), silence]).finally(() => clearTimeout(timer));
+      const silence = new Promise((_, reject) => { timer = setTimeout(() => reject(passing(`${provider.label} went quiet for ten minutes. Try again.`)), limit); });
+      const { done, value } = await Promise.race([pieces.next().catch((error) => { throw signal?.aborted ? signal.reason : dropped(provider, error); }), silence]).finally(() => clearTimeout(timer));
       if (done) return;
       yield value;
     }
@@ -68,14 +72,16 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
     if (response.ok) break;
     await response.body?.cancel();
     // Limits are counted per minute, so it's worth waiting a few minutes before giving up.
-    if (attempt === WAITS.length || !(response.status === 429 || response.status >= 500)) throw new Error(explain(response.status, provider));
+    const busy = response.status === 429 || response.status >= 500;
+    if (!busy) throw new Error(explain(response.status, provider));
+    if (attempt === WAITS.length) throw passing(explain(response.status, provider));
     await wait(WAITS[attempt] * (0.8 + Math.random() * 0.4), signal);
   }
   const decoder = new TextDecoder();
   let buffer = '';
   let ended = '';
   let whole = false; // the provider has said the answer is whole, so the rest of the connection doesn't matter
-  for await (const chunk of untilQuiet(response.body, provider)) {
+  for await (const chunk of untilQuiet(response.body, provider, signal)) {
     buffer += decoder.decode(chunk, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop();
@@ -85,7 +91,7 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
       if (data === '[DONE]') { ended ||= 'stop'; whole = true; continue; }
       let event;
       try { event = JSON.parse(data); } catch { continue; } // one garbled line shouldn't throw away a whole run
-      if (event.error) throw new Error(`${provider.label} stopped early. Try again.`);
+      if (event.error) throw passing(`${provider.label} stopped early. Try again.`);
       if (event.usage) onUsage?.(event.usage);
       const choice = event.choices?.[0];
       // Savant keeps its thinking private and sends empty markers, which still show that it's working.
@@ -95,7 +101,7 @@ export async function* stream(provider, messages, { signal, onUsage, onThinking,
     }
     if (whole) break;
   }
-  if (!ended) throw new Error(`The connection to ${provider.label} dropped before it finished.`);
+  if (!ended) throw dropped(provider);
   if (ended === 'length') throw new Error(`${provider.label} ran out of room before it finished. Everything above is still good; run it again for more.`);
 }
 
