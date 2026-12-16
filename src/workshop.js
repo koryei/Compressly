@@ -81,10 +81,12 @@ export class Workshop {
     // One edit can name many files. Those files stand alone: if one doesn't fit, it is left as it was.
     const steps = new Map();
     const shared = new Set();
+    const off = new Set();
     for (const edit of change.edits) {
       const many = Array.isArray(edit?.paths);
       for (const path of many ? new Set(edit.paths) : [edit?.path]) {
         const blocked = checkPath(this.dir, path);
+        if (blocked && many) { off.add(path); continue; } // a protected file in a long list is left alone, never edited
         if (blocked) throw new Error(blocked);
         steps.set(path, [...(steps.get(path) || []), edit]);
         if (many) shared.add(path);
@@ -93,7 +95,8 @@ export class Workshop {
     if (steps.size > MOST_FILES) throw new Error(`It touches more than ${MOST_FILES} files at once.`);
     const after = new Map();
     const before = new Map();
-    let skipped = 0;
+    let skipped = off.size;
+    let fitted = 0;
     for (const [path, edits] of steps) {
       const text = await readFile(await this.locate(path), 'utf8').catch((error) => { if (error.code === 'ENOENT') return null; throw error; });
       try {
@@ -101,12 +104,14 @@ export class Workshop {
         for (const edit of edits) now = this.edited(path, now, text === null, edit);
         before.set(path, text);
         after.set(path, now);
+        if (shared.has(path)) fitted++;
       } catch (error) {
         if (!shared.has(path)) throw error;
         skipped++;
       }
     }
-    if (skipped > after.size) throw new Error("It doesn't fit most of the files it names.");
+    // Every file that did fit still has to pass the check, so a short list of matches is fine. None at all is not.
+    if ((shared.size || off.size) && !fitted) throw new Error("It doesn't fit any of the files it names.");
     const all = (side) => [...side.values()].map((text) => text || '').join('\n');
     const added = checkAdded(all(before), all(after));
     if (added) throw new Error(added);
