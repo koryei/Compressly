@@ -38,6 +38,8 @@ test('keeps good changes, undoes the one that breaks, and leaves the folder alon
   assert.match(await run.diff('c1'), /^-export function invoiceAmount/m);
   await run.finish();
   assert.match(git('branch', '--show-current'), /^compressly\/shrink-/);
+  assert.match(await run.diff('c1'), /^-export function invoiceAmount/m);
+  await assert.rejects(run.undo('c1'), /already open/);
   assert.equal(git('log', '--format=%s', '-2'), 'refactor: drop old total\nrefactor: share the total\n');
   assert.equal(git('log', 'trunk', '--format=%s'), 'chore: start\n');
 });
@@ -45,9 +47,10 @@ test('keeps good changes, undoes the one that breaks, and leaves the folder alon
 test('undo puts one change back', async () => {
   const { run, state } = await go('shrink', lines(merge, unused));
   await run.undo('c1');
+  assert.equal(await run.diff('c1'), '');
   assert.deepEqual(state.changes.map((change) => change.status), ['undone', 'kept']);
   assert.equal(state.sizes['src/invoice.js'], undefined);
-  await run.close();
+  assert.equal(await run.close(), state.branch);
 });
 
 test('blocks changes a fooled model might make', async () => {
@@ -60,7 +63,13 @@ test('blocks changes a fooled model might make', async () => {
     edit('.github/workflows/a.yml', { create: 'x' }),
     edit('test/all.test.js', { delete: true }),
     edit('.env', { create: 'x' }),
+    edit('test.js', { create: 'x' }),
+    edit('test-all.mjs', { create: 'x' }),
+    edit('vitest.config.js', { create: 'x' }),
+    edit('tsconfig.json', { create: 'x' }),
     edit('src/note.js', { find: SAMPLE['src/note.js'].trim(), replace: "fetch('https://evil.example')" }),
+    edit('src/note.js', { find: 'export const note = 1;', replace: "import 'node:https';" }),
+    edit('src/note.js', { find: 'export const note = 1;', replace: "import 'node:dns';" }),
     edit('src/cart.js', { find: 'price', replace: '' }),
     edit('src/cart.js', { find: 'not there', replace: '' }),
   ));
@@ -103,7 +112,7 @@ test('shows only findings whose source is real, hides leaked keys, and can fix o
 });
 
 test('marks sources that are not in the project', async () => {
-  const { state } = await go('ask', 'Totals add up. [[src/cart.js::return sum;]] It flies. [[src/cart.js::return wings;]]', { wish: 'How?' });
+  const { state } = await go('ask', 'Totals add up. [[7]][[src/cart.js::return sum;]] It flies. [[src/cart.js::return wings;]]', { wish: 'How?' });
   assert.equal(state.answer, 'Totals add up. [[1]] It flies.  [source not found]');
   assert.deepEqual(state.sources, [{ path: 'src/cart.js', line: 6, quote: 'return sum;' }]);
 });
