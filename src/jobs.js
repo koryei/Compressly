@@ -227,8 +227,11 @@ export class Run {
     await reader;
   }
 
-  /** Applies a group and checks it once. If the check fails, splits the group to find the change that broke it. */
-  async tryBatch(batch) {
+  /**
+   * Applies a group and checks it once. If the check fails, splits the group to find the change that broke it.
+   * Checks are slow, so none is run when its answer is already known.
+   */
+  async tryBatch(batch, knownToFail = false) {
     const start = await this.shop.head();
     const applied = [];
     for (const item of batch) {
@@ -241,8 +244,10 @@ export class Run {
       }
     }
     if (!applied.length) return this.set({});
+    const alone = applied.length === 1;
     this.set({ sizes: await this.shop.sizes() });
-    const result = await this.shop.check(this.command, this.stopper.signal);
+    // A group that fails is split and checked again anyway, so only a single change needs the second opinion.
+    const result = knownToFail && !alone ? { ok: false } : await this.shop.check(this.command, this.stopper.signal, alone || this.state.shaky);
     if (result.shaky) this.state.shaky = true;
     if (result.ok) {
       for (const { change } of applied) change.status = 'kept';
@@ -250,14 +255,16 @@ export class Run {
     }
     await this.shop.backTo(start);
     this.set({ sizes: await this.shop.sizes() });
-    if (result.reason === 'stopped' || applied.length === 1) {
+    if (result.reason === 'stopped' || alone) {
       const reason = result.reason === 'stopped' ? 'You stopped before it was checked.' : result.reason === 'timeout' ? 'The check took too long with it.' : 'The check failed with it, so it was undone.';
       for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: redact(result.output).clean.slice(-3000) });
       return this.set({});
     }
     const middle = Math.ceil(applied.length / 2);
-    await this.tryBatch(applied.slice(0, middle));
-    await this.tryBatch(applied.slice(middle));
+    const [first, second] = [applied.slice(0, middle), applied.slice(middle)];
+    await this.tryBatch(first);
+    // If the whole first half was kept, adding the second half gives exactly what just failed.
+    await this.tryBatch(second, first.every(({ change }) => change.status === 'kept'));
   }
 
   /** Keeps only sources whose quote really is in the file, and finds the true line number itself. */
