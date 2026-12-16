@@ -296,11 +296,13 @@ const toEnd = (from) => from.querySelectorAll('[data-end]').forEach((box) => { b
 function drawMain() {
   const run = state.run?.job === view ? state.run : null;
   const mode = opened && !run ? `file:${opened.path}:${opened.line || ''}` : view === 'home' ? `home:${state.project?.root || ''}` : view === 'settings' ? 'settings' : view === 'broken' ? `broken:${state.status.state}` : run ? `run:${view}:${run.startedAt}` : `start:${view}:${state.project?.root || ''}:${Boolean(state.command)}`;
+  const written = $('main').dataset.mode?.startsWith(`start:${view}:`) && $('#wish')?.value; // adding a check command redraws this screen, so keep what was typed
   const main = $('main');
   if (main.dataset.mode !== mode) {
     main.dataset.mode = mode;
     map = null;
     main.innerHTML = opened && !run ? `<section class="reader">${drawFile()}</section>` : view === 'home' ? homeScreen() : view === 'settings' ? settingsScreen() : view === 'broken' ? brokenScreen() : run ? runScreen(view) : startScreen(view);
+    if (written && $('#wish', main)) $('#wish', main).value = written;
     main.scrollTop = 0;
     const canvas = $('[data-map]', main);
     if (canvas && state.project) map = new CodeMap(canvas, {
@@ -372,11 +374,11 @@ const actions = {
   why: () => { view = 'broken'; opened = null; draw(); },
   closefile: () => { opened = null; draw(); },
   item: ({ id }) => choose(id),
-  cite: ({ n }) => { const s = state.run.sources[n - 1]; return showFile(s.path, s.line); },
+  cite: ({ n }) => { const s = state.run.sources[n - 1]; return s && showFile(s.path, s.line); },
   check: () => call('check'),
   stop: () => call('stop'),
   finish: () => call('finish'),
-  again: async () => { picked = ''; diffs = {}; opened = null; await call('leave'); },
+  again: async () => { picked = ''; diffs = {}; opened = null; const { branch } = await call('leave'); if (branch) tell(`Your kept changes are saved on the branch ${branch}.`); },
   undo: async ({ id }) => { await call('undo', { id }); delete diffs[id]; draw(); },
   fix: async ({ id }) => { await call('fix', { id }); await choose(id); },
   async pick() {
@@ -430,6 +432,8 @@ document.addEventListener('submit', (event) => {
   during(form.querySelector('button:not([type=button])'), () => forms[form.dataset.form](Object.fromEntries(new FormData(form)), form));
 });
 document.addEventListener('input', (event) => { if (event.target.id === 'find') paint($('.files'), drawFiles()); });
+// Clicking away from the check command saves it too, so it never quietly disappears.
+document.addEventListener('change', (event) => { if (event.target.id === 'command') event.target.form.requestSubmit(); });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && opened) { opened = null; draw(); } });
 
 let lastRoot;
