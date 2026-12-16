@@ -64,7 +64,7 @@ export class Run {
       await shop.close();
       if (result.reason === 'stopped') throw new Error('Stopped.');
       const why = result.reason === 'timeout' ? 'took longer than 10 minutes' : "doesn't pass yet, even before any change";
-      throw Object.assign(new Error(`${this.command} ${why}. Fix that first, so a passing check means something.\n\n${redact(result.output.slice(-1500)).clean}`));
+      throw Object.assign(new Error(`${this.command} ${why}. Fix that first, so a passing check means something.\n\n${redact(result.output).clean.slice(-1500)}`));
     }
     this.shop = shop;
     this.set({ branch: shop.branch, shaky: Boolean(result.shaky) });
@@ -166,7 +166,7 @@ export class Run {
     this.set({ sizes: await this.shop.sizes() });
     if (result.reason === 'stopped' || applied.length === 1) {
       const reason = result.reason === 'stopped' ? 'You stopped before it was checked.' : result.reason === 'timeout' ? 'The check took too long with it.' : 'The check failed with it, so it was undone.';
-      for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: redact(result.output.slice(-3000)).clean });
+      for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: redact(result.output).clean.slice(-3000) });
       return this.set({});
     }
     const middle = Math.ceil(applied.length / 2);
