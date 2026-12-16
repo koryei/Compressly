@@ -155,7 +155,7 @@ main { min-width: 0; min-height: 0; overflow: auto; }
 .runhead .error, .runhead .good { flex-basis: 100%; }
 .dot { display: inline-block; width: 3px; height: 3px; margin: 0 9px; vertical-align: middle; background: currentColor; }
 .run .map { margin: 0 32px 22px; }
-.board { list-style: none; margin-top: 14px; } .board li { display: grid; grid-template-columns: 11px minmax(0, 1fr) auto; gap: 14px; align-items: center; min-height: 32px; }
+.board { list-style: none; margin: 14px 0 0; padding: 0; } .board li { display: grid; grid-template-columns: 11px minmax(0, 1fr) auto; gap: 14px; align-items: center; min-height: 32px; }
 .board i { width: 11px; height: 11px; background: var(--raise); } .board span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .board em { font-style: normal; font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .board .waiting span { color: var(--soft); } .board .reading i, .board .thinking i { background: var(--blue); } .board .writing i { background: var(--blue-text); } .board .done i { background: var(--ink); } .board .missed i { background: var(--warn); }
 .error { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; background: var(--panel); padding: 12px 14px; line-height: 1.55; }
