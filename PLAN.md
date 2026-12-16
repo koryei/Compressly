@@ -24,10 +24,15 @@ Same model, same checks: whole project in view against one part at a time. The w
 | Date | Project | Tokens | Way | Lines removed | Notes |
 |---|---|---|---|---|---|
 | Dec 15 | Express | 205K | one look | 0 | 3 suggestions, none kept |
+| Dec 15 | Express | 205K | 4 looks | 138 (2.8%) | 16 kept, 1 undone, 3 blocked; mostly in its examples; 859 s, $0.14 |
+| Dec 15 | commander.js | 251K | one look | 55 (0.7%) | 4 kept; 734 s, $0.05 |
+| Dec 15 | sqlglot | 2.2M | one look | 27 (0.03%) | 4 kept, 1 blocked; 827 s, $0.24 |
+
+Percentages are of code outside tests. Well kept libraries barely shrink, so the fair test is an app that was built quickly. These runs were made before the safety fixes of Dec 15.
 
 ## Before launch
 - [ ] Real results on a large project
 - [ ] Comparison against one part at a time
-- [ ] Fix review findings
+- [x] Fix review findings
 - [ ] Owner's OK to publish the repository, then the post, the demo and the form
 - The npm name `compressly` is taken, so the package is `compressly-ide`.
