@@ -5,6 +5,13 @@ import { isRules, isSecretFile, isTest, inside } from './repo.js';
 const SECRETS = [
   ['AWS key', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
   ['GitHub token', /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g],
+  ['GitHub token', /\bgithub_pat_[A-Za-z0-9_]{50,}\b/g],
+  ['GitLab token', /\bglpat-[A-Za-z0-9_-]{20,}/g],
+  ['npm token', /\bnpm_[A-Za-z0-9]{36}\b/g],
+  ['PyPI token', /\bpypi-[A-Za-z0-9_-]{50,}/g],
+  ['SendGrid key', /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g],
+  ['Hugging Face token', /\bhf_[A-Za-z0-9]{34,}\b/g],
+  ['Azure storage key', /\bAccountKey=[A-Za-z0-9+/]{86}==/g],
   ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/g],
   ['Stripe key', /\b[rs]k_live_[A-Za-z0-9]{16,}/g],
   ['Google key', /\bAIza[A-Za-z0-9_-]{35}\b/g],

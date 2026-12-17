@@ -8,6 +8,11 @@ import { runCli, isJob, HELP } from '../src/cli.js';
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log(version); process.exit(); }
+if (args[0] === 'mcp') {
+  const { serveMcp } = await import('../src/mcp.js');
+  await serveMcp({ version });
+  process.exit();
+}
 if (isJob(args[0])) {
   // Ctrl+C stops the job, cleans up the separate copy and still reports what was finished.
   const code = await runCli(args, { onRun: (run) => { for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => run.stop()); } });

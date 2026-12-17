@@ -13,11 +13,12 @@ export function git(cwd, args, { timeout = 60_000 } = {}) {
 
 /**
  * Runs the project's check command, such as its tests. Never throws: a failed check is a normal answer.
- * Some projects have tests that fail at random, so a failure is only believed if it happens twice in a row.
+ * Some projects have tests that fail at random, so a failure is only believed if it happens twice in a row,
+ * unless the caller says once is enough.
  */
-export async function runCheck(cwd, command, options = {}) {
+export async function runCheck(cwd, command, { again = true, ...options } = {}) {
   const first = await runOnce(cwd, command, options);
-  if (first.ok || first.reason) return first;
+  if (first.ok || first.reason || !again) return first;
   const second = await runOnce(cwd, command, options);
   return { ...second, shaky: second.ok };
 }

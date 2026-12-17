@@ -5,6 +5,7 @@ import { pack, buildMessages, planLooks } from './prompts.js';
 import { stream, jsonLines, costOf } from './model.js';
 import { redact } from './guard.js';
 import { readProject } from './repo.js';
+import { secondOpinion, excerpt } from './second.js';
 
 export const JOBS = ['shrink', 'protect', 'ask'];
 const KINDS = new Set(['duplicate', 'unused', 'simplify', 'slow']);
@@ -14,16 +15,19 @@ const plain = (value, limit) => String(value || '').replace(/\s+/g, ' ').trim().
 const sourceLines = (files) => files.reduce((sum, file) => sum + (file.code && !file.test ? file.lines : 0), 0);
 const SMALLEST_GAIN = 20; // a pass that removes less than this, and less than 0.2% of the code, ends Shrink
 const LAST_PASS = 3;
+const MOST_EARLIER = 6; // how many earlier questions a follow-up remembers
+const MOST_LOOKS = 8; // looks read at the same time, if the project is small enough
 const TRIED_TITLES = 40; // how many changes already undone are named at the end of a request
 
 export class Run {
-  constructor({ project, provider, job, wish, check, onChange }) {
-    Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, notify: onChange });
+  constructor({ project, provider, job, wish, check, deep = false, earlier = [], onChange }) {
+    // earlier holds the questions and answers before this one, so a follow-up can build on them.
+    Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, deep: job === 'ask' && deep, earlier: earlier.slice(-MOST_EARLIER), notify: onChange });
     this.stopper = new AbortController();
     // looks, looked and missed count every look of every pass: how many were planned, how many ran to their end
     // (whether or not an answer arrived), and how many of those were lost. They only grow, so the numbers stay
     // true when Shrink reads the project again.
-    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], cited: 0, verified: 0, judged: 0, proved: 0, deep: this.deep, earlier: this.earlier, sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
     this.seen = new Set(); // edits already tried, so no pass offers the same change twice
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
@@ -47,9 +51,11 @@ export class Run {
         await this.shrink();
       } else {
         const { open, tokens } = this.opener(this.project.files, 1);
-        const looks = this.beginPass(planLooks(this.project.files, this.job), 1);
+        const looks = this.beginPass(planLooks(this.project.files, this.job, this.deep), 1);
         if (this.job === 'protect') await this.protect(looks, open, tokens);
+        else if (this.deep) await this.askDeep(looks, open, tokens);
         else await this.ask(looks[0], open);
+        if (this.job === 'ask') await this.doubt();
       }
       // Stopping only ends Shrink quietly, and a stopped run must not report itself as finished.
       this.set({ phase: this.stopper.signal.aborted ? 'stopped' : 'done' });
@@ -67,9 +73,10 @@ export class Run {
   opener(files, pass) {
     const packed = pack(files, this.provider.contextTokens);
     this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
-    const open = (look) => stream(this.provider, buildMessages(packed, this.job, this.wish, this.focusFor(look, pass)), {
-      signal: this.stopper.signal, cacheKey: packed.cacheKey, onUsage: (usage) => this.count(usage),
-      onThinking: () => { if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
+    const open = (look) => stream(this.provider, buildMessages(packed, this.deep ? 'deep' : this.job, this.wish, this.focusFor(look, pass), this.earlier), {
+      signal: this.stopper.signal, cacheKey: packed.cacheKey, tokens: packed.tokens, onUsage: (usage) => this.count(usage),
+      onSent: () => { if (look.card.status === 'waiting') { Object.assign(look.card, { status: 'reading', startedAt: Date.now() }); this.set({}); } },
+      onThinking: () => { look.loaded?.(); if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
     });
     return { open, tokens: packed.tokens };
   }
@@ -123,13 +130,10 @@ export class Run {
 
   /** Runs every look, a few at a time, and puts what they find in one line to be tested. */
   async readLooks(looks, open, tokens, found) {
-    // Savant allows 5M tokens in flight. Staying under that leaves room for a count that was a little low.
-    const atOnce = Math.min(5, Math.max(1, Math.floor(4_400_000 / tokens)));
+    const atOnce = Math.min(MOST_LOOKS, Math.max(1, Math.floor(4_400_000 / tokens))); // src/pace.js keeps them under the limits
     const problems = [];
     const rest = [...looks];
     const read = async (look) => {
-      Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
-      this.set({});
       try {
         for await (const raw of jsonLines(open(look), () => this.set({ unreadable: this.state.unreadable + 1 }))) {
           look.card.status = 'writing';
@@ -146,11 +150,14 @@ export class Run {
       this.set({ looked: this.state.looked + 1 });
     };
     const worker = async () => { while (rest.length && !this.stopper.signal.aborted) await read(rest.shift()); };
-    const first = read(rest.shift());
-    // The first look loads the project. Measured with Savant, others can reuse it a few seconds later, long before
-    // the first one has finished thinking. A bigger project gets a longer head start.
+    // The first look loads the project. Once Savant starts thinking it has read everything, and the others can reuse
+    // that: measured on 863,401 tokens, the next request took all but 41 of them from memory. The timer is for
+    // providers that never say they are thinking.
+    const opening = rest.shift();
+    const loaded = new Promise((resolve) => { opening.loaded = resolve; });
+    const first = read(opening);
     let timer;
-    await Promise.race([first, new Promise((resolve) => { timer = setTimeout(resolve, 15_000 + tokens / 50); })]);
+    await Promise.race([first, loaded, new Promise((resolve) => { timer = setTimeout(resolve, 15_000 + tokens / 50); })]);
     clearTimeout(timer);
     await Promise.all([first.then(worker), ...Array.from({ length: atOnce - 1 }, worker)]);
     if (problems.length) this.set({ missed: this.state.missed + problems.length });
@@ -225,8 +232,11 @@ export class Run {
     await reader;
   }
 
-  /** Applies a group and checks it once. If the check fails, splits the group to find the change that broke it. */
-  async tryBatch(batch) {
+  /**
+   * Applies a group and checks it once. If the check fails, splits the group to find the change that broke it.
+   * Checks are slow, so none is run when its answer is already known.
+   */
+  async tryBatch(batch, knownToFail = false) {
     const start = await this.shop.head();
     const applied = [];
     for (const item of batch) {
@@ -239,8 +249,10 @@ export class Run {
       }
     }
     if (!applied.length) return this.set({});
+    const alone = applied.length === 1;
     this.set({ sizes: await this.shop.sizes() });
-    const result = await this.shop.check(this.command, this.stopper.signal);
+    // A group that fails is split and checked again anyway, so only a single change needs the second opinion.
+    const result = knownToFail && !alone ? { ok: false } : await this.shop.check(this.command, this.stopper.signal, alone || this.state.shaky);
     if (result.shaky) this.state.shaky = true;
     if (result.ok) {
       for (const { change } of applied) change.status = 'kept';
@@ -248,24 +260,38 @@ export class Run {
     }
     await this.shop.backTo(start);
     this.set({ sizes: await this.shop.sizes() });
-    if (result.reason === 'stopped' || applied.length === 1) {
+    if (result.reason === 'stopped' || alone) {
       const reason = result.reason === 'stopped' ? 'You stopped before it was checked.' : result.reason === 'timeout' ? 'The check took too long with it.' : 'The check failed with it, so it was undone.';
       for (const { change } of applied) Object.assign(change, { status: 'undone', reason, output: redact(result.output).clean.slice(-3000) });
       return this.set({});
     }
     const middle = Math.ceil(applied.length / 2);
-    await this.tryBatch(applied.slice(0, middle));
-    await this.tryBatch(applied.slice(middle));
+    const [first, second] = [applied.slice(0, middle), applied.slice(middle)];
+    await this.tryBatch(first);
+    // If the whole first half was kept, adding the second half gives exactly what just failed.
+    await this.tryBatch(second, first.every(({ change }) => change.status === 'kept'));
   }
 
-  /** Keeps only sources whose quote really is in the file, and finds the true line number itself. */
+  /**
+   * Keeps only sources whose quote really is in the file, and finds the true line number itself. A quote can hold
+   * the lines just above it, which tells two equal lines apart. The last line is the one that is shown.
+   */
   verify(source) {
     const file = this.project.files.find((item) => item.path === source?.path);
-    const quote = String(source?.quote || '').trim();
-    if (!file || quote.length < 3) return null;
+    const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
+    const wanted = String(source?.quote || '').split('\n').map(squeeze).filter(Boolean);
+    const last = wanted.at(-1);
+    if (!file || !last || last.length < 3) return null;
     const lines = redact(file.text).clean.split('\n');
-    const at = lines.findIndex((line) => line.includes(quote));
-    return at < 0 ? null : { path: file.path, line: at + 1, quote: lines[at].trim().slice(0, 240) };
+    const short = lines.map(squeeze);
+    const written = short.flatMap((line, i) => (line ? [i] : [])); // empty lines never count
+    const follows = (n) => wanted.slice(0, -1).every((line, i) => short[written[n - wanted.length + 1 + i]]?.includes(line));
+    // A whole line is a better match than a piece of one.
+    const places = (fits) => written.filter((at, n) => fits(short[at]) && follows(n));
+    const whole = places((line) => line === last);
+    const found = whole.length ? whole : places((line) => line.includes(last));
+    if (!found.length) return null;
+    return { path: file.path, line: found[0] + 1, quote: lines[found[0]].trim().slice(0, 240), ...(found.length > 1 && { places: found.length }) };
   }
 
   async protect(looks, open, tokens) {
@@ -313,25 +339,74 @@ export class Run {
   }
 
   async ask(look, open) {
-    Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
     const answerOnce = async () => { for await (const piece of open(look)) this.set({ phase: 'working', answer: this.state.answer + piece }); };
     await answerOnce().catch((error) => {
       if (!error.passing || this.stopper.signal.aborted) throw error;
       // A dropped connection often works the second time. The half answer goes, so nothing is said twice.
-      Object.assign(look.card, { status: 'reading', startedAt: Date.now() });
+      look.card.status = 'waiting';
       this.set({ phase: 'reading', answer: '' });
       return answerOnce();
     });
+    look.card.status = 'done';
+    this.cite();
+  }
+
+  /** Answers one big question in parts, side by side. Each point arrives on its own and has to bring its proof. */
+  async askDeep(looks, open, tokens) {
+    const seen = new Set();
+    await this.readLooks(looks, open, tokens, (raw) => {
+      const point = String(raw.point || '').replace(/\[\[|\]\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 1200);
+      const sources = Array.isArray(raw.sources) ? raw.sources : [];
+      const real = sources.map((source) => this.verify(source));
+      // A point is only shown if everything it quotes is really there.
+      if (!point || !real.length || real.includes(null)) { this.set({ unreadable: this.state.unreadable + 1 }); return false; }
+      const same = real.map((source) => `${source.path}:${source.line}`).sort().join(' ');
+      if (seen.has(same)) return false; // two parts can notice the same thing
+      seen.add(same);
+      const numbers = real.map((source) => {
+        const at = this.state.sources.findIndex((item) => item.path === source.path && item.line === source.line);
+        return `[[${at < 0 ? this.state.sources.push(source) : at + 1}]]`;
+      });
+      this.state.cited += real.length;
+      this.state.verified += real.length;
+      this.set({ phase: 'working', answer: `${this.state.answer}${this.state.answer && '\n'}- ${point} ${[...new Set(numbers)].join(' ')}` });
+      return true;
+    });
+    if (!this.state.answer) this.set({ answer: "I read every part of the project and found nothing that answers this." });
+  }
+
+  /** Swaps every quote in the answer for a number, after checking that the quote is really in that file. */
+  cite() {
     const sources = [];
+    let cited = 0;
+    let verified = 0;
     // Numbers are only given out here, so any the model wrote itself are dropped.
     const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {
+      cited++;
       const found = this.verify({ path: path.trim(), quote });
       if (!found) { this.state.unreadable++; return ' [source not found]'; }
+      verified++;
       const at = sources.findIndex((item) => item.path === found.path && item.line === found.line);
       return `[[${at < 0 ? sources.push(found) : at + 1}]]`;
+    }).replace(/[ \t]*\n[ \t]*(?=\[\[\d+\]\])/g, ' '); // numbers stay on the line of the claim they prove
+    this.set({ answer, sources, cited, verified });
+  }
+
+  /** Asks for a second opinion on every point that has quotes, and says so next to the ones that aren't proved. */
+  async doubt() {
+    const rows = this.state.answer.split('\n');
+    const texts = new Map();
+    const textOf = (path) => { if (!texts.has(path)) texts.set(path, redact(this.project.files.find((file) => file.path === path).text).clean); return texts.get(path); };
+    const points = rows.flatMap((row, at) => {
+      const numbers = [...new Set([...row.matchAll(/\[\[(\d+)\]\]/g)].map((match) => Number(match[1])))];
+      if (!numbers.length) return [];
+      return [{ at, statement: row.replace(/ ?\[\[\d+\]\]/g, '').replace(/^\s*([-*]|\d+\.)\s+/, ''), excerpts: numbers.map((n) => this.state.sources[n - 1]).map(({ path, line }) => excerpt(path, textOf(path), line)) }];
     });
-    look.card.status = 'done';
-    this.set({ answer, sources });
+    const chances = await secondOpinion(this.provider, points, this.stopper.signal);
+    if (this.stopper.signal.aborted) return;
+    chances.forEach((chance, i) => { if (chance !== null && chance < 0.5) rows[points[i].at] += " (Check this one yourself: its quotes don't prove it alone.)"; });
+    const judged = chances.filter((chance) => chance !== null);
+    this.set({ answer: rows.join('\n'), judged: judged.length, proved: judged.filter((chance) => chance >= 0.5).length });
   }
 
   item(id) { return [...this.state.changes, ...this.state.findings].find((entry) => entry.id === id); }

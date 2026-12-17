@@ -45,6 +45,29 @@ test('keeps good changes, undoes the one that breaks, and leaves the folder alon
   assert.equal(git('log', 'trunk', '--format=%s'), 'chore: start\n');
 });
 
+test('code that can no longer be read is refused without running the check', async () => {
+  const broken = { kind: 'simplify', title: 'Half a function', why: 'x', edits: [{ path: 'src/cart.js', find: '  return sum;\n}\n', replace: '  return sum;\n' }] };
+  const { state, at } = await go('shrink', lines(broken, unused));
+  assert.equal(at('Half a function').status, 'rejected');
+  assert.match(at('Half a function').reason, /can't be read/);
+  assert.equal(at('Old total').status, 'kept', state.error);
+});
+
+test('splitting a failed group never runs a check whose answer is known', async () => {
+  const run = new Run({ project: {}, provider: {}, job: 'shrink', check: 'x', onChange() {} });
+  const kept = [];
+  let checks = 0;
+  run.shop = {
+    head: async () => kept.length, sizes: async () => ({}), backTo: async (at) => { if (at !== 'HEAD') kept.length = at; },
+    apply: async (raw) => { kept.push(raw); return {}; },
+    check: async () => { checks++; return { ok: !kept.includes('bad'), output: '' }; },
+  };
+  const batch = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'bad'].map((raw) => ({ raw, change: {} }));
+  await run.tryBatch(batch);
+  assert.deepEqual(batch.map(({ change }) => change.status), [...Array(7).fill('kept'), 'undone']);
+  assert.equal(checks, 5); // all eight, a-d, e-f, g, bad
+});
+
 test('undo puts one change back', async () => {
   const { run, state } = await go('shrink', lines(merge, unused));
   await run.undo('c1');

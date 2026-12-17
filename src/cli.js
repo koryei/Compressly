@@ -8,16 +8,18 @@ import { Run, JOBS } from './jobs.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
 
-  compressly shrink             Remove repeated, unused and slow code
-  compressly protect            Find security holes and leaked keys
   compressly ask "question"     Ask about the code and documents together
+  compressly protect            Find security holes and leaked keys
+  compressly shrink             Remove repeated, unused and slow code
 
   compressly [folder]           Open the window instead
+  compressly mcp                Let a coding agent use all three, over MCP
 
 Options
   --in <folder>       The project. The current folder if you leave it out.
   --check <command>   What proves the project works, such as "npm test"
   --focus <text>      What to pay attention to (shrink, protect)
+  --deep              Answer in many parts side by side, for questions about everything (ask)
   --fix               Try every fix that can be checked (protect)
   --json              Print one JSON result, for scripts and agents
   --no-open           Start the window's server without opening it
@@ -33,7 +35,7 @@ Exit codes: 0 finished, 1 could not finish, 2 wrong command.`;
 
 const OPTIONS = {
   in: { type: 'string' }, check: { type: 'string' }, focus: { type: 'string' },
-  fix: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  fix: { type: 'boolean' }, deep: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
 };
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 const LABEL = { kept: 'Kept', undone: 'Undone', rejected: 'Blocked' };
@@ -48,6 +50,9 @@ export function pickProvider(config, env) {
   throw new Error('No model is connected. Run compressly once to connect one, or set SUBQ_API_KEY.');
 }
 
+/** How much of what was sent the provider still remembered, which makes it faster and cheaper. */
+export const fromMemory = (usage) => (usage?.prompt_tokens ? Math.floor((100 * usage.prompt_tokens_details.cached_tokens) / usage.prompt_tokens) : undefined);
+
 /** The finished run in a stable shape that scripts can rely on. */
 export function result(run, project) {
   const { state } = run;
@@ -56,11 +61,11 @@ export function result(run, project) {
   const removed = -state.changes.filter((item) => item.status === 'kept').reduce((sum, item) => sum + item.delta, 0);
   const base = {
     job: state.job, status: state.phase, project: project.name, error: state.error || undefined,
-    tokensRead: state.tokens, seconds: Math.round((state.endedAt - state.startedAt) / 1000), listPriceDollars: state.cost ?? undefined,
+    tokensRead: state.tokens, percentFromMemory: fromMemory(state.usage), seconds: Math.round((state.endedAt - state.startedAt) / 1000), listPriceDollars: state.cost ?? undefined,
     branch: kept.length ? state.branch : undefined,
   };
   const pick = (item) => ({ status: item.status, title: item.title, why: item.why, files: item.paths, commit: item.status === 'kept' ? item.commit : undefined, reason: item.reason || undefined });
-  if (state.job === 'ask') return { ...base, answer: state.answer, sources: state.sources };
+  if (state.job === 'ask') return { ...base, answer: state.answer, sources: state.sources, quotes: state.cited, quotesFoundInSource: state.verified, pointsChecked: state.judged, pointsProved: state.proved, missedLooks: state.missed };
   if (state.job === 'protect') return { ...base, problems: state.findings.map((item) => ({ severity: item.severity, ...pick(item), fixable: item.fixable, sources: item.sources })) };
   return { ...base, passes: state.pass, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
 }
@@ -74,6 +79,9 @@ function describe(raw, paint) {
   const rows = [];
   if (answer.job === 'ask') {
     rows.push(answer.answer.replace(/\[\[(\d+)\]\]/g, '[$1]'), '', ...answer.sources.map((source, i) => paint.quiet(`[${i + 1}] ${source.path}:${source.line}  ${source.quote}`)));
+    if (answer.quotes) rows.push('', `${answer.quotesFoundInSource} of ${count(answer.quotes, 'quote')} found in the source.`);
+    if (answer.pointsChecked) rows.push(`${answer.pointsProved} of ${count(answer.pointsChecked, 'point')} proved by their quotes, says a second model.`);
+    if (answer.missedLooks) rows.push(`${count(answer.missedLooks, 'part')} didn't finish, so there may be more to say.`);
   } else if (answer.job === 'protect') {
     rows.push(answer.problems.length ? `I found ${count(answer.problems.length, 'problem')}.` : "I didn't find a problem I can prove. That isn't a promise that it's safe.");
     for (const item of answer.problems) {
@@ -100,6 +108,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   if (job === 'ask' && !question) return wrong('Add a question: compressly ask "How does login work?"');
   if (job !== 'ask' && words.length > 1) return wrong(`I don't know what to do with "${words[1]}".`);
   if (values.fix && job !== 'protect') return wrong('--fix only works with protect.');
+  if (values.deep && job !== 'ask') return wrong('--deep only works with ask.');
 
   const colour = err.isTTY && !env.NO_COLOR;
   const paint = { star: (text) => (colour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text), quiet: (text) => (out.isTTY && !env.NO_COLOR ? `\x1b[2m${text}\x1b[0m` : text) };
@@ -115,7 +124,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
     const told = new Set();
     const once = (id, text) => { if (!told.has(id)) { told.add(id); note(text); } };
     run = new Run({
-      project, provider, job, wish: question || values.focus || '', check,
+      project, provider, job, wish: question || values.focus || '', check, deep: values.deep,
       onChange() {
         const { state } = run;
         if (state.phase === 'checking') once('checking', `First I make sure your check passes: ${check}`);
