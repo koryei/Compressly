@@ -7,9 +7,9 @@ A small IDE for when your app is finished. It reads your whole codebase at once,
 ## What it found in a well-known project
 We opened [Fastify](https://github.com/fastify/fastify), a popular web server, and asked: *Where do the documents and the code disagree?*
 
-It read all 389 files at once, about 913,000 tokens, for $0.12 at list price. It came back with **19 mistakes in the documents, and all 19 were real**. We confirmed 18 by running Fastify and one by reading its settings. Two error descriptions are swapped. One example rejects valid JSON. Another stops Fastify from starting.
+It went through every part, with all 389 files in view each time (about 913,000 tokens). It found **45 real mistakes**, for $0.47 at list price. One example in the testing guide fails on its own first check. Two error descriptions are swapped. Looking up a schema nobody added returns a function.
 
-[See all 19, and check them yourself.](examples/fastify)
+It also made 34 minor points, and 2 that were wrong. [See all 81, and check them yourself.](examples/fastify)
 
 ## The three jobs
 - **Ask** answers questions about your code and documents together, and shows where each answer comes from.
