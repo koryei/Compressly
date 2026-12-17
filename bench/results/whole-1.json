@@ -1,0 +1,608 @@
+{
+  "way": "whole",
+  "project": "https://github.com/vitejs/vite",
+  "commit": "25517bc10862ddcf6e72a56c4ad48d6d8e1ec3b8",
+  "model": "subq-savant-1.4",
+  "requests": 13,
+  "failed": [],
+  "planted": 43,
+  "found": 38,
+  "proved": 36,
+  "otherReports": 8,
+  "seconds": 1852,
+  "listPriceDollars": 0.46904534000000003,
+  "usage": {
+    "prompt_tokens": 21639598,
+    "completion_tokens": 205517,
+    "prompt_tokens_details": {
+      "cached_tokens": 19974144
+    }
+  },
+  "facts": [
+    {
+      "id": 1,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 2,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 3,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 4,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 5,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 6,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 7,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 8,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 9,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 10,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 11,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 12,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 13,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 14,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 15,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 16,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 17,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 18,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 19,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 20,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 23,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 24,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 25,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 26,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 27,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 28,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 29,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 31,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 33,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 34,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 35,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 36,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 37,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 38,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 39,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 40,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 41,
+      "found": true,
+      "proved": false
+    },
+    {
+      "id": 42,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 43,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 44,
+      "found": true,
+      "proved": false
+    },
+    {
+      "id": 45,
+      "found": true,
+      "proved": true
+    },
+    {
+      "id": 46,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 47,
+      "found": true,
+      "proved": true
+    }
+  ],
+  "reports": [
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "- **Default:** `'baseline-newly-available'`",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "  target: 'baseline-widely-available',",
+      "why": "The documented default target is `baseline-newly-available`, but the code default is `baseline-widely-available`."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "- **Default:** `build`",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "  outDir: 'dist',",
+      "why": "The documentation gives `build` as the default output directory, while the code defaults to `dist`."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "- **Default:** `static`",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "  assetsDir: 'assets',",
+      "why": "The documentation gives `static` as the default asset directory, while the code defaults to `assets`."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "- **Default:** `2048` (2 KiB)",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_ASSETS_INLINE_LIMIT = 4096",
+      "why": "The documentation gives a 2048-byte inline limit, while the code default is 4096 bytes."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "- **Default:** `'esbuild'`, but `false` if [`build.minify`](#build-minify) is disabled for client build",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "      (consumer === 'server' ? 'lightningcss' : !!merged.minify),",
+      "why": "The documentation says CSS minification defaults to `esbuild`, but the client default resolves to `true`, which makes it use Lightning CSS."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "`name` is the exposed global variable and is required when `formats` includes `'umd'` or `'iife'`. Default `formats` are `['es', 'iife']`, or `['es', 'cjs']`, if multiple entries are used.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "      (libHasMultipleEntries ? ['es', 'cjs'] : ['es', 'umd'])",
+      "why": "The documentation says the single-entry default formats are `es` and `iife`, but the code uses `es` and `umd`."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "When the value is a string, it will be used as the manifest file path relative to `build.outDir`. When set to `true`, the path would be `.vite/build-manifest.json`.",
+      "code": "packages/vite/src/node/plugins/manifest.ts",
+      "quote": "        : '.vite/manifest.json'",
+      "why": "The documented default manifest path is `.vite/build-manifest.json`, but the code emits `.vite/manifest.json`."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "- **Default:** `false`",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "      emitAssets: consumer === 'client',",
+      "why": "For `build.emitAssets`, the documentation says the default is `false`, but the client environment defaults it to `true`."
+    },
+    {
+      "request": 0,
+      "doc": "docs/config/build-options.md",
+      "says": "- **Default:** `750`",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "  chunkSizeWarningLimit: 500,",
+      "why": "The documentation gives a chunk-size warning limit of 750 kB, while the code default is 500 kB."
+    },
+    {
+      "request": 0,
+      "doc": "docs/changes/per-environment-apis.md",
+      "says": "- `server.hot` -> `server.client.environment.hot`",
+      "code": "packages/vite/src/node/server/hmr.ts",
+      "quote": "  const clientEnvironment = server.environments.client",
+      "why": "The migration guide names `server.client.environment.hot`, but the client hot channel is reached through `server.environments.client`."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/shared-options.md",
+      "says": "- **Default:** `./`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "  base: '/',",
+      "why": "The base option defaults to '/' in the code, not './'."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/shared-options.md",
+      "says": "- **Default:** `\"static\"`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "  publicDir: 'public',",
+      "why": "publicDir defaults to 'public' in the code, not 'static'."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/shared-options.md",
+      "says": "- **Default:** `\"node_modules/.cache/vite\"`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "    cacheDir = path.join(pkgDir, `node_modules/.vite`)",
+      "why": "The dependency cache directory defaults to node_modules/.vite, not node_modules/.cache/vite."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/shared-options.md",
+      "says": "- **Default:** `APP_`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "  envPrefix: 'VITE_',",
+      "why": "envPrefix defaults to 'VITE_', not 'APP_'."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/shared-options.md",
+      "says": "- **Default:** `'mpa'`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "  appType: 'spa',",
+      "why": "appType defaults to 'spa', not 'mpa'."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/shared-options.md",
+      "says": "- **Default:** `['module', 'browser', 'production|development']` (`defaultClientConditions`)",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEV_PROD_CONDITION = `development|production` as const",
+      "why": "The development/production condition is 'development|production' in the code, not 'production|development'."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/ssr-options.md",
+      "says": "- **Default:** `webworker`",
+      "code": "packages/vite/src/node/ssr/index.ts",
+      "quote": "  target: 'node',",
+      "why": "ssr.target defaults to 'node' in the code, not 'webworker'."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/ssr-options.md",
+      "says": "- **Default:** `['node', 'module']`",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "  'module-sync',",
+      "why": "The default external conditions are ['node', 'module-sync'], not ['node', 'module']."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/ssr-options.md",
+      "says": "- **Default:** `['module', 'jsnext', 'jsnext:main']`",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "  'jsnext:main', // moment still uses this...",
+      "why": "The code orders jsnext:main before jsnext, while the document lists jsnext first."
+    },
+    {
+      "request": 2,
+      "doc": "docs/config/worker-options.md",
+      "says": "- **Default:** `'es'`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "    format: 'iife',",
+      "why": "worker.format defaults to 'iife' in the code, not 'es'."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/server-options.md",
+      "says": "- **Default:** `5183`",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_DEV_PORT = 5173",
+      "why": "The documented default dev server port is 5183, but the code uses 5173."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/preview-options.md",
+      "says": "- **Default:** `4183`",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_PREVIEW_PORT = 4173",
+      "why": "The documented default preview port is 4183, but the code uses 4173."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/server-options.md",
+      "says": "- **Default:** `'127.0.0.1'`",
+      "code": "packages/vite/src/node/server/index.ts",
+      "quote": "host: 'localhost',",
+      "why": "The documented default host is 127.0.0.1, but the server defaults to localhost."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/server-options.md",
+      "says": "- **Default:** `['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yaml', '**/.git/**']`",
+      "code": "packages/vite/src/node/server/index.ts",
+      "quote": "'.yarnrc.yml',",
+      "why": "The documented deny list names .yarnrc.yaml, but the code denies .yarnrc.yml."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/server-options.md",
+      "says": "- `pnpm-workspace.yml`",
+      "code": "packages/vite/src/node/server/searchRoot.ts",
+      "quote": "'pnpm-workspace.yaml',",
+      "why": "The documented workspace marker is pnpm-workspace.yml, but the code looks for pnpm-workspace.yaml."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/server-options.md",
+      "says": "The Vite server watcher watches the `root` and skips the `.git/`, `node_modules/`, `test-output/`, and Vite's `cacheDir` and `build.outDir` directories by default.",
+      "code": "packages/vite/src/node/watch.ts",
+      "quote": "'**/test-results/**', // Playwright",
+      "why": "The documentation names a test-output directory, but the watcher ignores test-results."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/server-options.md",
+      "says": "- **Default:** `{ origin: /^http:\\/\\/(?:(?:[^:]+\\.)?localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?$/ }` (allows localhost, `127.0.0.1` and `::1`)",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "/^https?:\\/\\/(?:(?:[^:]+\\.)?localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?$/",
+      "why": "The documented default CORS origin regex only matches http, while the code's regex also matches https."
+    },
+    {
+      "request": 1,
+      "doc": "docs/config/dep-optimization-options.md",
+      "says": "- **Default:** `'dev'`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "disabled: 'build',",
+      "why": "The documented default for the deprecated optimizeDeps.disabled option is 'dev', but the code declares 'build'."
+    },
+    {
+      "request": 3,
+      "doc": "docs/guide/api-environment-instances.md",
+      "says": "  type: 'js' | 'css'",
+      "code": "packages/vite/src/node/server/moduleGraph.ts",
+      "quote": "  type: 'js' | 'css' | 'asset'",
+      "why": "The document limits module nodes to JavaScript and CSS, but the code also creates asset module nodes."
+    },
+    {
+      "request": 3,
+      "doc": "docs/guide/api-environment-instances.md",
+      "says": "  config: ResolvedConfig & ResolvedDevEnvironmentOptions",
+      "code": "packages/vite/src/node/baseEnvironment.ts",
+      "quote": "  config: ResolvedConfig & ResolvedEnvironmentOptions",
+      "why": "The document says the environment config is intersected with the dev-environment options, but the code uses the full resolved environment options."
+    },
+    {
+      "request": 4,
+      "doc": "docs/guide/api-environment-runtimes.md",
+      "says": "    id: string,",
+      "code": "packages/vite/src/module-runner/types.ts",
+      "quote": "    module: Readonly<EvaluatedModuleNode>,",
+      "why": "The third parameter of `runInlinedModule` is the evaluated module node, not the module id string."
+    },
+    {
+      "request": 6,
+      "doc": "docs/guide/api-plugin.md",
+      "says": "- **Type:** `(config: UserConfig, env: { mode: 'build' | 'serve', command: string, isSsrBuild?: boolean, isPreview?: boolean }) => UserConfig | null | void`",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "  command: 'build' | 'serve'",
+      "why": "ConfigEnv declares command as 'build' | 'serve' and mode as a string, but the document swaps the two."
+    },
+    {
+      "request": 6,
+      "doc": "docs/guide/assets.md",
+      "says": "Assets that are not included in the internal list or in `assetsInclude` can be explicitly imported as a URL using the `?link` suffix. This is useful, for example, to import [Houdini Paint Worklets](https://developer.mozilla.org/en-US/docs/Web/API/CSS/paintWorklet_static).",
+      "code": "packages/vite/src/node/utils.ts",
+      "quote": "export const urlRE: RegExp = /(\\?|&)url(?:&|$)/",
+      "why": "The explicit URL query is `?url` (as the document's own example uses), not `?link`."
+    },
+    {
+      "request": 6,
+      "doc": "docs/guide/assets.md",
+      "says": "Assets can be explicitly imported with inlining or no inlining using the `?inline` or `?noinline` suffix respectively.",
+      "code": "packages/vite/src/node/plugins/asset.ts",
+      "quote": "export const noInlineRE: RegExp = /[?&]no-inline\\b/",
+      "why": "Opting out of inlining uses the `?no-inline` suffix, not `?noinline`."
+    },
+    {
+      "request": 5,
+      "doc": "docs/guide/api-hmr.md",
+      "says": "- `'vite:updated'` when an update has just been applied (e.g. a module has been replaced)",
+      "code": "packages/vite/types/customEvent.d.ts",
+      "quote": "'vite:afterUpdate': UpdatePayload",
+      "why": "Vite emits the `vite:afterUpdate` event after applying an update, not an event named `vite:updated`."
+    },
+    {
+      "request": 7,
+      "doc": "docs/guide/backend-integration.md",
+      "says": "   - **Non-entry chunks**: Their key is the base name of the generated file prefixed with `~`.",
+      "code": "packages/vite/src/node/plugins/manifest.ts",
+      "quote": "        `_${path.basename(chunk.fileName)}`",
+      "why": "Non-entry chunks are keyed with a `_` prefix (as the manifest example in the same doc shows), not with `~`."
+    },
+    {
+      "request": 7,
+      "doc": "docs/guide/build.md",
+      "says": "If the `package.json` does not contain `\"type\": \"module\"`, Vite will generate different file extensions for Node.js compatibility. `.js` will become `.esm` and `.cjs` will become `.js`.",
+      "code": "packages/vite/src/node/build.ts",
+      "quote": "    return format === 'es' ? 'mjs' : 'js'",
+      "why": "For a package without `\"type\": \"module\"`, the ES output extension is `.mjs`, not `.esm` (only the CJS output becomes `.js`)."
+    },
+    {
+      "request": 8,
+      "doc": "docs/guide/cli.md",
+      "says": "The `vite`, `vite build`, and `vite preview` commands create lock files in the `locks` subdirectory of [`cacheDir`](/config/shared-options#cachedir). If a lock belongs to another running process with the same command, project root, config file, and mode, Vite exits. To run another instance, pass `--bypass-lock`.",
+      "code": "packages/vite/src/node/commandLock.ts",
+      "quote": "    const lockDir = path.resolve(config.cacheDir, 'lock')",
+      "why": "The lock files are written to the `lock` directory, not `locks`."
+    },
+    {
+      "request": 8,
+      "doc": "docs/guide/env-and-mode.md",
+      "says": "Vite uses [dotenv](https://github.com/motdotla/dotenv) to load additional environment variables from the following files in your [environment directory](/config/shared-options.md#envdir):",
+      "code": "packages/vite/src/node/env.ts",
+      "quote": "import { parseEnv } from 'node:util'",
+      "why": "The env files are parsed with Node's `parseEnv`, not with dotenv (only dotenv-expand is still used)."
+    },
+    {
+      "request": 10,
+      "doc": "docs/guide/index.md",
+      "says": "Vite requires [Node.js](https://nodejs.org/en/) version 20.19+, 22.10+. However, some templates require a higher Node.js version to work, please upgrade if your package manager warns about it.",
+      "code": "packages/vite/package.json",
+      "quote": "    \"node\": \"^20.19.0 || >=22.12.0\"",
+      "why": "The declared engines range requires 22.12 or newer on Node 22, not 22.10."
+    },
+    {
+      "request": 10,
+      "doc": "docs/guide/index.md",
+      "says": "See [create-vite](https://github.com/vitejs/vite/tree/main/packages/create-vite) for more details on each supported template: `vanilla`, `vanilla-ts`, `vue`, `vue-ts`, `react`, `react-compiler`, `react-ts`, `react-compiler-ts`, `preact`, `preact-tsx`, `lit`, `lit-ts`, `svelte`, `svelte-ts`, `solid`, `solid-ts`, `qwik`, `qwik-ts`.",
+      "code": "packages/create-vite/src/index.ts",
+      "quote": "        name: 'preact-ts',",
+      "why": "create-vite names the Preact TypeScript template preact-ts; there is no preact-tsx template."
+    },
+    {
+      "request": 10,
+      "doc": "docs/guide/performance.md",
+      "says": "Resolving import paths can be an expensive operation when hitting its worst case often. For example, Vite supports \"guessing\" import paths with the [`resolve.extensions`](/config/shared-options.md#resolve-extensions) option, which defaults to `['.mjs', '.js', '.mts', '.tsx', '.json']`.",
+      "code": "packages/vite/src/node/constants.ts",
+      "quote": "export const DEFAULT_EXTENSIONS: string[] = [",
+      "why": "The default array is ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'], so the document omits '.ts' and '.jsx'."
+    },
+    {
+      "request": 11,
+      "doc": "docs/guide/ssr.md",
+      "says": "`vite build` supports the `--ssrManifest` flag which will generate `.vite/ssrmanifest.json` in build output directory:",
+      "code": "packages/vite/src/node/ssr/ssrManifestPlugin.ts",
+      "quote": "            : '.vite/ssr-manifest.json',",
+      "why": "The generated manifest is named `ssr-manifest.json` (with a hyphen), not `ssrmanifest.json`."
+    },
+    {
+      "request": 11,
+      "doc": "docs/guide/ssr.md",
+      "says": "By default package entry resolution will use the conditions set in [`resolve.conditions`](../config/shared-options.md#resolve-conditions) for the SSR build. You can use [`ssr.resolve.conditions`](../config/ssr-options.md#ssr-resolve-conditions) and [`ssr.resolve.externalConditions`](../config/ssr-options.md#ssr-resolve-externalconditions) to customize this behavior.",
+      "code": "packages/vite/src/node/config.ts",
+      "quote": "          : DEFAULT_SERVER_CONDITIONS.filter((c) => c !== 'browser'),",
+      "why": "The SSR resolver defaults to the server conditions, not the top-level `resolve.conditions` (which default to the client conditions)."
+    },
+    {
+      "request": 9,
+      "doc": "docs/guide/features.md",
+      "says": "When you need control over when and how the module is instantiated, import it with `?instantiate`. The default export will be an initialization function that returns a Promise of the [`WebAssembly.Instance`](https://developer.mozilla.org/en-US/docs/WebAssembly/JavaScript_interface/Instance):",
+      "code": "packages/vite/src/node/plugins/wasm.ts",
+      "quote": "const wasmInitRE = /(?<![?#].*)\\.wasm\\?init/",
+      "why": "Manual WebAssembly initialization is requested with `?init` (as the example directly below the sentence uses), not `?instantiate`."
+    },
+    {
+      "request": 9,
+      "doc": "docs/guide/features.md",
+      "says": "If you wish to retrieve the worker as a URL, add the `worker_url` query:",
+      "code": "packages/vite/src/node/plugins/worker.ts",
+      "quote": "  /(\\?|&)(?:(?:worker|sharedworker|inline|url)=?(?:&|$))+/g",
+      "why": "The recognized worker queries are `worker`, `sharedworker`, `inline` and `url`, so a worker URL is imported with `?worker&url`; there is no `worker_url` query."
+    }
+  ]
+}
