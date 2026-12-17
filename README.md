@@ -46,7 +46,7 @@ compressly shrink
 | `--in <folder>` | Uses another folder |
 | `--check "<command>"` | Sets the command that proves your project works. Common ones are found for you. |
 | `--focus "<text>"` | Says what to pay attention to (shrink, protect) |
-| `--deep` | Takes a separate look at every part of the project, then puts what matters first (ask). Slower, and finds much more. |
+| `--deep` | Takes a separate look at every part of the project, then puts what matters first (ask). Each look sees only its own files, so it misses what needs two files compared: on Vite's 43 planted disagreements it found none, and one whole read found 37. Use it when the project is too big to read at once. |
 | `--fix` | Tries every fix that can be checked (protect) |
 | `--json` | Prints one JSON result |
 

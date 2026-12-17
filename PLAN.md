@@ -13,7 +13,7 @@ A small IDE for when an app is finished. Pick a project folder, press one of thr
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Window changes; Vite test (whole, search, parts) | Window done. First runs saved; two more of whole and search are running |
+| 0 | Window changes; Vite test (whole, search, parts) | Window done. Vite run three times the whole way and twice in smaller looks; the third smaller look was lost to a dropped connection. Numbers below |
 | 1 | Project frozen at a commit, changes added at the end (`src/base.js`) | Built and tested. To do: measure on real edits |
 | 1 | Show tokens in, tokens out and share from memory | Done |
 | 2 | `compressly mcp` | Done; answers within 40 seconds and continues in the background |
@@ -62,6 +62,16 @@ Ask on Atrui: the first run was cut off after 30 minutes. The second took under 
 Ask on Fastify (Dec 16, 913K tokens, 15 minutes, $0.12): 19 places where the documents and the code disagree. All 19 are right: 18 confirmed by running Fastify, one by reading its settings. See `examples/fastify`.
 
 Ask on Vite (Dec 16, 1.66M tokens, $0.22): 11 disagreements, not all checked yet. It took 27 minutes in one request, which is why `ask --deep` splits a question into parts.
+
+Vite's documents against its code (Dec 16-17). 43 disagreements with a known answer. The same question was asked several ways, and every number below comes from the saved result, not from memory:
+
+| Way | Looks | Found | Proved | Time | $ |
+|---|---|---|---|---|---|
+| Whole project in every look | 13 | 38, 37, 37 | 36, 35, 36 | 31, 42, 40 min | 0.47, 0.49, 0.35 |
+| Thirteen small looks | 13 | 35, 37 | 27, 30 | 16, 11 min | 0.20, 0.21 |
+| `--deep`, one part at a time | 18 | 0 | 0 | 33 min | 0.37 |
+
+The deep run is not a fair loss: each look is handed only its own files and told not to describe the rest, so a document and the code it describes rarely meet. It still wrote 13 real disagreements, just none of the 43 that need two files compared. That is why "Go through every part" now starts off for questions that cross files.
 
 Snap as a second opinion (Dec 16): on 86 claims about Vite's documents with a known answer, it backed none of the 43 false ones and 34 of the 43 true ones, in about 0.1 s each. On 30 points from the two answers above it backed 28, and none when given the wrong quotes. On the 11 Protect findings from Atrui it agreed with everything, including the overstated one, so Protect doesn't use it.
 
