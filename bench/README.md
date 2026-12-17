@@ -26,6 +26,8 @@ Whole and Search get the same documents, about 12K tokens at a time, in the same
 - A request that fails is tried again once. If it fails again, its documents count as missed.
 - Every result is published, whichever way wins.
 
+**Added after the first run of each way, before any other.** Whole found 38 and Search found 35. One run can't tell that from luck, so Whole and Search each run twice more, with nothing changed. All three runs of each are published, and we compare the totals.
+
 ## Run it
 ```
 node bench/run.js whole|search|parts --in <vite folder> --out result.json
