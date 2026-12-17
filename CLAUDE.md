@@ -12,6 +12,9 @@ A local IDE that gives an AI model a whole repository at once to shrink it, find
 
 ## Where things are
 - `bin/compressly.js` starts the window, or hands a job to `src/cli.js`, the terminal version. Its `--json` shape is a promise to other programs: add to it, don't rename.
+- `src/mcp.js` is the same three jobs for coding agents. It calls `src/jobs.js` and has no logic of its own.
+- `src/pace.js` keeps requests under SubQ's limits; `src/second.js` asks Snap whether quotes prove a claim; `src/fit.js` matches edits whose spacing differs; `src/syntax.js` spots broken code early; `src/repeats.js` and `src/unused.js` count copies and unmentioned names.
+- `examples/` real results that were checked one by one.
 - `src/server.js` local server and button actions; `src/jobs.js` the three jobs; `src/workshop.js` the separate copy; `src/guard.js` safety limits; `src/prompts.js` what the model is told; `src/model.js` talks to the provider; `src/repo.js` reads a project; `src/config.js` settings in `~/.compressly`.
 - `web/` the screen. `pixels.js` draws the star, the numbers and the code map.
 - `brand/` the poster and the README banner. Same star, blue, typefaces and square pixels everywhere.

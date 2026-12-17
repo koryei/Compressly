@@ -112,3 +112,15 @@ test('a stream that says it is done stops reading at once', async () => {
   assert.equal(winner, 'finished');
   assert.equal(text, 'hello');
 });
+
+test('recognises keys from common services, and leaves words that only start alike', () => {
+  // Built from pieces, so this file never holds anything that looks like a real key.
+  const part = (length) => 'aB3'.repeat(40).slice(0, length);
+  const keys = { 'GitHub token': `github_${'pat_'}${part(60)}`, 'GitLab token': `gl${'pat-'}${part(20)}`, 'npm token': `npm${'_'}${part(36)}`, 'PyPI token': `py${'pi-'}${part(60)}`, 'SendGrid key': `S${'G.'}${part(22)}.${part(43)}`, 'Hugging Face token': `h${'f_'}${part(34)}`, 'Azure storage key': `Account${'Key='}${part(86)}==` };
+  for (const [kind, key] of Object.entries(keys)) {
+    const { clean, found } = redact(`value ${key} end`);
+    assert.equal(found[0]?.kind, kind);
+    assert.ok(!clean.includes(key), kind);
+  }
+  for (const word of ['npm_config_registry', 'hf_hub_download', 'pypi-publish', 'glpat-short']) assert.equal(redact(word).found.length, 0, word);
+});

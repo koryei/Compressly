@@ -17,11 +17,12 @@ let picked = '';      // the change or finding open on the right
 let opened = null;    // the file open in the viewer
 let diffs = {};
 let map = null;
+let point = -1;       // which part of the answer is traced on the map
 
 const JOBS = {
-  shrink: { name: 'Shrink', line: 'Remove repeated, unused and slow code. Every change has to pass your check or it gets undone.', go: 'Shrink this project' },
-  protect: { name: 'Protect', line: 'Follow data through every file to find security holes and leaked keys, then fix the ones you pick.', go: 'Check this project' },
   ask: { name: 'Ask', line: 'Ask about the code and the documents together. Answers point to the exact line.', go: 'Ask' },
+  protect: { name: 'Protect', line: 'Follow data through every file to find security holes and leaked keys, then fix the ones you pick.', go: 'Check this project' },
+  shrink: { name: 'Shrink', line: 'Remove repeated, unused and slow code. Every change has to pass your check or it gets undone.', go: 'Shrink this project' },
 };
 const ICONS = {
   folder: 'M2 4h4l1.5 2H14v7H2z', home: 'M2 7.5 8 2.5l6 5V13H2z', shrink: 'M2 2l4 4M6 2.5V6H2.5M14 14l-4-4M10 13.5V10h3.5', protect: 'M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z',
@@ -98,7 +99,7 @@ function drawWelcome(now) {
   const screens = {
     name: () => `<h1>What should I call you?</h1><form data-form="name">${field('name', 'Name', 'maxlength="40"')}<button class="main">Continue</button></form>`,
     connect: () => `<h1>Hi ${esc(state.name)}. Connect Savant.</h1><p>It reads your whole project in one go, so it sees what no single file shows.</p>${connectForm('Connect')}`,
-    folder: () => `<h1>Where's your project?</h1><p>Pick the folder of a git repository. I won't edit it: I work in a separate copy.</p><div class="row"><button class="main" data-act="pick">${icon('folder')}Choose folder</button><button class="link" data-act="later">Do this later</button></div><form data-form="open" class="thin">${field('path', 'Or paste its path', 'placeholder="/Users/you/project"')}<button class="second">Open</button></form>`,
+    folder: () => `<h1>Where's your project?</h1><p>Pick the folder of a git repository. I won't edit it: I work in a separate copy.</p><div class="row"><button class="main" data-act="pick">${icon('folder')}Choose folder</button><button class="link" data-act="later">Do this later</button></div>${sampleLink}<form data-form="open" class="thin">${field('path', 'Or paste its path', 'placeholder="/Users/you/project"')}<button class="second">Open</button></form>`,
     found: () => `<h1>I found ${esc(state.project.name)}.</h1><ul class="facts">${found(state.project).map(([tone, title, text]) => `<li class="${tone}"><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ul><div class="row"><button class="main" data-act="enter">Looks right</button><button class="link" data-act="pick">Choose another folder</button></div>`,
   };
   if (app.dataset.mode !== `welcome-${now}`) {
@@ -138,7 +139,7 @@ function drawSide() {
 
 function drawFoot() {
   const u = state.update;
-  const pill = { checking: ['', 'Checking'], latest: ['ok', 'Latest'], update: ['new', `Update to ${u.latest}`], unreleased: ['', 'Preview'], offline: ['', "Couldn't check"] }[u.state];
+  const pill = { checking: ['', 'Checking'], latest: ['ok', 'Latest'], update: ['new', `Update to ${u.latest}`], offline: ['', "Couldn't check"] }[u.state];
   return `<button data-act="go" data-view="settings" data-keep="settings" ${view === 'settings' ? 'aria-current="page"' : ''}>${icon('gear')}Settings</button><span class="version ${pill[0]}" title="Version ${esc(u.version)}">${esc(pill[1])}</span>`;
 }
 
@@ -157,18 +158,23 @@ function drawFiles() {
 const hour = new Date().getHours();
 const hello = hour < 5 ? 'Still up' : hour < 12 ? 'Morning' : hour < 18 ? 'Afternoon' : 'Evening';
 
+const sampleLink = '<button class="link" data-act="sample">No project handy? Try Fastify, a well-known web server</button>';
+
 function homeScreen() {
   const p = state.project;
   return `<section class="home ${p ? '' : 'bare'}">
     <header><canvas class="star" data-star="4"></canvas><h1>${hello}, ${esc(state.name)}.</h1><p>${p ? 'This is your whole project. What should I do with it?' : 'Choose a project folder and I\'ll draw it here.'}</p></header>
     ${p ? `<div class="total"><canvas data-number></canvas><span>lines of code</span><output id="hover">Each square is ${unitText()}</output></div>` : ''}
-    ${p ? '<div class="map"><canvas data-map aria-label="Map of the code. The same files are listed in the sidebar."></canvas></div>' : `<button class="drop" data-act="pick">${icon('folder')}<strong>Choose a project folder</strong><span>Any git repository with at least one commit</span></button>`}
+    ${p ? '<div class="map"><canvas data-map aria-label="Map of the code. The same files are listed in the sidebar."></canvas></div>' : `<button class="drop" data-act="pick">${icon('folder')}<strong>Choose a project folder</strong><span>Any git repository with at least one commit</span></button><p class="quiet">${sampleLink}</p>`}
     <div class="jobs">${Object.entries(JOBS).map(([id, job]) => `<button data-act="go" data-view="${id}" ${p ? '' : 'disabled'}>${icon(id)}<strong>${job.name}</strong><span>${job.line}</span></button>`).join('')}</div>
   </section>`;
 }
 const unitText = () => { const unit = Math.max(1, Math.ceil(codeFiles().reduce((sum, file) => sum + file.lines, 0) / 5200)); return unit === 1 ? 'one line' : `about ${unit} lines`; };
 const codeFiles = () => (state.project?.files || []).filter((file) => file.code);
 const linesNow = () => { const sizes = state.run?.sizes || {}; const known = new Set(state.project.files.map((file) => file.path)); return codeFiles().reduce((sum, file) => sum + (sizes[file.path] ?? file.lines), 0) + Object.entries(sizes).reduce((sum, [path, lines]) => sum + (known.has(path) ? 0 : lines), 0); };
+
+/** What the map shows: every file for questions and problems, only code when lines are being removed. */
+const mapFiles = () => (['ask', 'protect'].includes(view) && state.run ? state.project.files : codeFiles());
 
 const IDEAS = ['Where do the documents and the code disagree?', 'What breaks first if this gets 100 times more users?', 'Explain this project to someone new.'];
 
@@ -181,6 +187,7 @@ function startScreen(job) {
     <form data-form="run" data-job="${job}">
       <label class="field" for="wish"><span>${label}</span><textarea id="wish" name="wish" rows="3" ${job === 'ask' ? 'required' : ''}></textarea></label>
       ${job === 'ask' ? `<div class="ideas">${IDEAS.map((idea) => `<button type="button" class="second" data-act="idea">${idea}</button>`).join('')}</div>` : ''}
+      ${job === 'ask' ? '<label class="tick"><input type="checkbox" name="deep"><span>Go through every part<small>Many looks side by side instead of one. Better for questions about the whole project, and costs a little more.</small></span></label>' : ''}
       ${need ? '<p class="warnline">Shrink needs a command that proves your project works. Type one next to "Check with" at the top, then press Enter.</p>' : ''}
       <div class="row"><button class="main" ${need ? 'disabled' : ''}>${JOBS[job].go}</button><span class="cost">Sends about ${size(p.tokens)} tokens to ${esc(state.provider.label)}${state.provider.id === 'savant' ? `, $${Math.max(0.01, p.tokens * 1e-7).toFixed(2)} or less to read` : ''}</span></div>
     </form></section>`;
@@ -212,15 +219,18 @@ const STATUS = { waiting: 'Waiting', checking: 'Checking', kept: 'Kept', undone:
 const LEVEL = { high: 'High', medium: 'Medium', low: 'Low' };
 
 function runScreen(job) {
-  return `<section class="run ${job}"><div class="runhead"></div>${job === 'shrink' ? '<div class="map"><canvas data-map aria-label="Map of the code, updated as lines are removed"></canvas></div>' : ''}<div class="work">${job === 'ask' ? '<article class="answer"></article><div class="detail"></div>' : '<div class="list"></div><div class="detail"></div>'}</div></section>`;
+  return `<section class="run ${job}"><div class="runhead"></div><div class="map"><canvas data-map aria-label="${job === 'shrink' ? 'Map of the code, updated as lines are removed' : 'Map of the project. The files that matter are lit. The same files are listed below.'}"></canvas></div><div class="work">${job === 'ask' ? '<article class="answer"></article><div class="detail"></div>' : '<div class="list"></div><div class="detail"></div>'}</div></section>`;
 }
+
+/** How much of everything sent was still remembered from an earlier look or question. */
+const memory = (run) => (run.usage?.prompt_tokens ? Math.floor((100 * run.usage.prompt_tokens_details.cached_tokens) / run.usage.prompt_tokens) : 0);
 
 function runHead(run) {
   const kept = [...run.changes, ...run.findings].filter((item) => item.status === 'kept').length;
   const seconds = Math.round(((run.endedAt || Date.now()) - run.startedAt) / 1000);
   const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  const facts = [`${size(run.tokens)} tokens in one read`, time, run.cost === null ? '' : `$${run.cost.toFixed(2)} at list price`, run.pass > 1 ? `pass ${run.pass} of 3` : '', run.looks > 1 ? (busy() ? `${run.looked} of ${run.looks} looks done` : plural(run.looks, 'look')) : '', run.missed ? `${plural(run.missed, 'look')} didn't finish` : '', run.shaky ? 'your check fails at random sometimes, so failures are run twice' : '', run.leftOut.length ? `${plural(run.leftOut.length, 'large document')} left out` : '', run.unreadable && run.job !== 'ask' ? `${plural(run.unreadable, 'answer')} dropped because ${run.unreadable === 1 ? "it couldn't" : "they couldn't"} be confirmed` : ''].filter(Boolean);
-  const buttons = busy() ? `<button class="second" data-act="stop" data-keep="stop">${icon('stop')}Stop</button>` : `${kept && run.phase !== 'opened' ? '<button class="main" data-act="finish" data-keep="finish">Open the result</button>' : ''}<button class="second" data-act="again" data-keep="again">${run.job === 'ask' ? 'Ask something else' : 'Run again'}</button>`;
+  const facts = [`${size(run.tokens)} tokens in one read`, time, memory(run) ? `${memory(run)}% from memory` : '', run.cost === null ? '' : `$${run.cost.toFixed(2)} at list price`, run.cited && !busy() ? `${run.verified} of ${plural(run.cited, 'quote')} found in your files` : '', run.judged ? `${run.proved} of ${plural(run.judged, 'point')} proved by them` : '', run.pass > 1 ? `pass ${run.pass} of 3` : '', run.looks > 1 ? (busy() ? `${run.looked} of ${run.looks} looks done` : plural(run.looks, 'look')) : '', run.missed ? `${plural(run.missed, 'look')} didn't finish` : '', run.shaky ? 'your check fails at random sometimes, so failures are run twice' : '', run.leftOut.length ? `${plural(run.leftOut.length, 'large document')} left out` : '', run.unreadable && run.job !== 'ask' ? `${plural(run.unreadable, 'answer')} dropped because ${run.unreadable === 1 ? "it couldn't" : "they couldn't"} be confirmed` : ''].filter(Boolean);
+  const buttons = busy() ? `<button class="second" data-act="stop" data-keep="stop">${icon('stop')}Stop</button>` : `${kept && run.phase !== 'opened' ? '<button class="main" data-act="finish" data-keep="finish">Open the result</button>' : ''}<button class="second" data-act="again" data-keep="again">${run.job === 'ask' ? 'Start over' : 'Run again'}</button>`;
   const before = codeFiles().reduce((sum, file) => sum + file.lines, 0);
   // Tests are never touched, so savings are measured against the code that could shrink.
   const source = codeFiles().reduce((sum, file) => sum + (file.test ? 0 : file.lines), 0);
@@ -271,7 +281,7 @@ function drawFile() {
   return `<header><h2>${esc(opened.path)}</h2><button class="plain" data-act="closefile" aria-label="Close file">${icon('close')}</button></header><div class="code" tabindex="0">${opened.text.split('\n').map((row, i) => `<div class="${opened.line === i + 1 ? 'here' : ''}"><i>${i + 1}</i><span>${esc(row) || ' '}</span></div>`).join('')}</div>`;
 }
 
-const sourceButton = (s, label = '') => `<button class="source" data-act="file" data-path="${esc(s.path)}" data-line="${s.line}">${label}<b>${esc(s.path)}</b><small>line ${s.line}</small><code>${esc(s.quote)}</code></button>`;
+const sourceButton = (s, label = '') => `<button class="source" data-act="file" data-path="${esc(s.path)}" data-line="${s.line}">${label}<b>${esc(s.path)}</b><small>line ${s.line}${s.places ? `, first of ${s.places} like it` : ''}</small><code>${esc(s.quote)}</code></button>`;
 
 function drawDetail(run) {
   if (opened) return drawFile();
@@ -290,14 +300,16 @@ function drawDetail(run) {
 
 /** Turns the answer into simple formatted text. Everything is escaped first, so it can never add its own page code. */
 function drawAnswer(run) {
-  if (!run.answer) return `<p class="quiet">${busy() ? 'The answer appears here as it is written.' : ''}</p>`;
+  const earlier = run.earlier.map((item) => `<details><summary>${esc(item.question)}</summary><p>${esc(item.answer).replace(/\n/g, '<br>')}</p></details>`).join('');
+  if (!run.answer) return `${earlier}<p class="quiet">${busy() ? 'The answer appears here as it is written.' : ''}</p>`;
   const inline = (text) => text.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[\[(\d+)\]\]/g, (_, n) => `<button class="cite" data-act="cite" data-n="${n}" aria-label="Source ${n}">${n}</button>`).replace(/\[\[[^\]]*(\]\]|$)/g, '');
-  return `<h2>${esc(run.wish)}</h2>` + esc(run.answer).replace(/&#96;/g, '`').split(/\n{2,}/).map((block) => {
+  const follow = run.phase === 'done' ? `<form data-form="follow"><label class="field" for="follow"><span>Ask a follow-up</span><textarea id="follow" name="wish" data-keep="follow" rows="2" required></textarea></label><button class="second">Ask</button></form>` : '';
+  return `${earlier}<h2>${esc(run.wish)}</h2>` + esc(run.answer).replace(/&#96;/g, '`').split(/\n{2,}/).map((block) => {
     const rows = block.split('\n');
     if (rows.every((row) => /^\s*([-*]|\d+\.)\s/.test(row))) return `<ul>${rows.map((row) => `<li>${inline(row.replace(/^\s*([-*]|\d+\.)\s/, ''))}</li>`).join('')}</ul>`;
     const title = /^#{1,4}\s+(.*)/.exec(block);
     return title ? `<h3>${inline(title[1])}</h3>` : `<p>${inline(rows.join('<br>'))}</p>`;
-  }).join('');
+  }).join('') + follow;
 }
 
 const brokenScreen = () => `<section class="start wide"><h1>${state.status.state === 'broken' ? 'Your check fails' : 'Your check passes'}</h1><p>${state.status.state === 'broken' ? 'This is the end of what it said, after failing twice in a row. Nothing here was caused by Compressly.' : 'Nothing to fix.'}</p>${state.status.output ? `<pre class="error" data-end>${esc(state.status.output)}</pre>` : ''}</section>`;
@@ -321,7 +333,7 @@ function drawMain() {
     main.scrollTop = 0;
     const canvas = $('[data-map]', main);
     if (canvas && state.project) map = new CodeMap(canvas, {
-      onHover: (file) => { const out = $('#hover'); if (out) out.textContent = file ? `${file.path}, ${plural(file.lines, 'line')}` : `Each square is ${unitText()}`; },
+      onHover: (file) => { const out = $('#hover'); canvas.title = file ? `${file.path}, ${plural(file.lines, 'line')}` : ''; if (out) out.textContent = file ? `${file.path}, ${plural(file.lines, 'line')}` : `Each square is ${unitText()}`; },
       onPick: (file) => showFile(file.path),
     });
     $('.code .here', main)?.scrollIntoView({ block: 'center' });
@@ -340,7 +352,17 @@ function drawMain() {
   const total = $('[data-number]', main);
   if (total && state.project) number(total, run ? linesNow() : codeFiles().reduce((sum, file) => sum + file.lines, 0), { size: run ? 5 : 8 });
   const item = run?.changes.find((change) => change.id === picked);
-  map?.set(codeFiles(), run?.sizes || {}, item?.paths[0]);
+  map?.set(run ? mapFiles() : codeFiles(), run?.sizes || {}, { touched: item?.paths[0], ...(run ? traced(run) : {}) });
+}
+
+/** The files to light up, and the route to draw through them. */
+function traced(run) {
+  if (run.job === 'shrink') return {};
+  const finding = run.findings.find((entry) => entry.id === picked);
+  if (run.job === 'protect') return finding ? { lit: finding.sources.map((source) => source.path), trail: finding.sources } : { lit: run.findings.flatMap((entry) => entry.sources.map((source) => source.path)) };
+  // Each line of an answer is one point. The route goes through the sources of the point that was clicked.
+  const numbers = [...(run.answer.split('\n')[point] || '').matchAll(/\[\[(\d+)\]\]/g)].map((match) => run.sources[match[1] - 1]).filter(Boolean);
+  return numbers.length ? { lit: numbers.map((source) => source.path), trail: numbers } : { lit: run.sources.map((source) => source.path) };
 }
 
 function draw() {
@@ -389,7 +411,8 @@ const actions = {
   why: () => { view = 'broken'; opened = null; draw(); },
   closefile: () => { opened = null; draw(); },
   item: ({ id }) => choose(id),
-  cite: ({ n }) => { const s = state.run.sources[n - 1]; return s && showFile(s.path, s.line); },
+  cite: ({ n }) => { const s = state.run.sources[n - 1]; point = state.run.answer.split('\n').findIndex((row) => row.includes(`[[${n}]]`)); return s && showFile(s.path, s.line); },
+  sample: async () => { tell('Getting a copy of Fastify. This takes a few seconds.'); await call('sample'); await fresh(); entered(); },
   check: () => call('check'),
   stop: () => call('stop'),
   finish: () => call('finish'),
@@ -420,7 +443,8 @@ const forms = {
   connect: (data, form) => (form.dataset.kind === 'custom' ? call('connect', { ...data, kind: 'custom', key: data.customKey }) : call('connect', { kind: 'savant', key: data.key })),
   open: async (data) => { await call('open', data); await fresh(); entered(); },
   command: async (data) => { document.activeElement.blur(); await call('command', data); },
-  run: async (data, form) => { picked = ''; diffs = {}; opened = null; await call('run', { job: form.dataset.job, wish: data.wish }); },
+  run: async (data, form) => { picked = ''; diffs = {}; opened = null; point = -1; await call('run', { job: form.dataset.job, wish: data.wish, deep: Boolean(data.deep) }); },
+  follow: async (data) => { opened = null; point = -1; await call('run', { job: 'ask', wish: data.wish, follow: true }); },
 };
 
 /** Waits for the next picture of the state, so a new project is on screen before we talk about it. */
@@ -436,7 +460,7 @@ async function during(button, work) {
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-act]');
   if (!button) return;
-  const slow = ['pick', 'fix', 'undo', 'finish', 'again'].includes(button.dataset.act);
+  const slow = ['pick', 'sample', 'fix', 'undo', 'finish', 'again'].includes(button.dataset.act);
   during(slow ? button : null, async () => {
     await actions[button.dataset.act](button.dataset, button);
   });
