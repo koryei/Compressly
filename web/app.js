@@ -187,7 +187,7 @@ function startScreen(job) {
     <form data-form="run" data-job="${job}">
       <label class="field" for="wish"><span>${label}</span><textarea id="wish" name="wish" rows="3" ${job === 'ask' ? 'required' : ''}></textarea></label>
       ${job === 'ask' ? `<div class="ideas">${IDEAS.map((idea) => `<button type="button" class="second" data-act="idea">${idea}</button>`).join('')}</div>` : ''}
-      ${job === 'ask' ? '<label class="tick"><input type="checkbox" name="deep"><span>Go through every part<small>Many looks side by side instead of one. Better for questions about the whole project, and costs a little more.</small></span></label>' : ''}
+      ${job === 'ask' ? '<label class="tick"><input type="checkbox" name="deep"><span>Go through every part<small>A separate look at each part, so it finds much more. It can take most of an hour on a big project. Without it, you get one quick look.</small></span></label>' : ''}
       ${need ? '<p class="warnline">Shrink needs a command that proves your project works. Type one next to "Check with" at the top, then press Enter.</p>' : ''}
       <div class="row"><button class="main" ${need ? 'disabled' : ''}>${JOBS[job].go}</button><span class="cost">Sends about ${size(p.tokens)} tokens to ${esc(state.provider.label)}${state.provider.id === 'savant' ? `, $${Math.max(0.01, p.tokens * 1e-7).toFixed(2)} or less to read` : ''}</span></div>
     </form></section>`;
@@ -247,7 +247,7 @@ const ago = (since) => { const s = Math.max(0, Math.round((Date.now() - since) /
 /** What each look is doing right now, so a long wait is never a blank screen. */
 function drawBoard(run) {
   const said = { waiting: () => 'Waiting', reading: (l) => `Reading, ${ago(l.startedAt)}`, thinking: (l) => `Thinking, ${ago(l.startedAt)}`, writing: (l) => (l.found ? `${l.found} found so far` : 'Writing'), done: (l) => (l.found ? `${l.found} found` : 'Nothing found'), missed: () => "Didn't finish" };
-  return `<h2>What I'm doing</h2><ul class="board">${run.board.map((look) => `<li class="${look.status}"><i></i><span>${esc(look.name[0].toUpperCase() + look.name.slice(1))}</span><em>${run.job === 'ask' && look.status === 'done' ? 'Answered' : said[look.status](look)}</em></li>`).join('')}</ul>`;
+  return `<h2>What I'm doing</h2><ul class="board">${run.board.map((look) => `<li class="${look.status}"><i></i><span>${esc(run.deep ? look.name : look.name[0].toUpperCase() + look.name.slice(1))}</span><em>${run.job === 'ask' && !run.deep && look.status === 'done' ? 'Answered' : said[look.status](look)}</em></li>`).join('')}</ul>`;
 }
 
 function drawList(run) {
@@ -304,12 +304,13 @@ function drawAnswer(run) {
   if (!run.answer) return `${earlier}<p class="quiet">${busy() ? 'The answer appears here as it is written.' : ''}</p>`;
   const inline = (text) => text.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[\[(\d+)\]\]/g, (_, n) => `<button class="cite" data-act="cite" data-n="${n}" aria-label="Source ${n}">${n}</button>`).replace(/\[\[[^\]]*(\]\]|$)/g, '');
   const follow = run.phase === 'done' ? `<form data-form="follow"><label class="field" for="follow"><span>Ask a follow-up</span><textarea id="follow" name="wish" data-keep="follow" rows="2" required></textarea></label><button class="second">Ask</button></form>` : '';
+  const deeper = run.phase === 'done' && !run.deep && !run.earlier.length ? '<div class="more"><p>This was one quick look, so it can miss things.</p><button class="second" data-act="deeper">Go through every part</button></div>' : '';
   return `${earlier}<h2>${esc(run.wish)}</h2>` + esc(run.answer).replace(/&#96;/g, '`').split(/\n{2,}/).map((block) => {
     const rows = block.split('\n');
     if (rows.every((row) => /^\s*([-*]|\d+\.)\s/.test(row))) return `<ul>${rows.map((row) => `<li>${inline(row.replace(/^\s*([-*]|\d+\.)\s/, ''))}</li>`).join('')}</ul>`;
     const title = /^#{1,4}\s+(.*)/.exec(block);
     return title ? `<h3>${inline(title[1])}</h3>` : `<p>${inline(rows.join('<br>'))}</p>`;
-  }).join('') + follow;
+  }).join('') + deeper + follow;
 }
 
 const brokenScreen = () => `<section class="start wide"><h1>${state.status.state === 'broken' ? 'Your check fails' : 'Your check passes'}</h1><p>${state.status.state === 'broken' ? 'This is the end of what it said, after failing twice in a row. Nothing here was caused by Compressly.' : 'Nothing to fix.'}</p>${state.status.output ? `<pre class="error" data-end>${esc(state.status.output)}</pre>` : ''}</section>`;
@@ -433,7 +434,12 @@ const actions = {
     button.textContent = custom ? 'Use Savant' : 'Use another model instead (optional)';
     $(`.kind-${form.dataset.kind} input`, form).focus();
   },
-  idea(_, button) { $('#wish').value = button.textContent; $('#wish').focus(); },
+  idea(_, button) {
+    $('#wish').value = button.textContent;
+    $('[name=deep]').checked = button.textContent === IDEAS[0]; // this one is about every document, so one look isn't enough
+    $('#wish').focus();
+  },
+  deeper: async () => { const { wish } = state.run; opened = null; point = -1; await call('run', { job: 'ask', wish, deep: true }); },
 };
 
 function entered() { step = 'found'; view = 'home'; picked = ''; opened = null; diffs = {}; draw(); }
@@ -460,7 +466,7 @@ async function during(button, work) {
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-act]');
   if (!button) return;
-  const slow = ['pick', 'sample', 'fix', 'undo', 'finish', 'again'].includes(button.dataset.act);
+  const slow = ['pick', 'sample', 'deeper', 'fix', 'undo', 'finish', 'again'].includes(button.dataset.act);
   during(slow ? button : null, async () => {
     await actions[button.dataset.act](button.dataset, button);
   });

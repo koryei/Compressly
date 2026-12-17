@@ -1,0 +1,1072 @@
+{
+  "job": "ask",
+  "status": "done",
+  "project": "fastify",
+  "tokensRead": 912865,
+  "percentFromMemory": 99,
+  "seconds": 2791,
+  "listPriceDollars": 0.46961174,
+  "answer": "- The PR link checker skips docs/Guides/Ecosystem.md on the assumption that scripts/validate-ecosystem-links.js covers it, but that validator is only run by a monthly cron or manual dispatch. External GitHub links added to Ecosystem.md in a pull request are therefore not checked at PR time. [[1]] [[2]]\n- CONTRIBUTING reserves the merging of SemVer-major changes to a lead maintainer, but Dependabot is allowed to propose semver-major updates and the CI automerge job merges Dependabot pull requests. That path has no lead-maintainer approval step. [[3]] [[4]] [[5]]\n- The LTS document says N|Solid support guarantees users can confidently use Fastify, and CONTRIBUTING says all integrated CI services must be green, but the N|Solid unit-test job is marked continue-on-error. A failing N|Solid run is reported without failing the workflow. [[6]] [[7]] [[8]]\n- CONTRIBUTING documents version branches without a leading v (for example 5.x), which matches the '*.x' trigger in ci.yml, but the integration and alternative-runtime workflows only trigger on 'v*'. Those workflows will not run for a branch named as documented. [[9]] [[10]] [[11]] (Check this one yourself: its quotes don't prove it alone.)\n- CONTRIBUTING requires two contributor approvals or one core-member approval before a pull request is merged, while the Dependabot automerge job merges bot pull requests once its dependencies pass and the workflow contains no approval step. [[12]] [[13]] [[5]]\n- The LTS CI table lists Node 24 only for the OS and package-manager runners, while the unit and package-manager workflows test both Node 24 and 26. The documentation understates the versions CI actually exercises. [[14]] [[15]] [[16]]\n- The labeler comment says the documentation label is for pull requests that only touch docs, but the matcher is any-glob-to-any-file. A pull request that changes docs plus code still receives the documentation label. [[17]] [[18]]\n- CONTRIBUTING's offboarding steps tell contributors to move themselves to a 'Past Collaborators' section, but the README list they would edit is named 'Emeritus Contributors'. [[19]] [[20]]\n- The V5 migration guide lists `TRACE` among the non-standard HTTP methods removed from Fastify, but the current code still registers `TRACE` as a default bodyless method and exposes a `trace` shorthand. Because `TRACE` already exists, the guide's advice to add removed methods back with `addHttpMethod` fails for it unless `overrideExisting: true` is passed. [[21]] [[22]] [[23]]\n- The V3 migration guide says the `onRoute` hook is called asynchronously and that `onRegister` behaves the same, but both hook lists are invoked synchronously with plain `.call()` during route and plugin registration. [[24]] [[25]] [[26]]\n- Reply.md says a stream sent without a Content-Type header is served as application/octet-stream, but reply.send() hands stream payloads straight to the onSend chain without setting any content type. The test for a plain stream response asserts that the client sees no content-type header at all. [[27]] [[28]] (Check this one yourself: its quotes don't prove it alone.)\n- Reply.md promises that a JSON object with an output schema is serialized by fast-json-stringify and otherwise by JSON.stringify. When a route declares a per-content-type response schema, the reply path instead throws FST_ERR_MISSING_CONTENTTYPE_SERIALIZATION_FN for an undeclared response content type rather than falling back to JSON.stringify. [[29]] [[30]]\n- Plugins.md states that register always creates a new Fastify scope, yet the override used for plugin registration returns the parent instance unchanged for plugins marked with skip-override (fastify-plugin). The same document later explains how fastify-plugin avoids the scope, so the \"always\" wording disagrees with the implementation. [[31]] [[32]]\n- Reply.md says the rejected callback of reply.then() is invoked when the underlying stream errors, giving a destroyed socket as the example. The implementation skips the rejection for ERR_STREAM_PREMATURE_CLOSE, so that error is swallowed (or only logged) instead of reaching the rejected callback. [[33]] [[34]]\n- Reply.md says an Error passed to send with a status code below 400 is automatically raised to 500. setErrorStatusCode() only applies that default when no status code was set on the reply (or it is 200), so a handler that has already called reply.code(302) keeps 302 for the error response. [[35]] [[36]]\n- Reply.md describes reply.sent as indicating that a response was sent through reply.send(), or that reply.hijack() was used. The getter is actually `kReplyHijacked || raw.writableEnded`, so ending the raw response directly also makes sent true even though neither reply.send() nor reply.hijack() was called. [[37]] [[38]]\n- Hooks.md lists the hooks that can be declared at route level but omits onRequestAbort, even though onRequestAbort is one of Fastify's lifecycle hooks and is accepted as a route option (there is a test that registers it that way). [[39]] [[40]] [[41]]\n- Logging.md says a custom logger must provide `silent` among its methods and `level` among its properties, but the runtime `validateLogger` only checks info, error, debug, fatal, warn, trace and child, and never checks `level`, so such a logger is accepted. [[42]] [[43]]\n- Hooks.md says a null onSend payload leaves Content-Length unset, but onSendEnd writes content-length '0' for a null or undefined payload on a normal 200 GET response. [[44]] [[45]]\n- Hooks.md says preSerialization is not called when the payload is null, but reply.send(null) with the default JSON content type still reaches preSerializationHook when a preSerialization hook is registered. [[46]] [[47]] (Check this one yourself: its quotes don't prove it alone.)\n- LTS.md's CI tested operating systems table says the npm jobs run Node.js 24 only, while ci.yml runs the unit tests on Node.js 24 and 26. [[48]] [[15]]\n- The Type Providers reference lists `@fastify/type-provider-zod` as an official wrapper (and its example imports from it), while the TypeScript reference describes the zod wrapper as a third-party package named `fastify-type-provider-zod`. [[49]] [[50]] (Check this one yourself: its quotes don't prove it alone.)\n- The TypeScript reference documents FastifyInstance with four generics (RawServer, RawRequest, RequestGeneric, Logger), but types/instance.d.ts declares five: RawServer, RawRequest, RawReply, Logger and TypeProvider, so the documented third parameter is actually the raw reply type. [[51]] [[52]]\n- The TypeScript reference documents FastifyRequest with only RequestGeneric, RawServer and RawRequest generics, while types/request.d.ts also declares SchemaCompiler, TypeProvider, ContextConfig, Logger and RequestType parameters. [[53]] [[54]]\n- The TypeScript reference documents FastifyReply with five generics ending at ContextConfig, but types/reply.d.ts declares SchemaCompiler, TypeProvider and ReplyType after it. [[55]] [[56]]\n- The validation guide warns that a custom validator which throws causes unhandled promise rejections and crashes the app with async preValidation hooks. The code instead catches a synchronous throw in validateParam, tags it with statusCode 500 and passes it to the normal error handling path. [[57]] [[58]]\n- The documented validation-error payload uses old Ajv wording: it shows `body should have required property 'name'`. Ajv v8, used by the current code, produces `body must have required property 'name'`, and the test suite asserts that wording. [[59]] [[60]]\n- The warnings reference says Fastify warnings are recognizable by the FSTWRN and FSTDEP prefixes. The implementation also defines FSTSEC-prefixed security warnings (FSTSEC001 through FSTSEC003), which the same page documents in its Security Codes table. [[61]] [[62]]\n- The FSTWRN003 table entry describes it as a plugin warning for mixing async and callback styles. The code also emits FSTWRN003 from listen() when an async callback is passed, with the argument 'listen method'. [[63]] [[64]]\n- Routes.md still lists `version` as a route option, but route registration only reads `opts.constraints`; the v5 migration guide says `version` and `versioning` were removed in favor of `constraints`. [[65]] [[66]] [[67]]\n- The validation guide says the body schema validates only POST, PUT or PATCH requests. Fastify treats other methods as body-carrying too, such as DELETE, OPTIONS and QUERY, and the test suite has a DELETE-with-body case. [[68]] [[69]] (Check this one yourself: its quotes don't prove it alone.)\n- Routes.md says querystring/query schemas may be shorthand property maps, but validation compiles `schema.querystring` as-is, and the v5 migration guide says a full JSON Schema is now required. [[70]] [[71]] [[72]]\n- Routes.md says an invalid route logLevel throws during registration, but validation is skipped when the logger has no levels, so an invalid logLevel is accepted on a logger-less Fastify instance. [[73]] [[74]]\n- Reply.md says a stream sent without a Content-Type header gets application/octet-stream, but the simple-stream example sends one with no type and the reply tests expect no content-type at all. [[75]] [[76]] [[77]]\n- Server.md says requestIdHeader may be true, but the public type only permits a string header name or false. [[78]] [[79]]\n- The contributing guide says the project formats code with StandardJS, but the ESLint configuration is built on neostandard. [[80]] [[81]]\n- The content-type parser examples pass `asString: true`, but the implementation only reads `parseAs`; with `asString` the parser is registered in stream mode and receives the request stream instead of a string body. The same mistake appears in the `defaultTextParser` example. [[82]] [[83]] [[84]]\n- The `maxParamLength` section says an over-long parameter falls through to the not-found route, but Fastify installs an `onMaxParamLength` handler that responds with `414 URI Too Long` by default. [[85]] [[86]]\n- Server.md says Fastify forces an error `statusCode` below 400 to 500 before the error handler runs, but a custom error handler still sees the reply status as 200. The test for custom error handlers explicitly asserts that. [[87]] [[88]]\n- The documented default `clientErrorHandler` is out of date: the implementation also ignores destroyed sockets, maps request timeouts to 408 and header overflows to 431, and destroys the socket instead of ending it with a fixed 400 response. [[89]] [[90]] [[91]]\n- The first `printRoutes()` example shows only `GET` entries, but `exposeHeadRoutes` is true by default and Fastify creates a sibling HEAD route for each GET route. The test suite even has a case named for that default behavior. [[92]] [[93]] (Check this one yourself: its quotes don't prove it alone.)\n- Server.md says `validatorCompiler` and `serializerCompiler` are `null` before the server starts, but the implementation leaves them `undefined`; the schema tests assert `undefined` for both. [[94]] [[95]] [[96]] (Check this one yourself: its quotes don't prove it alone.)\n- The `initialConfig` section lists router-only functions such as `querystringParser` as exposed properties, but the initial-config validator removes them; the test checks that `routerOptions.querystringParser` is `undefined`. [[97]] [[98]]\n- Server.md documents the default clientErrorHandler as always answering HTTP/1.1 400 Bad Request, but fastify.js answers 408 for ERR_HTTP_REQUEST_TIMEOUT, 431 for HPE_HEADER_OVERFLOW, and only 400 for anything else. [[99]] [[100]]\n- The documented default clientErrorHandler ends the socket gracefully with socket.end(...), while fastify.js writes the response and then calls socket.destroy(err); it also returns early when the socket is already destroyed, which the documentation snippet does not mention. [[91]] [[101]] (Check this one yourself: its quotes don't prove it alone.)\n- Server.md says `addresses()` is empty before `listen()`, but it reads `server.address()` directly, so an externally started server is reported even when Fastify never listened. The custom-server test asserts exactly that. [[102]] [[103]] [[104]]\n- integration/server.js calls listen() before registering its routes, which is the reverse of the documented order (plugin loading starts at listen()/inject()/ready()); it only works because the avvio boot is deferred to the next tick, and once the instance has started, fastify.js rejects further route registration. [[105]] [[106]] [[107]] (Check this one yourself: its quotes don't prove it alone.)\n- The content-type guide says the catch-all parser is not executed for OPTIONS/DELETE requests without a Content-Type header, but the catch-all is stored under the empty content-type key and getParser returns that entry for an empty content type. [[108]] [[109]]\n- The content-type guide says unsupported or syntactically invalid content types produce a 415 FST_ERR_CTP_INVALID_MEDIA_TYPE, but the parser runner calls the handler instead when request.is404 is true, so 404 requests can bypass that error. [[110]] [[111]]\n- The content-type guide's overlapping-parser example says the second registered string parser is called, but getParser first looks up the exact normalized content type in the parser map, so an earlier, more specific string parser wins over a later general one. [[112]] [[113]]\n- Reply.md describes reply.routeOptions as the same object as request.routeOptions, but reply.js simply returns request.routeOptions and request.js builds a fresh options object on every getter access, so the two are deep-equal but never identical (the tests only use deepStrictEqual). [[114]] [[115]] [[116]] [[117]] (Check this one yourself: its quotes don't prove it alone.)\n- Reply.md promises that reply.then's rejected callback runs when the underlying stream errors, giving a destroyed socket as an example, but reply.js explicitly ignores ERR_STREAM_PREMATURE_CLOSE (what eos reports on a client disconnect) and otherwise only fulfills when reply.sent is already true, so a disconnect before the response is sent leaves the thenable pending. The test 'does not fulfill when nothing was sent and the client disconnects' encodes that behavior. [[118]] [[34]] [[119]] (Check this one yourself: its quotes don't prove it alone.)\n- The Errors.md table swaps the descriptions of FST_ERR_CTP_EMPTY_JSON_BODY and FST_ERR_CTP_INVALID_JSON_BODY: it says EMPTY means invalid JSON and INVALID means an empty body, while lib/errors.js defines EMPTY as 'Body cannot be empty...' and INVALID as 'Body is not valid JSON...'. [[120]] [[121]] [[122]]\n- Server.md says an error statusCode below 400 is set to 500 before the error handler runs, but handleError invokes the custom handler with the error and reply unchanged; only the default handler calls setErrorStatusCode, and Errors.md itself says headers and status are not set automatically for a custom handler. [[87]] [[123]] [[124]] [[125]]\n- Errors.md describes FST_ERR_SCH_RESPONSE_SCHEMA_NOT_NESTED_2XX as requiring response schemas to be nested under a 2XX code, but lib/validation.js's scChecker accepts every 1xx-5xx code and 'default', so only malformed keys throw. [[126]] [[127]]\n- Errors.md describes FST_ERR_CTP_INVALID_TYPE as a Content-Type that should be a string, but the error defined in lib/errors.js says the content type should be a string or a RegExp (RegExp content-type parsers are supported). [[128]] [[129]]\n- When a `/` route is registered inside a prefix, Fastify can register both `/prefix` and `/prefix/`, but the `/prefix/` registration stores the prefix itself as the context `url`, so a request to `/prefix/` sees `request.routeOptions.url` equal to `/prefix`. The Request docs describe `routeOptions.url` as the path of the URL to match the route and recommend it over `request.url` for authorization decisions, so collapsing the two URLs is misleading for the trailing-slash route. [[130]] [[131]] (Check this one yourself: its quotes don't prove it alone.)\n- The Routes docs say a body schema validates the request body for TRACE (and they omit DELETE and OPTIONS), but Fastify's supported-method sets treat TRACE as bodyless and DELETE/OPTIONS as body-capable. A TRACE route with a body schema therefore throws FST_ERR_ROUTE_BODY_VALIDATION_SCHEMA_NOT_SUPPORTED, while DELETE and OPTIONS routes accept body schemas. [[132]] [[133]] (Check this one yourself: its quotes don't prove it alone.)\n- The Routes docs say an invalid route `logLevel` makes Fastify throw FST_ERR_ROUTE_LOG_LEVEL_INVALID during registration, but validation is skipped whenever the logger exposes no level table (logging disabled, or a custom logger without pino levels). In that case an invalid `logLevel` is silently accepted. [[74]] [[134]]\n- The Server docs say `validatorCompiler` (and `serializerCompiler`) is `null` before the server starts, but the SchemaController getters return `undefined` when no compiler is configured and no parent supplies one, and they can stay `undefined` after startup if nothing needed validation. The repository's own tests assert `undefined`, so the documented `null` is inaccurate. [[135]] [[94]] (Check this one yourself: its quotes don't prove it alone.)\n- The Hooks docs say `onRoute` is triggered when a new route is registered, but when a `/` route is added inside a prefix Fastify registers two routes and only calls `onRoute` for the first one; the `/prefix/` registration is marked `prefixing` and skips the hook. Plugins that patch routes from `onRoute` therefore never see the trailing-slash route. [[136]] [[137]]\n- Because the schema store is a plain object, `getSchema` returns inherited Object.prototype members for ids that were never added (for example `getSchema('toString')` returns a function instead of `undefined`), and `add` treats such ids as already present. The Server docs say `getSchema` returns `undefined` when the id is not found. [[138]] [[139]] [[140]]\n- ContentTypeParser.md says that for OPTIONS and DELETE the catch-all parser is not executed and the payload is simply not parsed when no Content-Type is sent. handleRequest instead calls the content-type parser with an empty content type for any body-carrying method without a Content-Type, so a registered catch-all parser does run. [[108]] [[141]]\n- Hooks.md says the :start and :end diagnostics events always fire for requests. handleRequest bypasses the tracing channel when the route context is the 404 context (its kFourOhFourContext is null), so an unmatched request handled by the not-found handler publishes no :start/:end events even with subscribers. [[142]] [[143]]\n- The initialConfig documentation list omits exposeHeadRoutes, even though Fastify always copies it from initialConfig into its options (default true). [[144]] [[145]]\n- The delay guide pins Node.js 16.14.2 for its sample, but this codebase already relies on `Promise.withResolvers()`, which is not available in Node.js 16. The guide's runtime version is therefore inconsistent with the code it documents. [[146]] [[147]]\n- The same guide pins Fastify 4.0.0-rc.1, while the repository's Fastify implementation reports 6.0.0-alpha.7. The tutorial is written against a much older major version than the code in this repository. [[148]] [[149]]\n- The guide also lists undici 5.0.0, but the repository's package manifest depends on undici ^8.0.0. Examples copied from the guide may not match the installed client version. [[150]] [[151]]\n- TypeScript.md documents `fastify.HTTPMethods` as only the classic HTTP verbs, but types/utils.d.ts defines the union with QUERY and a long list of WebDAV methods as well. [[152]] [[153]]\n- Routes.md says only GET, HEAD, TRACE, DELETE, OPTIONS, PATCH, PUT, POST and QUERY are supported by default and that addHttpMethod is needed for anything else, yet FastifyInstance declares propfind, proppatch, mkcol, copy, move, lock, unlock, report, search and mkcalendar shorthands unconditionally. [[154]] [[155]]\n- Server.md says findRoute returns null when the route cannot be found, but the FastifyInstance declaration gives the return type as Omit<FindMyWayFindResult<RawServer>, 'store'> with no null branch. [[156]] [[157]]\n- Server.md documents `forceCloseConnections` as defaulting to `\"idle\"` when the HTTP server supports it (and accepts `\"idle\"`), while the initialConfig type only allows a boolean. [[158]] [[159]]\n- Request.md says request.ip is undefined when the underlying socket is not available, but types/request.d.ts declares it as a non-optional string. [[160]] [[161]]\n- Request.md also says request.protocol can be undefined without a socket, but the declaration restricts it to 'http' or 'https'. [[162]] [[163]]\n- Reply.md shows numeric status codes for getSerializationFunction and serializeInput, but types/reply.d.ts types httpStatus as string in both declarations. [[164]] [[165]] [[166]] [[167]]\n- Server.md says validatorCompiler and serializerCompiler are null until the server starts, but FastifyInstance declares both as possibly undefined, which is what the getters actually return. [[94]] [[168]] [[169]] [[170]] (Check this one yourself: its quotes don't prove it alone.)\n- Hooks.md lists the hooks that can be declared per route but leaves out onRequestAbort, even though RouteShorthandOptions declares it and Fastify runs it in the request lifecycle. [[171]] [[172]]\n- Routes.md says a route schema can use `query` as an alias for `querystring`, but FastifySchema declares only the querystring property, so the alias is not represented in the TypeScript schema type. [[173]] [[174]]\n- Server.md lists handlerTimeout among the properties exposed by initialConfig and the runtime test asserts it defaults to 0, but the FastifyInstance.initialConfig type does not declare it. [[175]] [[176]] [[177]]\n- SECURITY.md says a request that matches a regex content-type parser but has no key in schema.body.content simply skips validation; handleRequest now rejects that media type before the body is parsed. [[178]] [[179]]\n- SECURITY.md assigns the application responsibility for removing hop-by-hop headers from a forwarded Response, but Reply already skips those headers when copying a Response. [[180]] [[181]]\n- The benchmarking guide demonstrates running the benchmark with node@10, while the project's CI matrix tests Node.js 24 and 26. [[182]] [[15]]\n- Fluent-Schema still documents the non-standard `replace-way` shared-schema syntax and says it can be mixed with `$ref-way`, but Fastify removed `replace-way` in v3 in favor of `$ref`. The example therefore no longer describes how the current validator resolves shared schemas. [[183]] [[184]]\n- The Guides index says its table of contents is alphabetical, but the migration entries are ordered v4 before v3. That ordering contradicts the index's own stated rule. [[185]] [[186]] [[187]]\n- Recommendations says Fastify listens on 127.0.0.1 by default, but the listen() default is host localhost, which binds both loopback addresses (and Server.md documents localhost as the default). [[188]] [[189]] (Check this one yourself: its quotes don't prove it alone.)\n- Plugins-Guide claims a decorateRequest value like false is added to the Request object prototype for speed, but the code keeps non-function decorations in the constructor props list and assigns them to each request instance in the constructor. [[190]] [[191]]\n- The Errors.md table swaps the descriptions of FST_ERR_CTP_EMPTY_JSON_BODY and FST_ERR_CTP_INVALID_JSON_BODY: it describes EMPTY as \"Body is not valid JSON...\" and INVALID as \"Body cannot be empty...\", which is the opposite of the messages defined in lib/errors.js. [[192]] [[120]] [[121]] [[122]]\n- ContentTypeParser.md says the catch-all parser is never executed for OPTIONS or DELETE requests when no Content-Type is sent, but the code treats both methods as body-bearing and runs the same parser path as POST/PUT/PATCH: with a body and no Content-Type it invokes the catch-all parser, or returns 415 if none is registered. [[108]] [[193]] [[194]] [[141]]\n- The overlapping-content-type example in ContentTypeParser.md claims the later, more general string parser wins, but getParser() first looks up the exact normalized content type and then the media type, falling back to the RegExp list only afterwards, so a specific string parser wins regardless of registration order. [[112]] [[113]] [[195]]\n- Decorators.md describes hasRequestDecorator as checking Request decorations, but the code also reports core constructor-assigned request properties (id, params, raw, query, log, body) as present, and decorateRequest on any of those names throws FST_ERR_DEC_ALREADY_PRESENT. [[196]] [[197]] [[198]]\n- Write-Plugin.md tells plugin authors that Fastify uses StandardJS for linting, but this repository lints with neostandard: eslint.config.js requires the neostandard package and spreads its config. [[199]] [[81]]\n- Serverless.md deploys the Google Cloud Function with the nodejs14 runtime, which is far outside Fastify's supported Node.js range: the LTS table lists Node.js 24 and 26 for Fastify 6 (20+ for Fastify 5), and Node 14 is end-of-life. [[200]] [[201]]\n- Testing.md's decorator example asserts t.assert.ifError(request.helloRequest) even though the plugin it registers sets helloRequest to the truthy string 'Hello World'; assert.ifError throws on a truthy value, so the example would fail before reaching the next assertion that expects the same value to be truthy. [[202]] [[203]]\n- The Style Guide tells contributors to name documentation files in kebab-case, but the guides in this repository use capitalized names such as Getting-Started.md (reference pages use ContentTypeParser.md), so the existing docs do not follow the rule. [[204]] [[205]] (Check this one yourself: its quotes don't prove it alone.)\n- The Style Guide says not to add images or videos to documentation, but the reference docs include an image: Encapsulation.md embeds the encapsulation_context.svg figure. [[206]] [[207]]\n- The Style Guide asks writers to avoid contractions, yet the guides use them, for example Write-Plugin.md's section heading 'Let's start!'. [[208]] [[209]]",
+  "sources": [
+    {
+      "path": ".github/workflows/links-check.yml",
+      "line": 42,
+      "quote": "# docs/Guides/Ecosystem.md is checked by scripts/validate-ecosystem-links.js"
+    },
+    {
+      "path": ".github/workflows/validate-ecosystem-links.yml",
+      "line": 6,
+      "quote": "- cron: '0 0 1 * *'"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "line": 35,
+      "quote": "1. A lead maintainer must merge SemVer-major changes in this repository."
+    },
+    {
+      "path": ".github/dependabot.yml",
+      "line": 15,
+      "quote": "- \"version-update:semver-major\"",
+      "places": 2
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "line": 240,
+      "quote": "- uses: fastify/github-action-merge-dependabot@73ec4cbb5e56df5591eae286972d5b2201ffe90f # v3.15.0"
+    },
+    {
+      "path": "docs/Reference/LTS.md",
+      "line": 31,
+      "quote": "This guarantees N|Solid users can confidently use Fastify."
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "line": 34,
+      "quote": "1. All integrated CI services must be green before a pull request can be merged."
+    },
+    {
+      "path": ".github/workflows/ci-alternative-runtime.yml",
+      "line": 28,
+      "quote": "continue-on-error: true"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "line": 57,
+      "quote": "**v5.x**|[branch 5.x](https://github.com/fastify/fastify/tree/5.x)|"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "line": 8,
+      "quote": "- '*.x'"
+    },
+    {
+      "path": ".github/workflows/integration.yml",
+      "line": 8,
+      "quote": "- 'v*'"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "line": 32,
+      "quote": "1. At least two contributors, or one core member, must approve pull requests"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "line": 230,
+      "quote": "github.event.pull_request.user.login == 'dependabot[bot]'"
+    },
+    {
+      "path": "docs/Reference/LTS.md",
+      "line": 78,
+      "quote": "| Linux   | `ubuntu-latest`     | yarn,pnpm       | 24          | v6(24)        |"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "line": 65,
+      "quote": "node-version: [24, 26]"
+    },
+    {
+      "path": ".github/workflows/package-manager-ci.yml",
+      "line": 20,
+      "quote": "node-version: [24, 26]",
+      "places": 2
+    },
+    {
+      "path": ".github/labeler.yml",
+      "line": 1,
+      "quote": "# PRs that only touch the docs folder"
+    },
+    {
+      "path": ".github/labeler.yml",
+      "line": 4,
+      "quote": "- any-glob-to-any-file: docs/**"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "line": 133,
+      "quote": "themselves to the *Past Collaborators* section."
+    },
+    {
+      "path": "README.md",
+      "line": 351,
+      "quote": "### Emeritus Contributors"
+    },
+    {
+      "path": "docs/Guides/Migration-Guide-V5.md",
+      "line": 432,
+      "quote": "- `TRACE`"
+    },
+    {
+      "path": "fastify.js",
+      "line": 163,
+      "quote": "'TRACE'"
+    },
+    {
+      "path": "test/http-methods/trace.test.js",
+      "line": 5,
+      "quote": "fastify.addHttpMethod('TRACE', { overrideExisting: true })"
+    },
+    {
+      "path": "docs/Guides/Migration-Guide-V3.md",
+      "line": 165,
+      "quote": "- `onRoute` - The hook will be called asynchronously. The hook is now inherited"
+    },
+    {
+      "path": "lib/route.js",
+      "line": 308,
+      "quote": "hook.call(this, opts)"
+    },
+    {
+      "path": "lib/plugin-override.js",
+      "line": 71,
+      "quote": "for (const hook of instance[kHooks].onRegister) hook.call(old, instance, opts)"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 347,
+      "quote": "If you are sending a stream and you have not set a `'Content-Type'` header,"
+    },
+    {
+      "path": "test/stream.1.test.js",
+      "line": 21,
+      "quote": "t.assert.strictEqual(response.headers.get('content-type'), null)"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 261,
+      "quote": "set an output schema, otherwise, `JSON.stringify()` will be used."
+    },
+    {
+      "path": "lib/schemas.js",
+      "line": 168,
+      "quote": "throw new FST_ERR_MISSING_CONTENTTYPE_SERIALIZATION_FN(statusCode, mediaType)"
+    },
+    {
+      "path": "docs/Reference/Plugins.md",
+      "line": 208,
+      "quote": "Remember, `register` always creates a new Fastify scope. If this is not needed,"
+    },
+    {
+      "path": "lib/plugin-override.js",
+      "line": 35,
+      "quote": "return old"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 922,
+      "quote": "- `rejected` will be called if the underlying stream had an error, e.g. the"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 540,
+      "quote": "if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 464,
+      "quote": "> If you are passing an error to `send` and the statusCode is less than"
+    },
+    {
+      "path": "lib/error-status.js",
+      "line": 8,
+      "quote": "if (!reply[kReplyHasStatusCode] || reply.statusCode === 200) {"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 138,
+      "quote": "sent via `reply.send()`. It will also be `true` in case `reply.hijack()` was"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 113,
+      "quote": "return (this[kReplyHijacked] || this.raw.writableEnded) === true"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 741,
+      "quote": "You can declare one or more custom lifecycle hooks ([onRequest](#onrequest),"
+    },
+    {
+      "path": "lib/hooks.js",
+      "line": 21,
+      "quote": "'onRequestAbort'"
+    },
+    {
+      "path": "test/hooks-async.test.js",
+      "line": 1076,
+      "quote": "test('Register an hook (onRequestAbort) as route option should fail if mixing async and callback style', (t) => {"
+    },
+    {
+      "path": "docs/Reference/Logging.md",
+      "line": 226,
+      "quote": "- **Methods:** `info`, `error`, `debug`, `fatal`, `warn`, `trace`, `silent`,"
+    },
+    {
+      "path": "lib/logger-factory.js",
+      "line": 68,
+      "quote": "const methods = ['info', 'error', 'debug', 'fatal', 'warn', 'trace', 'child']"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 236,
+      "quote": "> to `0`, whereas the `Content-Length` header will not be set if the payload is"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 709,
+      "quote": "reply[kReplyHeaders]['content-length'] = '0'"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 176,
+      "quote": "> `stream`, or `null`."
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 566,
+      "quote": "if (reply[kRouteContext].preSerialization !== null) {"
+    },
+    {
+      "path": "docs/Reference/LTS.md",
+      "line": 77,
+      "quote": "| Linux   | `ubuntu-latest`     | npm             | 24          | v6(24)        |"
+    },
+    {
+      "path": "docs/Reference/Type-Providers.md",
+      "line": 26,
+      "quote": "- [`@fastify/type-provider-zod`](https://github.com/fastify/fastify-type-provider-zod)"
+    },
+    {
+      "path": "docs/Reference/TypeScript.md",
+      "line": 209,
+      "quote": "And a `zod` wrapper by a third party called [`fastify-type-provider-zod`](https://github.com/turkerdev/fastify-type-provider-zod)"
+    },
+    {
+      "path": "docs/Reference/TypeScript.md",
+      "line": 1134,
+      "quote": "##### fastify.FastifyInstance< [RawServer][RawServerGeneric], [RawRequest][RawRequestGeneric], [RequestGeneric][FastifyRequestGenericInterface], [Logger][LoggerGeneric]>"
+    },
+    {
+      "path": "types/instance.d.ts",
+      "line": 123,
+      "quote": "RawReply extends RawReplyDefaultExpression<RawServer> = RawReplyDefaultExpression<RawServer>,"
+    },
+    {
+      "path": "docs/Reference/TypeScript.md",
+      "line": 1157,
+      "quote": "##### fastify.FastifyRequest< [RequestGeneric][FastifyRequestGenericInterface], [RawServer][RawServerGeneric], [RawRequest][RawRequestGeneric]>"
+    },
+    {
+      "path": "types/request.d.ts",
+      "line": 43,
+      "quote": "export interface FastifyRequest<RouteGeneric extends RouteGenericInterface = RouteGenericInterface,"
+    },
+    {
+      "path": "docs/Reference/TypeScript.md",
+      "line": 1257,
+      "quote": "##### fastify.FastifyReply<[RequestGeneric][FastifyRequestGenericInterface], [RawServer][RawServerGeneric], [RawRequest][RawRequestGeneric], [RawReply][RawReplyGeneric], [ContextConfig][ContextConfigGeneric]>"
+    },
+    {
+      "path": "types/reply.d.ts",
+      "line": 24,
+      "quote": "SchemaCompiler extends FastifySchema = FastifySchema,",
+      "places": 2
+    },
+    {
+      "path": "docs/Reference/Validation-and-Serialization.md",
+      "line": 33,
+      "quote": "> Throwing errors from custom validators will cause unhandled promise rejections"
+    },
+    {
+      "path": "lib/validation.js",
+      "line": 377,
+      "quote": "err.statusCode = 500"
+    },
+    {
+      "path": "docs/Reference/Validation-and-Serialization.md",
+      "line": 996,
+      "quote": "\"message\": \"body should have required property 'name'\""
+    },
+    {
+      "path": "test/validation-error-handling.test.js",
+      "line": 60,
+      "quote": "message: \"body must have required property 'name'\"",
+      "places": 3
+    },
+    {
+      "path": "docs/Reference/Warnings.md",
+      "line": 22,
+      "quote": "warnings are recognizable by the `FSTWRN` and `FSTDEP` prefixes. When"
+    },
+    {
+      "path": "lib/warnings.js",
+      "line": 31,
+      "quote": "const FSTSEC001 = createWarning({"
+    },
+    {
+      "path": "docs/Reference/Warnings.md",
+      "line": 47,
+      "quote": "| <a id=\"FSTWRN003\">FSTWRN003</a> | The `%s` plugin mixes async and callback styles, which may lead to unhandled rejections. | Do not mix async and callback style. | [#6011](https://github.com/fastify/fastify/pull/6011) |"
+    },
+    {
+      "path": "lib/server.js",
+      "line": 36,
+      "quote": "FSTWRN003('listen method')"
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 131,
+      "quote": "version of the endpoint. [Example](#version-constraints)."
+    },
+    {
+      "path": "lib/route.js",
+      "line": 340,
+      "quote": "const constraints = opts.constraints || {}"
+    },
+    {
+      "path": "docs/Guides/Migration-Guide-V5.md",
+      "line": 289,
+      "quote": "use the `constraints` option instead."
+    },
+    {
+      "path": "docs/Reference/Validation-and-Serialization.md",
+      "line": 159,
+      "quote": "- `body`: validates the request body for POST, PUT, or PATCH methods."
+    },
+    {
+      "path": "test/delete.test.js",
+      "line": 148,
+      "quote": "test('body - delete', t => {"
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 48,
+      "quote": "`properties` object as shown below."
+    },
+    {
+      "path": "lib/validation.js",
+      "line": 346,
+      "quote": "context[querystringSchema] = compile({ schema: schema.querystring, method, url, httpPart: 'querystring' })"
+    },
+    {
+      "path": "docs/Guides/Migration-Guide-V5.md",
+      "line": 33,
+      "quote": "removed as well."
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 547,
+      "quote": "during route registration."
+    },
+    {
+      "path": "lib/route.js",
+      "line": 700,
+      "quote": "if (logger?.levels?.values == null) return"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 299,
+      "quote": "*send* will set it to `'application/octet-stream'`.",
+      "places": 2
+    },
+    {
+      "path": "examples/simple-stream.js",
+      "line": 12,
+      "quote": "reply.send(stream)"
+    },
+    {
+      "path": "test/internals/reply.test.js",
+      "line": 585,
+      "quote": "t.assert.strictEqual(result.headers.get('content-type'), null)",
+      "places": 2
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 538,
+      "quote": "Setting `requestIdHeader` to `true` will set the `requestIdHeader` to"
+    },
+    {
+      "path": "fastify.d.ts",
+      "line": 143,
+      "quote": "requestIdHeader?: string | false,"
+    },
+    {
+      "path": "docs/Guides/Contributing.md",
+      "line": 80,
+      "quote": "project uses [StandardJS](https://standardjs.com) for code formatting."
+    },
+    {
+      "path": "eslint.config.js",
+      "line": 2,
+      "quote": "const neostandard = require('neostandard')"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2350,
+      "quote": "fastify.addContentTypeParser('text/json', { asString: true }, fastify.getDefaultJsonParser('ignore', 'ignore'))"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2406,
+      "quote": "fastify.addContentTypeParser('text/json', { asString: true }, fastify.defaultTextParser)"
+    },
+    {
+      "path": "lib/content-type-parser.js",
+      "line": 62,
+      "quote": "if (opts.parseAs !== undefined) {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1076,
+      "quote": "characters. If the maximum length limit is reached, the not found route will"
+    },
+    {
+      "path": "fastify.js",
+      "line": 746,
+      "quote": "res.writeHead(414, {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2020,
+      "quote": "set it to 500 before calling the error handler."
+    },
+    {
+      "path": "test/reply-error.test.js",
+      "line": 518,
+      "quote": "t.assert.strictEqual(res.statusCode, 200)",
+      "places": 2
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 776,
+      "quote": "if (err.code === 'ECONNRESET') {"
+    },
+    {
+      "path": "fastify.js",
+      "line": 1010,
+      "quote": "if (err.code === 'ECONNRESET' || socket.destroyed) {"
+    },
+    {
+      "path": "fastify.js",
+      "line": 1044,
+      "quote": "socket.destroy(err)"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2217,
+      "quote": "//     ├── test (GET)"
+    },
+    {
+      "path": "test/route.5.test.js",
+      "line": 103,
+      "quote": "test('Creates a HEAD route for each GET one (default)', async t => {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1774,
+      "quote": "`null` until the server starts, then it will be a function with the signature"
+    },
+    {
+      "path": "test/schema-feature.test.js",
+      "line": 146,
+      "quote": "t.assert.strictEqual(fastify.validatorCompiler, undefined)"
+    },
+    {
+      "path": "test/schema-feature.test.js",
+      "line": 147,
+      "quote": "t.assert.strictEqual(fastify.serializerCompiler, undefined)"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2492,
+      "quote": "- querystringParser"
+    },
+    {
+      "path": "test/internals/initial-config.test.js",
+      "line": 147,
+      "quote": "t.assert.strictEqual(fastify.initialConfig.routerOptions.querystringParser, undefined)"
+    },
+    {
+      "path": "fastify.js",
+      "line": 1017,
+      "quote": "errorCode = '408'"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 789,
+      "quote": "'HTTP/1.1 400 Bad Request',",
+      "places": 2
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 788,
+      "quote": "socket.end([",
+      "places": 2
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1407,
+      "quote": "return an empty array."
+    },
+    {
+      "path": "fastify.js",
+      "line": 289,
+      "quote": "binded.push(this.server.address())"
+    },
+    {
+      "path": "test/custom-http-server.test.js",
+      "line": 141,
+      "quote": "t.assert.deepStrictEqual(fastify.addresses(), [address])"
+    },
+    {
+      "path": "integration/server.js",
+      "line": 7,
+      "quote": "fastify.listen({"
+    },
+    {
+      "path": "fastify.js",
+      "line": 516,
+      "quote": "if (fastify[kState].started) throw new FST_ERR_INSTANCE_ALREADY_STARTED(msg)"
+    },
+    {
+      "path": "docs/Guides/Getting-Started.md",
+      "line": 394,
+      "quote": "Plugin loading starts when you call `fastify.listen()`, `fastify.inject()` or"
+    },
+    {
+      "path": "docs/Reference/ContentTypeParser.md",
+      "line": 33,
+      "quote": "[catch-all](#catch-all) parser is not executed, and the payload is simply not"
+    },
+    {
+      "path": "lib/content-type-parser.js",
+      "line": 160,
+      "quote": "return this.customParsers.get('')"
+    },
+    {
+      "path": "docs/Reference/ContentTypeParser.md",
+      "line": 9,
+      "quote": "content types result in a `415 Unsupported Media Type` response with an"
+    },
+    {
+      "path": "lib/content-type-parser.js",
+      "line": 196,
+      "quote": "if (request.is404 === true) {"
+    },
+    {
+      "path": "docs/Reference/ContentTypeParser.md",
+      "line": 110,
+      "quote": "// Here only the second content type parser is called because its value also matches the first one"
+    },
+    {
+      "path": "lib/content-type-parser.js",
+      "line": 129,
+      "quote": "parser = this.customParsers.get(ct)"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 215,
+      "quote": "same object as [`request.routeOptions`](./Request.md)."
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 126,
+      "quote": "return this.request.routeOptions"
+    },
+    {
+      "path": "lib/request.js",
+      "line": 191,
+      "quote": "const context = this[kRouteContext]"
+    },
+    {
+      "path": "lib/request.js",
+      "line": 210,
+      "quote": "return options"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 923,
+      "quote": "socket has been destroyed."
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 547,
+      "quote": "fulfilled()"
+    },
+    {
+      "path": "docs/Reference/Errors.md",
+      "line": 403,
+      "quote": "| <a id=\"fst_err_ctp_invalid_json_body\">FST_ERR_CTP_INVALID_JSON_BODY</a> | Body cannot be empty when content-type is set to <code>application/json</code>. | Check the request body. | [#1253](https://github.com/fastify/fastify/pull/1253) |"
+    },
+    {
+      "path": "lib/errors.js",
+      "line": 142,
+      "quote": "\"Body cannot be empty when content-type is set to 'application/json'\","
+    },
+    {
+      "path": "lib/errors.js",
+      "line": 147,
+      "quote": "\"Body is not valid JSON but content-type is set to 'application/json'\","
+    },
+    {
+      "path": "lib/error-handler.js",
+      "line": 81,
+      "quote": "const result = func(error, reply.request, reply)"
+    },
+    {
+      "path": "lib/error-handler.js",
+      "line": 97,
+      "quote": "setErrorStatusCode(reply, error)"
+    },
+    {
+      "path": "docs/Reference/Errors.md",
+      "line": 256,
+      "quote": "headers and status code will not be automatically set if a custom error handler"
+    },
+    {
+      "path": "docs/Reference/Errors.md",
+      "line": 444,
+      "quote": "| <a id=\"fst_err_sch_response_schema_not_nested_2xx\">FST_ERR_SCH_RESPONSE_SCHEMA_NOT_NESTED_2XX</a> | Response schemas should be nested under a valid status code (2XX). | Use a valid status code. | [#4554](https://github.com/fastify/fastify"
+    },
+    {
+      "path": "lib/validation.js",
+      "line": 11,
+      "quote": "const scChecker = /^[1-5](?:\\d{2}|xx)$|^default$/"
+    },
+    {
+      "path": "docs/Reference/Errors.md",
+      "line": 395,
+      "quote": "| <a id=\"fst_err_ctp_invalid_type\">FST_ERR_CTP_INVALID_TYPE</a> | `Content-Type` wrongly specified | The `Content-Type` should be a string. | [#1168](https://github.com/fastify/fastify/pull/1168) |"
+    },
+    {
+      "path": "lib/errors.js",
+      "line": 101,
+      "quote": "'The content type should be a string or a RegExp',"
+    },
+    {
+      "path": "lib/route.js",
+      "line": 304,
+      "quote": "const routeConfigUrl = prefixing ? prefix : url"
+    },
+    {
+      "path": "docs/Reference/Request.md",
+      "line": 221,
+      "quote": "- `url` - The path of the URL to match this route."
+    },
+    {
+      "path": "lib/route.js",
+      "line": 679,
+      "quote": "if (this[kSupportedHTTPMethods].bodyless.has(method) && schema?.body) {"
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 44,
+      "quote": "TRACE, SEARCH, PROPFIND, PROPPATCH, LOCK or QUERY method."
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 545,
+      "quote": "If a route `logLevel` is invalid, Fastify throws"
+    },
+    {
+      "path": "lib/schema-controller.js",
+      "line": 150,
+      "quote": "return this.validatorCompiler || (this.parent && this.parent.getValidatorCompiler())"
+    },
+    {
+      "path": "lib/route.js",
+      "line": 305,
+      "quote": "if (prefixing === false) {"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 587,
+      "quote": "Triggered when a new route is registered. Listeners are passed a [`routeOptions`](./Routes.md#routes-options)"
+    },
+    {
+      "path": "lib/schemas.js",
+      "line": 46,
+      "quote": "return this.store[schemaId]"
+    },
+    {
+      "path": "lib/schemas.js",
+      "line": 34,
+      "quote": "if (this.store[id]) {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1731,
+      "quote": "matching `id`. It returns `undefined` if it is not found."
+    },
+    {
+      "path": "lib/handle-request.js",
+      "line": 80,
+      "quote": "request[kRouteContext].contentTypeParser.run('', handler, request, reply)"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 969,
+      "quote": "`:end` events always fire for requests. If a request handler is an `async`"
+    },
+    {
+      "path": "lib/handle-request.js",
+      "line": 169,
+      "quote": "if (!channels.hasSubscribers || context[kFourOhFourContext] === null) {"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2480,
+      "quote": "- http2SessionTimeout"
+    },
+    {
+      "path": "fastify.js",
+      "line": 980,
+      "quote": "options.exposeHeadRoutes = initialConfig.exposeHeadRoutes"
+    },
+    {
+      "path": "docs/Guides/Delay-Accepting-Requests.md",
+      "line": 59,
+      "quote": "- `node.js v16.14.2`"
+    },
+    {
+      "path": "fastify.js",
+      "line": 578,
+      "quote": "this[kState].readyResolver = Promise.withResolvers()"
+    },
+    {
+      "path": "docs/Guides/Delay-Accepting-Requests.md",
+      "line": 61,
+      "quote": "- `fastify 4.0.0-rc.1`"
+    },
+    {
+      "path": "fastify.js",
+      "line": 3,
+      "quote": "const VERSION = '6.0.0-alpha.7'"
+    },
+    {
+      "path": "docs/Guides/Delay-Accepting-Requests.md",
+      "line": 63,
+      "quote": "- `undici 5.0.0`"
+    },
+    {
+      "path": "package.json",
+      "line": 206,
+      "quote": "\"undici\": \"^8.0.0\","
+    },
+    {
+      "path": "docs/Reference/TypeScript.md",
+      "line": 1103,
+      "quote": "Union type of: `'DELETE' | 'GET' | 'HEAD' | 'PATCH' | 'POST' | 'PUT' |"
+    },
+    {
+      "path": "types/utils.d.ts",
+      "line": 17,
+      "quote": "type _HTTPMethods = 'DELETE' | 'GET' | 'HEAD' | 'PATCH' | 'POST' | 'PUT' | 'OPTIONS' | 'QUERY' |"
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 34,
+      "quote": "* `method`: currently it supports `GET`, `HEAD`, `TRACE`, `DELETE`,"
+    },
+    {
+      "path": "types/instance.d.ts",
+      "line": 200,
+      "quote": "propfind: RouteShorthandMethod<RawServer, RawRequest, RawReply, TypeProvider, Logger>;"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1462,
+      "quote": "The method returns a route object or `null` if the route cannot be found."
+    },
+    {
+      "path": "types/instance.d.ts",
+      "line": 224,
+      "quote": ">(opts: Pick<RouteOptions<RawServer, RawRequest, RawReply, RouteGeneric, ContextConfig, SchemaCompiler, TypeProvider>, 'url' | 'constraints'> & { method: HTTPMethods }): Omit<FindMyWayFindResult<RawServer>, 'store'>;"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 166,
+      "quote": "+ Default: `\"idle\"` if the HTTP server allows it, `false` otherwise"
+    },
+    {
+      "path": "types/instance.d.ts",
+      "line": 700,
+      "quote": "forceCloseConnections?: boolean,"
+    },
+    {
+      "path": "docs/Reference/Request.md",
+      "line": 247,
+      "quote": "when the underlying socket is not available."
+    },
+    {
+      "path": "types/request.d.ts",
+      "line": 74,
+      "quote": "readonly ip: string;"
+    },
+    {
+      "path": "docs/Reference/Request.md",
+      "line": 278,
+      "quote": "when the underlying socket is not available."
+    },
+    {
+      "path": "types/request.d.ts",
+      "line": 97,
+      "quote": "readonly protocol: 'http' | 'https';"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 981,
+      "quote": ".getSerializationFunction(200)"
+    },
+    {
+      "path": "docs/Reference/Reply.md",
+      "line": 1138,
+      "quote": ".serializeInput({ foo: 'bar'}, 200) // '{\"foo\":\"bar\"}'"
+    },
+    {
+      "path": "types/reply.d.ts",
+      "line": 77,
+      "quote": "httpStatus: string,"
+    },
+    {
+      "path": "types/reply.d.ts",
+      "line": 94,
+      "quote": "serializeInput(input: { [key: string]: unknown }, httpStatus: string, contentType?: string): unknown;"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 1783,
+      "quote": "`null` until the server starts, then it will be a function with the signature"
+    },
+    {
+      "path": "types/instance.d.ts",
+      "line": 611,
+      "quote": "validatorCompiler: FastifySchemaCompiler<any> | undefined;"
+    },
+    {
+      "path": "types/instance.d.ts",
+      "line": 622,
+      "quote": "serializerCompiler: FastifySerializerCompiler<any> | undefined;"
+    },
+    {
+      "path": "docs/Reference/Hooks.md",
+      "line": 745,
+      "quote": "[onTimeout](#ontimeout), and [onError](#onerror)) hook(s) that will be"
+    },
+    {
+      "path": "types/route.d.ts",
+      "line": 123,
+      "quote": "onRequestAbort?: RouteShorthandHook<onRequestAbortHookHandler<RawServer, RawRequest, RawReply, RouteGeneric,"
+    },
+    {
+      "path": "docs/Reference/Routes.md",
+      "line": 45,
+      "quote": "* `querystring` or `query`: validates the querystring. This can be a complete"
+    },
+    {
+      "path": "types/schema.d.ts",
+      "line": 12,
+      "quote": "querystring?: unknown;"
+    },
+    {
+      "path": "docs/Reference/Server.md",
+      "line": 2470,
+      "quote": "- handlerTimeout"
+    },
+    {
+      "path": "test/internals/initial-config.test.js",
+      "line": 37,
+      "quote": "handlerTimeout: 0,",
+      "places": 2
+    },
+    {
+      "path": "types/instance.d.ts",
+      "line": 699,
+      "quote": "keepAliveTimeout?: number,"
+    },
+    {
+      "path": "SECURITY.md",
+      "line": 61,
+      "quote": "`schema.body.content` map, validation is skipped for that request. It is the"
+    },
+    {
+      "path": "lib/handle-request.js",
+      "line": 91,
+      "quote": "(mediaTypes !== null && mediaTypes.has(contentType.mediaType) === false)) {"
+    },
+    {
+      "path": "SECURITY.md",
+      "line": 86,
+      "quote": "and it is responsible for removing hop-by-hop and framing headers"
+    },
+    {
+      "path": "lib/reply.js",
+      "line": 684,
+      "quote": "if (RESPONSE_HOP_BY_HOP_HEADERS.has(headerName)) continue"
+    },
+    {
+      "path": "docs/Guides/Benchmarking.md",
+      "line": 30,
+      "quote": "npx -p node@10 -- npm run benchmark"
+    },
+    {
+      "path": "docs/Guides/Fluent-Schema.md",
+      "line": 126,
+      "quote": "> You can mix up the `$ref-way` and the `replace-way`"
+    },
+    {
+      "path": "docs/Guides/Migration-Guide-V3.md",
+      "line": 80,
+      "quote": "The non-standard `replace-way` shared schema support has been removed. This"
+    },
+    {
+      "path": "docs/Guides/Index.md",
+      "line": 6,
+      "quote": "This table of contents is in alphabetical order."
+    },
+    {
+      "path": "docs/Guides/Index.md",
+      "line": 26,
+      "quote": "+ [Migration Guide (v4)](./Migration-Guide-V4.md): Details how to migrate to"
+    },
+    {
+      "path": "docs/Guides/Index.md",
+      "line": 28,
+      "quote": "+ [Migration Guide (v3)](./Migration-Guide-V3.md): Details how to migrate to"
+    },
+    {
+      "path": "docs/Guides/Recommendations.md",
+      "line": 315,
+      "quote": "the pod IP as the hostname. Fastify listens on `127.0.0.1` by default. The probe"
+    },
+    {
+      "path": "lib/server.js",
+      "line": 31,
+      "quote": "listenOptions = { port: 0, host: 'localhost' },"
+    },
+    {
+      "path": "docs/Guides/Plugins-Guide.md",
+      "line": 226,
+      "quote": "fastify.decorateRequest('isHappy', false) // This will be added to the Request object prototype, yay speed!"
+    },
+    {
+      "path": "lib/request.js",
+      "line": 87,
+      "quote": "this[prop.key] = prop.value"
+    },
+    {
+      "path": "docs/Reference/Errors.md",
+      "line": 402,
+      "quote": "| <a id=\"fst_err_ctp_empty_json_body\">FST_ERR_CTP_EMPTY_JSON_BODY</a> | Body is not valid JSON but content-type is set to <code>application/json</code>. | Check if the request body is valid JSON. | [#5925](https://github.com/fastify/fastify"
+    },
+    {
+      "path": "fastify.js",
+      "line": 167,
+      "quote": "'DELETE',"
+    },
+    {
+      "path": "fastify.js",
+      "line": 168,
+      "quote": "'OPTIONS',"
+    },
+    {
+      "path": "lib/content-type-parser.js",
+      "line": 141,
+      "quote": "parser = this.customParsers.get(contentType.mediaType)"
+    },
+    {
+      "path": "docs/Reference/Decorators.md",
+      "line": 280,
+      "quote": "Used to check for the existence of a Request decoration:"
+    },
+    {
+      "path": "lib/request.js",
+      "line": 42,
+      "quote": "Request.instanceProperties = new Set(['id', 'params', 'raw', 'query', 'log', 'body'])"
+    },
+    {
+      "path": "lib/decorate.js",
+      "line": 51,
+      "quote": "if (Object.hasOwn(instance, name) || hasKey(konstructor, name) || hasInstanceProperty(konstructor, name)) {"
+    },
+    {
+      "path": "docs/Guides/Write-Plugin.md",
+      "line": 73,
+      "quote": "We use [`standard`](https://standardjs.com/) since it works without the need to"
+    },
+    {
+      "path": "docs/Guides/Serverless.md",
+      "line": 241,
+      "quote": "--runtime nodejs14 --trigger-http --region $GOOGLE_REGION --allow-unauthenticated"
+    },
+    {
+      "path": "docs/Reference/LTS.md",
+      "line": 64,
+      "quote": "| 6.0.0   | TDB          | TBD             | 24, 26             | v6(24)         |"
+    },
+    {
+      "path": "docs/Guides/Testing.md",
+      "line": 367,
+      "quote": "fastify.decorateRequest(\"helloRequest\", \"Hello World\")"
+    },
+    {
+      "path": "docs/Guides/Testing.md",
+      "line": 468,
+      "quote": "t.assert.ifError(request.helloRequest)"
+    },
+    {
+      "path": "docs/Guides/Style-Guide.md",
+      "line": 207,
+      "quote": "in kebab-cases and avoid Raw or camelCase. To learn more about kebab-case you"
+    },
+    {
+      "path": "docs/Guides/Index.md",
+      "line": 24,
+      "quote": "+ [Getting Started](./Getting-Started.md): Introduction tutorial for Fastify."
+    },
+    {
+      "path": "docs/Guides/Style-Guide.md",
+      "line": 65,
+      "quote": "Do not add videos or screenshots to the documentation. It is easier to keep"
+    },
+    {
+      "path": "docs/Reference/Encapsulation.md",
+      "line": 11,
+      "quote": "![Figure 1](../resources/encapsulation_context.svg)"
+    },
+    {
+      "path": "docs/Guides/Style-Guide.md",
+      "line": 133,
+      "quote": "Contractions are the shortened version of written and spoken forms of a word,"
+    },
+    {
+      "path": "docs/Guides/Write-Plugin.md",
+      "line": 88,
+      "quote": "## Let's start!"
+    }
+  ],
+  "quotes": 227,
+  "quotesFoundInSource": 227,
+  "pointsChecked": 96,
+  "pointsProved": 79,
+  "missedLooks": 0
+}

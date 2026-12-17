@@ -32,13 +32,14 @@ export async function makeProject(files = SAMPLE) {
 /** A script answers with this to act like a connection that drops before the answer is finished. */
 export const DROP = 'drop the connection';
 
-export async function fakeModel(answer) {
+export async function fakeModel(answer, { held } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
     if (req.url.endsWith('/models')) return res.end('{"data":[]}');
     requests.push(JSON.parse(body));
+    await held; // a test can make the model slow
     const text = typeof answer === 'function' ? answer(requests.at(-1)) : answer;
     // A script can also ask for a provider that fails, to see what a run keeps when an answer never arrives.
     if (text && typeof text === 'object') { res.writeHead(text.status || 402); res.end('{"error":"nothing"}'); return; }
