@@ -209,10 +209,12 @@ const linesNow = () => { const sizes = state.run?.sizes || {}; const known = new
 /** What the map shows: every file for questions and problems, only code when lines are being removed. */
 const mapFiles = () => (['ask', 'protect'].includes(view) && state.run ? state.project.files : codeFiles());
 
-// One click each. The two that look everywhere ask for every part, because one quick look misses too much.
+// One click each. None of them tick "every part": that mode hands each look only its own files, so a
+// document and the code it describes can miss each other. On Vite's 43 planted disagreements it found
+// 0, while one whole read found 37 or 38 of them.
 const IDEAS = [
-  { text: 'Where do the documents and the code disagree?', deep: true },
-  { text: 'Map this codebase into clean black-box modules with small public interfaces. List every circular dependency, god file and cross-file tangle with exact lines, then write an ordered untangling plan where each step passes your tests on its own.', deep: true },
+  { text: 'Where do the documents and the code disagree?', deep: false },
+  { text: 'Map this codebase into clean black-box modules with small public interfaces. List every circular dependency, god file and cross-file tangle with exact lines, then write an ordered untangling plan where each step passes your tests on its own.', deep: false },
   { text: 'What breaks first if this gets 100 times more users?', deep: false },
   { text: 'Explain this project to someone new.', deep: false },
 ];
