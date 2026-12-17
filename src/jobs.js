@@ -380,8 +380,8 @@ export class Run {
     const sources = [];
     let cited = 0;
     let verified = 0;
-    // Numbers are only given out here, so any the model wrote itself are dropped.
-    const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\]/g, (_, path, quote) => {
+    // Numbers are only given out here, so any the model wrote itself are dropped. A quoted line may itself end with ].
+    const answer = this.state.answer.replace(/\[\[\d+\]\]/g, '').replace(/\[\[([^\]]+?)::([\s\S]+?)\]\](?!\])/g, (_, path, quote) => {
       cited++;
       const found = this.verify({ path: path.trim(), quote });
       if (!found) { this.state.unreadable++; return ' [source not found]'; }
