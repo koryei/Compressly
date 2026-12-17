@@ -46,7 +46,7 @@ compressly shrink
 | `--in <folder>` | Uses another folder |
 | `--check "<command>"` | Sets the command that proves your project works. Common ones are found for you. |
 | `--focus "<text>"` | Says what to pay attention to (shrink, protect) |
-| `--deep` | Answers in many parts side by side, for questions about everything (ask) |
+| `--deep` | Takes a separate look at every part of the project, then puts what matters first (ask). Slower, and finds much more. |
 | `--fix` | Tries every fix that can be checked (protect) |
 | `--json` | Prints one JSON result |
 
@@ -59,7 +59,7 @@ Your agent can use the same three jobs while it works, over MCP. In Claude Code:
 claude mcp add compressly -- compressly mcp
 ```
 
-For another agent, add a server that runs `compressly mcp`. It uses the model you connected in the window, or `SUBQ_API_KEY`. An agent can then ask one question about the whole project instead of opening file after file. The first question on a big project can take several minutes. While SubQ still remembers the project, the next ones are much faster: on 863,401 tokens, a one-word question took 24 seconds the first time and 6 seconds the second.
+For another agent, add a server that runs `compressly mcp`. It uses the model you connected in the window, or `SUBQ_API_KEY`. An agent can then ask one question about the whole project instead of opening file after file. A big project takes several minutes, and many apps stop a tool after one. So Compressly answers within 40 seconds either way: if it isn't finished, it says how far it is, keeps working, and gives the result when the agent asks again. While SubQ still remembers the project, the next ones are much faster: on 863,401 tokens, a one-word question took 24 seconds the first time and 6 seconds the second.
 
 In a script, add `--json`. The result is printed to stdout as one JSON object, and progress goes to stderr. The exit code is 0 when the job finished, 1 when it couldn't, and 2 when the command was wrong.
 

@@ -19,7 +19,7 @@ Options
   --in <folder>       The project. The current folder if you leave it out.
   --check <command>   What proves the project works, such as "npm test"
   --focus <text>      What to pay attention to (shrink, protect)
-  --deep              Answer in many parts side by side, for questions about everything (ask)
+  --deep              Look at every part of the project separately: slower, finds much more (ask)
   --fix               Try every fix that can be checked (protect)
   --json              Print one JSON result, for scripts and agents
   --no-open           Start the window's server without opening it
