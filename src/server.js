@@ -15,6 +15,8 @@ import { redact } from './guard.js';
 import { Run, JOBS } from './jobs.js';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
+// The published version. Compressly installs from GitHub, so that is where it looks for a newer one.
+const NEWEST = 'https://raw.githubusercontent.com/koryei/Compressly/main/package.json';
 const SAMPLE = 'https://github.com/fastify/fastify';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 const PAGES = new Set(['app.js', 'style.css', 'pixels.js', 'mark.svg', 'fonts/newsreader.woff2', 'fonts/hanken-grotesk.woff2', 'fonts/jetbrains-mono.woff2']);
@@ -68,10 +70,11 @@ export async function startServer({ port = 0, version }) {
 
   async function checkUpdate() {
     try {
-      const response = await fetch('https://registry.npmjs.org/compressly-ide/latest', { signal: AbortSignal.timeout(8000) });
-      if (response.status === 404) app.update = { state: 'unreleased', version };
-      else if (!response.ok) throw new Error('no answer');
-      else { const latest = (await response.json()).version; app.update = { state: latest === version ? 'latest' : 'update', version, latest }; }
+      const response = await fetch(NEWEST, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('no answer');
+      const latest = (await response.json()).version;
+      const behind = latest.localeCompare(version, 'en', { numeric: true }) > 0;
+      app.update = { state: behind ? 'update' : 'latest', version, latest };
     } catch { app.update = { state: 'offline', version }; }
     changed();
   }

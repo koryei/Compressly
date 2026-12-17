@@ -139,7 +139,7 @@ function drawSide() {
 
 function drawFoot() {
   const u = state.update;
-  const pill = { checking: ['', 'Checking'], latest: ['ok', 'Latest'], update: ['new', `Update to ${u.latest}`], unreleased: ['', 'Preview'], offline: ['', "Couldn't check"] }[u.state];
+  const pill = { checking: ['', 'Checking'], latest: ['ok', 'Latest'], update: ['new', `Update to ${u.latest}`], offline: ['', "Couldn't check"] }[u.state];
   return `<button data-act="go" data-view="settings" data-keep="settings" ${view === 'settings' ? 'aria-current="page"' : ''}>${icon('gear')}Settings</button><span class="version ${pill[0]}" title="Version ${esc(u.version)}">${esc(pill[1])}</span>`;
 }
 
