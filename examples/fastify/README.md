@@ -16,14 +16,14 @@ It made 96 points. 15 said the same as another, which leaves 81. A different mod
 
 We ran Fastify ourselves for 29 of the 45, and all 29 hold. Some of them:
 - `getSchema('toString')` should say there is no such schema. It returns a function.
-- The `onRoute` hook is never told about a route that answers at `/p/`, so a plugin that protects routes there misses it.
+- The `onRoute` hook is never told about the `GET` route Fastify adds at `/p/`, so a plugin that works through that hook misses it.
 - The testing guide's example fails on its own first check.
 - The example for overlapping parsers calls the first one, not the second.
 
 [All 81 points, with every verdict](full-read.md), including the two wrong ones. [`full-read.json`](full-read.json) is the answer as it came. The last step, which puts what matters first and merges repeats, was added to Compressly after this run and applied to its answer.
 
 ## Next to a coding agent
-We gave a coding agent (DeepSeek, in Mistral's Vibe) the longer question below. In three tries it listed 23, 20 and 13 cases, in 8 to 32 minutes. We checked the 23, and all of them are real. About seven of those are not among the 45, so the two find different things. In the third try it also spent time waiting for Compressly, which is why agents now get an answer in time.
+We gave a coding agent (DeepSeek, in Mistral's Vibe) the longer question below. In three tries it listed 23, 20 and 13 cases, in 8 to 32 minutes. We checked the 23, and all of them are real. Ten of those are not among the 81, so neither finds everything. One of the ten is an example that stops Fastify from starting, which our quick look below did find. In the third try it also spent time waiting for Compressly, which is why agents now get an answer in time.
 
 ## The quick look: 19 mistakes
 
