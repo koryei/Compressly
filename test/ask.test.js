@@ -54,6 +54,23 @@ test('a deep question keeps only points whose every quote is real', async () => 
   assert.match(requests[0].messages[1].content, /Your part is these files/);
 });
 
+const FOUR = [['Adds.', 'return sum;'], ['Loops.', 'for (const item of items) {'], ['Adds it up.', 'let sum = 0;'], ['Sums.', 'sum += item.price * item.count;']]
+  .map(([point, quote]) => ({ point, sources: [{ path: 'src/cart.js', quote }] }));
+
+test('a deep answer puts what matters first and drops repeats', async () => {
+  const order = lines({ keep: 2, same: [], small: true }, { keep: 4, same: [1, 4, 99], small: false }, { keep: 1 }, { keep: 'x' });
+  const { state } = await ask((request) => (/You sort a list/.test(request.messages[0].content) ? order : lines(...FOUR)), { deep: true });
+  assert.equal(state.answer, '- Sums. [[1]]\n- Adds it up. [[2]]\n\n### Smaller things\n\n- Loops. [[3]]');
+  assert.deepEqual(state.sources.map((source) => source.quote), ['sum += item.price * item.count;', 'let sum = 0;', 'for (const item of items) {']);
+  assert.deepEqual([state.cited, state.verified], [3, 3]);
+});
+
+test('a deep answer stays whole when it could not be put in order', async () => {
+  const { state } = await ask((request) => (/You sort a list/.test(request.messages[0].content) ? { status: 402 } : lines(...FOUR)), { deep: true });
+  assert.equal(state.phase, 'done', state.error);
+  assert.equal(state.answer.split('\n').length, 4);
+});
+
 test('a follow-up brings the earlier answer, after the project', async () => {
   const { requests } = await ask('Yes.', { earlier: [{ question: 'Is there a cart?', answer: 'There is.' }] });
   const { content } = requests[0].messages[1];
