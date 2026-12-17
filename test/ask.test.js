@@ -36,6 +36,11 @@ test('source numbers stay next to the claim they prove', async () => {
   assert.equal(state.answer, 'It adds. [[1]] [[2]]\n\nNext.');
 });
 
+test('a quoted line that ends with a bracket is read whole', async () => {
+  const { state } = await ask('Both [[ci.yml::node: [24, 26]]]. Next [[src/cart.js::return sum;]]', { files: { ...SAMPLE, 'ci.yml': 'matrix:\n  node: [24, 26]\n' } });
+  assert.equal(state.answer, 'Both [[1]]. Next [[2]]');
+});
+
 test('a deep question keeps only points whose every quote is real', async () => {
   const cart = { path: 'src/cart.js', quote: 'return sum;' };
   const { state, requests } = await ask(lines(
