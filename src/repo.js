@@ -23,6 +23,12 @@ export const estimateTokens = (characters) => Math.ceil(characters / 3.5);
 const exists = (path) => access(path).then(() => true, () => false);
 const readable = (path) => isCode(path) || TEXT.has(extname(path).toLowerCase()) || NAMED.has(basename(path));
 
+/** One file as Compressly sees it, or null for a file that is never read. The same rules hold for now and for an older commit. */
+export function describeFile(path, text) {
+  if (isSecretFile(path) || SKIP.test(path) || !readable(path) || Buffer.byteLength(text) > MAX_FILE || text.includes('\0')) return null;
+  return { path, text, lines: countLines(text), code: isCode(path), test: isTest(path), rules: isRules(path) };
+}
+
 /** Reads every tracked text file. Links, secrets, lock files and generated files are left out on purpose. */
 export async function readProject(root) {
   const listed = (await git(root, ['ls-files', '-z'])).split('\0').filter(Boolean);
@@ -34,9 +40,9 @@ export async function readProject(root) {
       if (SKIP.test(path) || !readable(path)) { skipped.other++; return null; }
       const info = await lstat(join(root, path)).catch(() => null);
       if (!info?.isFile() || info.size > MAX_FILE) { skipped.other++; return null; }
-      const text = await readFile(join(root, path), 'utf8');
-      if (text.includes('\0')) { skipped.other++; return null; }
-      return { path, text, lines: countLines(text), code: isCode(path), test: isTest(path), rules: isRules(path) };
+      const file = describeFile(path, await readFile(join(root, path), 'utf8'));
+      if (!file) skipped.other++;
+      return file;
     }));
     files.push(...group.filter(Boolean));
   }
