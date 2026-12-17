@@ -24,11 +24,11 @@ Use it in its own window, or from a terminal. Coding agents can use it too.
 You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install.
 
 ```
-git clone https://github.com/koryei/Compressly
-cd Compressly
-npm link
+npm install -g github:koryei/Compressly
 compressly
 ```
+
+To update, run the first line again.
 
 Compressly opens in its own window. It asks your name, your SubQ key and which project to open. If you have no project at hand, it offers a copy of Fastify to try.
 

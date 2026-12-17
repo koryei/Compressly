@@ -59,7 +59,7 @@ Percentages are of code outside tests. Well kept libraries barely shrink, so the
 - [x] Fix review findings
 - [x] Publish the repository
 - [ ] The post, the demo and the form
-- The npm name `compressly` is taken, so the package is `compressly-ide`.
+- The npm name `compressly` belongs to someone else, so Compressly installs from GitHub: `npm install -g github:koryei/Compressly`.
 
 ## Later
 - Measure Shrink again now that requests stay under SubQ's limits, and Protect on a project with planted holes.

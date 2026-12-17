@@ -1,6 +1,6 @@
 {
-  "name": "compressly-ide",
-  "version": "0.1.0",
+  "name": "compressly",
+  "version": "0.2.0",
   "description": "A small IDE that reads your whole codebase at once, and shows you what's wrong with it.",
   "type": "module",
   "bin": { "compressly": "bin/compressly.js" },
