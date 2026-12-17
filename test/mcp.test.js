@@ -38,6 +38,7 @@ test('an agent can connect and sees exactly three tools', async () => {
   ]);
   assert.equal(reply(1).result.protocolVersion, '2025-03-26');
   assert.equal(reply(1).result.serverInfo.version, '1.2.3');
+  assert.match(reply(1).result.instructions, /call ask first/);
   assert.deepEqual(reply(2).result.tools.map((tool) => tool.name), ['ask', 'protect', 'shrink']);
   assert.equal(reply(3).error.code, -32601);
 });
