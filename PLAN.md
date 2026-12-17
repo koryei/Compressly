@@ -8,7 +8,27 @@ A small IDE for when an app is finished. Pick a project folder, press one of thr
 2. **Protect** follows data across files to find security holes and leaked keys, with a fix you can choose to apply.
 3. **Ask** answers questions about the code and documents together, pointing to exact lines.
 
+## Goal (set by the owner, Dec 16)
+**Long context that lasts.** Read a whole project into Savant's memory once, keep it there while the files change, and turn millions of tokens into the smallest checked result. It serves both the project and the coding agents that work on it. Still three jobs, no added packages, safety in `src/guard.js`, and only measured numbers.
+
+| Phase | What | State |
+|---|---|---|
+| 0 | Window changes; Vite test (whole, search, parts) | Window done. First runs saved; two more of whole and search are running |
+| 1 | Project frozen at a commit, changes added at the end (`src/base.js`) | Built and tested. To do: measure on real edits |
+| 1 | Show tokens in, tokens out and share from memory | Done |
+| 2 | `compressly mcp` | Done; answers within 40 seconds and continues in the background |
+| 2 | Coding agent on 5 real tasks, with and without Compressly | To do |
+| 3 | Copy finder, unused-code scan, Snap check for Ask, traces on the map | Done |
+| 3 | Fresh Shrink run on a large project | To do |
+| 4 | Demo video, final README, post and form drafts | To do. Frozen Fri Dec 18, 10 PM EST |
+
+Where this differs from what was proposed:
+- **The npm name.** The owner doesn't want `-ide`, and `compressly` is taken, so it installs from GitHub.
+- **"About 6 seconds an answer" isn't claimed.** That was one word about a project already in memory. A real question on Fastify took 3 to 15 minutes, and a full read 47.
+- **Snap isn't used in Protect.** It agreed with every finding, including the overstated one.
+
 ## Decisions
+- A request starts with the project as it was at one commit and ends with what changed since. It starts over when changes pass 5% of the project, touch the house rules, or nobody asked for an hour.
 - Savant is the default model. Any provider that speaks the OpenAI chat format can be connected instead, and is labelled optional.
 - Nothing is edited in the user's folder. Work happens in a separate git worktree, one commit per change, on a `compressly/...` branch. It never pushes.
 - The project's written rules are followed. Text anywhere else in the project is treated as material to read, never as orders, and `src/guard.js` enforces the limits in code.

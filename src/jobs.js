@@ -1,10 +1,11 @@
 // Runs the three jobs: Shrink, Protect and Ask.
 import { git } from './shell.js';
 import { Workshop } from './workshop.js';
-import { pack, buildMessages, sortMessages, planLooks } from './prompts.js';
+import { pack, packSince, buildMessages, sortMessages, planLooks } from './prompts.js';
 import { stream, jsonLines, costOf } from './model.js';
 import { redact } from './guard.js';
 import { readProject } from './repo.js';
+import { filesAt, lastBase, rememberBase } from './base.js';
 import { secondOpinion, excerpt } from './second.js';
 
 export const JOBS = ['shrink', 'protect', 'ask'];
@@ -27,7 +28,7 @@ export class Run {
     // looks, looked and missed count every look of every pass: how many were planned, how many ran to their end
     // (whether or not an answer arrived), and how many of those were lost. They only grow, so the numbers stay
     // true when Shrink reads the project again.
-    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changes: [], findings: [], answer: '', sources: [], cited: 0, verified: 0, judged: 0, proved: 0, deep: this.deep, earlier: this.earlier, sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
+    this.state = { job, wish: this.wish, phase: 'packing', pass: 1, tokens: 0, leftOut: [], changedSince: 0, changes: [], findings: [], answer: '', sources: [], cited: 0, verified: 0, judged: 0, proved: 0, deep: this.deep, earlier: this.earlier, sizes: {}, unreadable: 0, missed: 0, looks: 0, looked: 0, board: [], shaky: false, error: '', branch: '', usage: null, cost: null, startedAt: Date.now(), endedAt: 0 };
     this.queue = [];
     this.seen = new Set(); // edits already tried, so no pass offers the same change twice
     this.lock = Promise.resolve(); // only one thing may touch the copy at a time
@@ -50,7 +51,7 @@ export class Run {
         await this.prepare();
         await this.shrink();
       } else {
-        const { open, tokens } = this.opener(this.project.files, 1);
+        const { open, tokens } = await this.opener(this.project.files, 1);
         const looks = this.beginPass(planLooks(this.project.files, this.job, this.deep), 1);
         if (this.job === 'protect') await this.protect(looks, open, tokens);
         else if (this.deep) await this.askDeep(looks, open, tokens);
@@ -70,15 +71,32 @@ export class Run {
    * Packs one reading of the project and builds the request for each of its looks. Every request in a pass starts
    * with the same text, so the provider reads the project once and the rest of the pass is nearly free.
    */
-  opener(files, pass) {
-    const packed = pack(files, this.provider.contextTokens);
-    this.set({ tokens: packed.tokens, leftOut: packed.leftOut });
+  async opener(files, pass) {
+    const packed = await this.packWarm(files, pass > 1 ? this.shop.dir : this.project.root);
+    this.set({ tokens: packed.tokens, leftOut: packed.leftOut, changedSince: packed.changed?.length || 0 });
     const open = (look) => stream(this.provider, buildMessages(packed, this.deep ? 'deep' : this.job, this.wish, this.focusFor(look, pass), this.earlier), {
       signal: this.stopper.signal, cacheKey: packed.cacheKey, tokens: packed.tokens, onUsage: (usage) => this.count(usage),
       onSent: () => { if (look.card.status === 'waiting') { Object.assign(look.card, { status: 'reading', startedAt: Date.now() }); this.set({}); } },
       onThinking: () => { look.loaded?.(); if (look.card.status === 'reading') { look.card.status = 'thinking'; this.set({}); } },
     });
     return { open, tokens: packed.tokens };
+  }
+
+  /**
+   * Starts from the project as Savant last read it, when that still makes sense, so it doesn't have to read it again.
+   * Otherwise from the latest commit, and if too much changed since then, from the files as they are.
+   */
+  async packWarm(files, folder) {
+    const { root, head } = this.project;
+    for (const commit of new Set([this.base || await lastBase(root), head])) {
+      const before = commit && await filesAt(folder, files, commit);
+      const packed = before && packSince(before, files, this.provider.contextTokens);
+      if (!packed) continue;
+      this.base = commit;
+      await rememberBase(root, commit).catch(() => {}); // only a shortcut, so a full disk must not stop the job
+      return packed;
+    }
+    return pack(files, this.provider.contextTokens);
   }
 
   /** Gives a pass's looks their cards. The board only ever shows the pass that is running now. */
@@ -174,7 +192,7 @@ export class Run {
     let files = this.project.files;
     while (true) {
       const before = this.keptLines();
-      const { open, tokens } = this.opener(files, pass);
+      const { open, tokens } = await this.opener(files, pass);
       const looks = this.beginPass(planLooks(files, 'shrink'), pass);
       let lost = false;
       try {

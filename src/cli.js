@@ -3,7 +3,7 @@
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { loadConfig, makeProvider } from './config.js';
-import { openProject } from './repo.js';
+import { openProject, estimateTokens } from './repo.js';
 import { Run, JOBS } from './jobs.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
@@ -51,7 +51,7 @@ export function pickProvider(config, env) {
 }
 
 /** How much of what was sent the provider still remembered, which makes it faster and cheaper. */
-export const fromMemory = (usage) => (usage?.prompt_tokens ? Math.floor((100 * usage.prompt_tokens_details.cached_tokens) / usage.prompt_tokens) : undefined);
+export const fromMemory = (usage) => (usage?.prompt_tokens ? Math.floor((1000 * usage.prompt_tokens_details.cached_tokens) / usage.prompt_tokens) / 10 : undefined);
 
 /** The finished run in a stable shape that scripts can rely on. */
 export function result(run, project) {
@@ -61,11 +61,11 @@ export function result(run, project) {
   const removed = -state.changes.filter((item) => item.status === 'kept').reduce((sum, item) => sum + item.delta, 0);
   const base = {
     job: state.job, status: state.phase, project: project.name, error: state.error || undefined,
-    tokensRead: state.tokens, percentFromMemory: fromMemory(state.usage), seconds: Math.round((state.endedAt - state.startedAt) / 1000), listPriceDollars: state.cost ?? undefined,
+    tokensRead: state.tokens, changedFilesAdded: state.changedSince || undefined, percentFromMemory: fromMemory(state.usage), seconds: Math.round((state.endedAt - state.startedAt) / 1000), listPriceDollars: state.cost ?? undefined,
     branch: kept.length ? state.branch : undefined,
   };
   const pick = (item) => ({ status: item.status, title: item.title, why: item.why, files: item.paths, commit: item.status === 'kept' ? item.commit : undefined, reason: item.reason || undefined });
-  if (state.job === 'ask') return { ...base, answer: state.answer, sources: state.sources, quotes: state.cited, quotesFoundInSource: state.verified, pointsChecked: state.judged, pointsProved: state.proved, missedLooks: state.missed };
+  if (state.job === 'ask') return { ...base, answerTokens: estimateTokens(state.answer.length), answer: state.answer, sources: state.sources, quotes: state.cited, quotesFoundInSource: state.verified, pointsChecked: state.judged, pointsProved: state.proved, missedLooks: state.missed };
   if (state.job === 'protect') return { ...base, problems: state.findings.map((item) => ({ severity: item.severity, ...pick(item), fixable: item.fixable, sources: item.sources })) };
   return { ...base, passes: state.pass, linesRemoved: removed, percentOfCodeOutsideTests: source ? Number(((removed / source) * 100).toFixed(2)) : 0, missedLooks: state.missed, changes: state.changes.map((item) => ({ kind: item.kind, lines: item.delta, ...pick(item) })) };
 }
