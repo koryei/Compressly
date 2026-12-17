@@ -1,7 +1,7 @@
 // Runs the three jobs: Shrink, Protect and Ask.
 import { git } from './shell.js';
 import { Workshop } from './workshop.js';
-import { pack, buildMessages, planLooks } from './prompts.js';
+import { pack, buildMessages, sortMessages, planLooks } from './prompts.js';
 import { stream, jsonLines, costOf } from './model.js';
 import { redact } from './guard.js';
 import { readProject } from './repo.js';
@@ -373,6 +373,48 @@ export class Run {
       return true;
     });
     if (!this.state.answer) this.set({ answer: "I read every part of the project and found nothing that answers this." });
+    else await this.sort();
+  }
+
+  /**
+   * Looks at different parts often notice the same thing, and they can't know which one matters most. So the points
+   * are put in order once all of them are in. Only numbers come back, so nothing can be added or reworded here, and
+   * a point that wasn't mentioned keeps its place at the end.
+   */
+  async sort() {
+    const rows = this.state.answer.split('\n');
+    if (rows.length < 3) return;
+    const card = { name: 'putting what matters first', status: 'thinking', found: 0, startedAt: Date.now() };
+    this.set({ board: [...this.state.board, card] });
+    const points = rows.map((row) => ({
+      text: row.slice(2).replace(/ ?\[\[\d+\]\]/g, ''),
+      places: [...row.matchAll(/\[\[(\d+)\]\]/g)].map((match) => this.state.sources[match[1] - 1]).map(({ path, line }) => `${path}:${line}`),
+    }));
+    const left = new Set(rows.keys());
+    const take = (number) => Number.isInteger(number) && left.delete(number - 1);
+    const main = [];
+    const small = [];
+    try {
+      for await (const { keep, same, small: minor } of jsonLines(stream(this.provider, sortMessages(this.wish, points), { signal: this.stopper.signal, onUsage: (usage) => this.count(usage) }))) {
+        if (!take(keep)) continue;
+        for (const number of Array.isArray(same) ? same : []) take(number);
+        (minor === true ? small : main).push(rows[keep - 1]);
+      }
+    } catch (error) {
+      if (this.stopper.signal.aborted) throw error; // otherwise the order is only a bonus, and the answer is complete without it
+    }
+    card.status = 'done';
+    main.push(...[...left].map((at) => rows[at]));
+    const answer = [main.join('\n'), small.length && main.length ? `### Smaller things\n\n${small.join('\n')}` : small.join('\n')].filter(Boolean).join('\n\n');
+    // The numbers follow the new order, and sources that only a repeat used are gone.
+    const used = [];
+    let cited = 0;
+    const numbered = answer.replace(/\[\[(\d+)\]\]/g, (_, number) => {
+      cited++;
+      const source = this.state.sources[number - 1];
+      return `[[${used.includes(source) ? used.indexOf(source) + 1 : used.push(source)}]]`;
+    });
+    this.set({ answer: numbered, sources: used, cited, verified: cited });
   }
 
   /** Swaps every quote in the answer for a number, after checking that the quote is really in that file. */
