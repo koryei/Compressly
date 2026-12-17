@@ -8,6 +8,8 @@ import { Run } from './jobs.js';
 import { pickProvider, result } from './cli.js';
 
 const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+// Sent when the agent connects. Without it, a capable agent was offered these tools and opened the files itself.
+const GUIDE = 'For a question that depends on many files, call ask first, then check its answer and look for what it missed. Examples: where the documents and the code disagree, everything that uses a feature, what a change would break. For one known file or a simple text search, use your own tools.';
 const folder = { type: 'string', description: 'The project folder. The current folder if you leave it out.' };
 const TOOLS = [
   {
@@ -75,7 +77,7 @@ export async function serveMcp({ input = process.stdin, output = process.stdout,
   async function answer({ id, method, params = {} }) {
     if (method === 'notifications/cancelled') return running.get(params.requestId)?.stop();
     if (id === undefined) return; // other notifications need no reply
-    if (method === 'initialize') return send({ id, result: { protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'compressly', version } } });
+    if (method === 'initialize') return send({ id, result: { protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: 'compressly', version }, instructions: GUIDE } });
     if (method === 'ping') return send({ id, result: {} });
     if (method === 'tools/list') return send({ id, result: { tools: TOOLS } });
     if (method !== 'tools/call') return send({ id, error: { code: -32601, message: `Compressly doesn't know "${method}".` } });
