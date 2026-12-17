@@ -19,7 +19,7 @@ const WEB = fileURLToPath(new URL('../web/', import.meta.url));
 const NEWEST = 'https://raw.githubusercontent.com/koryei/Compressly/main/package.json';
 const SAMPLE = 'https://github.com/fastify/fastify';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
-const PAGES = new Set(['app.js', 'style.css', 'pixels.js', 'mark.svg', 'fonts/newsreader.woff2', 'fonts/hanken-grotesk.woff2', 'fonts/jetbrains-mono.woff2']);
+const PAGES = new Set(['app.js', 'brief.js', 'style.css', 'pixels.js', 'mark.svg', 'fonts/newsreader.woff2', 'fonts/hanken-grotesk.woff2', 'fonts/jetbrains-mono.woff2']);
 
 const run = (file, args) => new Promise((resolve, reject) => execFile(file, args, { timeout: 5 * 60_000 }, (error, out, err) => (error ? reject(Object.assign(error, { err })) : resolve(out.trim()))));
 

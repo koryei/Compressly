@@ -1,4 +1,5 @@
 import { star, number, press, CodeMap } from './pixels.js';
+import { askBrief, findingBrief, changeBrief, kindName, severityName } from './brief.js';
 
 const key = document.querySelector('meta[name=compressly-key]').content;
 const app = document.querySelector('#app');
@@ -43,6 +44,38 @@ function tell(message) {
   notice.innerHTML = `<p>${esc(message)}</p><button class="plain" data-act="hush" aria-label="Close message">${icon('close')}</button>`;
   notice.classList.add('on');
   hide = setTimeout(() => notice.classList.remove('on'), 12_000);
+}
+
+/** Puts text on the clipboard. A browser that refuses gets a plain text box instead, so the button always does something. */
+async function putClipboard(text) {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* this page isn't allowed to use the clipboard, so fall through */ }
+  const box = document.createElement('textarea');
+  box.value = text;
+  box.setAttribute('readonly', '');
+  box.style.position = 'fixed';
+  box.style.top = '-2000px';
+  document.body.append(box);
+  box.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch { copied = false; }
+  box.remove();
+  return copied;
+}
+
+/** The brief for whatever is open, ready to paste into a coding agent. */
+function briefNow(what, id) {
+  const run = state.run;
+  if (!run) return '';
+  const command = state.command;
+  if (what === 'ask') return askBrief({ project: state.project, wish: run.wish, answer: run.answer, sources: run.sources, rules: state.project?.rules || [], command });
+  if (what === 'finding') {
+    const finding = run.findings.find((item) => item.id === id);
+    return finding ? findingBrief({ project: state.project, finding, command }) : '';
+  }
+  const change = run.changes.find((item) => item.id === id);
+  return change ? changeBrief({ project: state.project, change, diff: diffs[id] || '', command }) : '';
 }
 
 /** Redraws a region only when its content really changed, so nothing flickers and focus is kept. */
@@ -176,7 +209,13 @@ const linesNow = () => { const sizes = state.run?.sizes || {}; const known = new
 /** What the map shows: every file for questions and problems, only code when lines are being removed. */
 const mapFiles = () => (['ask', 'protect'].includes(view) && state.run ? state.project.files : codeFiles());
 
-const IDEAS = ['Where do the documents and the code disagree?', 'What breaks first if this gets 100 times more users?', 'Explain this project to someone new.'];
+// One click each. The two that look everywhere ask for every part, because one quick look misses too much.
+const IDEAS = [
+  { text: 'Where do the documents and the code disagree?', deep: true },
+  { text: 'Map this codebase into clean black-box modules with small public interfaces. List every circular dependency, god file and cross-file tangle with exact lines, then write an ordered untangling plan where each step passes your tests on its own.', deep: true },
+  { text: 'What breaks first if this gets 100 times more users?', deep: false },
+  { text: 'Explain this project to someone new.', deep: false },
+];
 
 function startScreen(job) {
   const p = state.project;
@@ -186,7 +225,7 @@ function startScreen(job) {
   return `<section class="start"><h1>${JOBS[job].name}</h1><p>${JOBS[job].line}</p>
     <form data-form="run" data-job="${job}">
       <label class="field" for="wish"><span>${label}</span><textarea id="wish" name="wish" rows="3" ${job === 'ask' ? 'required' : ''}></textarea></label>
-      ${job === 'ask' ? `<div class="ideas">${IDEAS.map((idea) => `<button type="button" class="second" data-act="idea">${idea}</button>`).join('')}</div>` : ''}
+      ${job === 'ask' ? `<div class="ideas">${IDEAS.map((idea) => `<button type="button" class="second" data-act="idea">${esc(idea.text)}</button>`).join('')}</div>` : ''}
       ${job === 'ask' ? '<label class="tick"><input type="checkbox" name="deep"><span>Go through every part<small>A separate look at each part, so it finds much more. It can take most of an hour on a big project. Without it, you get one quick look.</small></span></label>' : ''}
       ${need ? '<p class="warnline">Shrink needs a command that proves your project works. Type one next to "Check with" at the top, then press Enter.</p>' : ''}
       <div class="row"><button class="main" ${need ? 'disabled' : ''}>${JOBS[job].go}</button><span class="cost">Sends about ${size(p.tokens)} tokens to ${esc(state.provider.label)}${state.provider.id === 'savant' ? `, $${Math.max(0.01, p.tokens * 1e-7).toFixed(2)} or less to read` : ''}</span></div>
@@ -214,9 +253,7 @@ function say(run) {
   if (saved) return `I removed ${plural(saved, 'line')}${of('undone') ? ` and undid what broke` : ''}.`;
   return all.length ? 'Nothing I tried passed your check.' : 'Your code is already tight.';
 }
-const KIND = { duplicate: 'Repeated', unused: 'Unused', simplify: 'Simpler', slow: 'Faster' };
 const STATUS = { waiting: 'Waiting', checking: 'Checking', kept: 'Kept', undone: 'Undone', rejected: 'Blocked', open: '' };
-const LEVEL = { high: 'High', medium: 'Medium', low: 'Low' };
 
 function runScreen(job) {
   return `<section class="run ${job}"><div class="runhead"></div><div class="map"><canvas data-map aria-label="${job === 'shrink' ? 'Map of the code, updated as lines are removed' : 'Map of the project. The files that matter are lit. The same files are listed below.'}"></canvas></div><div class="work">${job === 'ask' ? '<article class="answer"></article><div class="detail"></div>' : '<div class="list"></div><div class="detail"></div>'}</div></section>`;
@@ -258,10 +295,10 @@ function drawList(run) {
     // Once it's finished, what was kept comes first and what was blocked goes last.
     const order = ['kept', 'undone', 'rejected'];
     const shown = busy() ? run.changes : [...run.changes].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || a.delta - b.delta);
-    return shown.map((c) => `<button class="item ${c.status}" data-act="item" data-id="${c.id}" data-keep="${c.id}" ${picked === c.id ? 'aria-current="true"' : ''}><strong>${esc(c.title)}</strong><data>${c.delta ? `${c.delta > 0 ? '+' : '−'}${Math.abs(c.delta)}` : ''}</data><span>${KIND[c.kind]}</span><em>${STATUS[c.status]}</em></button>`).join('');
+    return shown.map((c) => `<button class="item ${c.status}" data-act="item" data-id="${c.id}" data-keep="${c.id}" ${picked === c.id ? 'aria-current="true"' : ''}><strong>${esc(c.title)}</strong><data>${c.delta ? `${c.delta > 0 ? '+' : '−'}${Math.abs(c.delta)}` : ''}</data><span>${kindName(c.kind)}</span><em>${STATUS[c.status]}</em></button>`).join('');
   }
   if (!run.findings.length) return `<p class="quiet">${busy() ? 'Problems appear here as they are found.' : run.phase === 'done' ? "Nothing found that could be confirmed in your code. That isn't a promise that it's safe." : 'No problems were listed.'}</p>`;
-  return run.findings.map((f) => `<button class="item ${f.status}" data-act="item" data-id="${f.id}" data-keep="${f.id}" ${picked === f.id ? 'aria-current="true"' : ''}><strong>${esc(f.title)}</strong><data></data><span class="level ${f.severity}">${LEVEL[f.severity]}</span><em>${f.status === 'kept' ? 'Fixed' : STATUS[f.status]}</em></button>`).join('');
+  return run.findings.map((f) => `<button class="item ${f.status}" data-act="item" data-id="${f.id}" data-keep="${f.id}" ${picked === f.id ? 'aria-current="true"' : ''}><strong>${esc(f.title)}</strong><data></data><span class="level ${f.severity}">${severityName(f.severity)}</span><em>${f.status === 'kept' ? 'Fixed' : STATUS[f.status]}</em></button>`).join('');
 }
 
 const MOST_ROWS = 2000; // a change across hundreds of files would freeze the window
@@ -294,7 +331,7 @@ function drawDetail(run) {
   const idle = !busy();
   const canFix = item.fixable && idle && ['open', 'rejected', 'undone'].includes(item.status) && run.phase !== 'opened';
   return `<h2>${esc(item.title)}</h2><p>${esc(item.why)}</p>${item.reason ? `<p class="reason">${esc(item.reason)}</p>` : ''}${item.paths?.length > 1 ? `<p class="cost">Changes ${plural(item.paths.length, 'file')}${item.skipped ? `. ${plural(item.skipped, 'file')} didn't match and ${item.skipped === 1 ? 'was' : 'were'} left alone` : ''}.</p>` : ''}
-    ${canFix || (item.status === 'kept' && idle && run.phase !== 'opened') ? `<div class="row">${canFix ? `<button class="main" data-act="fix" data-id="${item.id}" ${state.command ? '' : 'disabled'}>Fix it</button>${state.command ? '' : '<span class="cost">Add a check command at the top first.</span>'}` : ''}${item.status === 'kept' ? `<button class="second" data-act="undo" data-id="${item.id}">${icon('undo')}Undo this</button>` : ''}</div>` : ''}
+    ${idle && run.phase !== 'opened' ? `<div class="row">${canFix ? `<button class="main" data-act="fix" data-id="${item.id}" ${state.command ? '' : 'disabled'}>Fix it</button>${state.command ? '' : '<span class="cost">Add a check command at the top first.</span>'}` : ''}${item.status === 'kept' ? `<button class="second" data-act="undo" data-id="${item.id}">${icon('undo')}Undo this</button>` : ''}${idle && run.phase !== 'opened' ? `<button class="second" data-act="copybrief" data-what="${run.job === 'protect' ? 'finding' : 'change'}" data-id="${item.id}" data-keep="copy-${item.id}">Copy for coding agent</button>` : ''}</div>` : ''}
     ${item.sources ? `<div class="sources">${item.sources.map((s) => sourceButton(s)).join('')}</div>` : ''}
     ${diffs[item.id] ? `<div class="code diff" tabindex="0">${drawDiff(diffs[item.id])}</div>` : ''}
     ${item.output ? `<h3>What the check said</h3><pre class="error" data-end>${esc(item.output)}</pre>` : ''}`;
@@ -307,7 +344,8 @@ function drawAnswer(run) {
   const inline = (text) => text.replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\[\[(\d+)\]\]/g, (_, n) => `<button class="cite" data-act="cite" data-n="${n}" aria-label="Source ${n}">${n}</button>`).replace(/\[\[[^\]]*(\]\]|$)/g, '');
   const follow = run.phase === 'done' ? `<form data-form="follow"><label class="field" for="follow"><span>Ask a follow-up</span><textarea id="follow" name="wish" data-keep="follow" rows="2" required></textarea></label><button class="second">Ask</button></form>` : '';
   const deeper = run.phase === 'done' && !run.deep && !run.earlier.length ? '<div class="more"><p>This was one quick look, so it can miss things.</p><button class="second" data-act="deeper">Go through every part</button></div>' : '';
-  return `${earlier}<h2>${esc(run.wish)}</h2>` + esc(run.answer).replace(/&#96;/g, '`').split(/\n{2,}/).map((block) => {
+  const brief = run.answer && run.phase === 'done' ? `<div class="row"><button class="second" data-act="copybrief" data-what="ask" data-keep="copy-ask">Copy for coding agent</button></div>` : '';
+  return `${earlier}<h2>${esc(run.wish)}</h2>${brief}` + esc(run.answer).replace(/&#96;/g, '`').split(/\n{2,}/).map((block) => {
     const rows = block.split('\n');
     if (rows.every((row) => /^\s*([-*]|\d+\.)\s/.test(row))) return `<ul>${rows.map((row) => `<li>${inline(row.replace(/^\s*([-*]|\d+\.)\s/, ''))}</li>`).join('')}</ul>`;
     const title = /^#{1,4}\s+(.*)/.exec(block);
@@ -437,9 +475,19 @@ const actions = {
     $(`.kind-${form.dataset.kind} input`, form).focus();
   },
   idea(_, button) {
-    $('#wish').value = button.textContent;
-    $('[name=deep]').checked = button.textContent === IDEAS[0]; // this one is about every document, so one look isn't enough
+    const idea = IDEAS.find((item) => item.text === button.textContent);
+    if (!idea) return;
+    $('#wish').value = idea.text;
+    $('[name=deep]').checked = idea.deep;
     $('#wish').focus();
+  },
+  async copybrief(_, button) {
+    const text = briefNow(button.dataset.what, button.dataset.id);
+    if (!text) return tell('There is nothing to copy yet.');
+    if (!await putClipboard(text)) return tell('This browser would not let me copy. Select the text and copy it by hand.');
+    const was = button.textContent;
+    button.textContent = 'Copied';
+    setTimeout(() => { if (button.isConnected) button.textContent = was; }, 1800);
   },
   deeper: async () => { const { wish } = state.run; opened = null; point = -1; await call('run', { job: 'ask', wish, deep: true }); },
 };
