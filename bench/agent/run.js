@@ -33,15 +33,18 @@ function prepare() {
   inside(folder, 'git', ['init', '-q']);
   writeFileSync(join(folder, '.git/info/exclude'), '.vibe/\nnode_modules/\npackage-lock.json\n');
   inside(folder, 'git', ['add', '-A']);
-  inside(folder, 'git', ['-c', 'user.name=bench', '-c', 'user.email=bench@example.com', 'commit', '-qm', 'the project before the change']);
+  // --no-verify: a commit-message hook on the computer must not be able to leave the project without a starting point.
+  inside(folder, 'git', ['-c', 'user.name=bench', '-c', 'user.email=bench@example.com', 'commit', '-q', '--no-verify', '-m', 'chore: import the project before the change']);
   return folder;
 }
 
 /** Runs the hidden tests over the agent's work. Test files the agent wrote or changed are replaced by the team's. */
 function grade(folder) {
+  // The agent may have committed its work, so everything is compared with the commit the project started from.
+  const start = inside(folder, 'git', ['rev-list', '--max-parents=0', 'HEAD']).stdout.trim().split('\n').pop();
   inside(folder, 'git', ['add', '-A']);
-  writeFileSync(join(out, 'change.diff'), inside(folder, 'git', ['diff', '--cached', 'HEAD']).stdout);
-  const touched = inside(folder, 'git', ['status', '--porcelain', '-uall']).stdout.split('\n').map((line) => line.slice(3));
+  writeFileSync(join(out, 'change.diff'), inside(folder, 'git', ['diff', '--cached', start]).stdout);
+  const touched = inside(folder, 'git', ['diff', '--cached', '--name-only', start]).stdout.split('\n');
   const docs = changed.filter((path) => path.startsWith('docs/'));
   unpack(task, folder, ...changed.filter((path) => path.startsWith('test/')));
   const unit = inside(folder, 'node', ['--test', '--test-timeout=60000', '--test-force-exit', ...changed.filter((path) => /^test\/.*\.test\.js$/.test(path))]).stdout;
