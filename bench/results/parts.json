@@ -1,0 +1,344 @@
+{
+  "way": "parts",
+  "project": "https://github.com/vitejs/vite",
+  "commit": "25517bc10862ddcf6e72a56c4ad48d6d8e1ec3b8",
+  "model": "subq-savant-1.4",
+  "requests": 18,
+  "failed": [],
+  "planted": 43,
+  "found": 0,
+  "proved": 0,
+  "otherReports": 13,
+  "seconds": 2004,
+  "listPriceDollars": 0.3680235,
+  "usage": {
+    "prompt_tokens": 1662935,
+    "completion_tokens": 403460,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "facts": [
+    {
+      "id": 1,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 2,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 3,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 4,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 5,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 6,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 7,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 8,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 9,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 10,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 11,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 12,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 13,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 14,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 15,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 16,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 17,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 18,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 19,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 20,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 23,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 24,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 25,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 26,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 27,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 28,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 29,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 31,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 33,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 34,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 35,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 36,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 37,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 38,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 39,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 40,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 41,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 42,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 43,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 44,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 45,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 46,
+      "found": false,
+      "proved": false
+    },
+    {
+      "id": 47,
+      "found": false,
+      "proved": false
+    }
+  ],
+  "reports": [
+    {
+      "request": 0,
+      "doc": "docs/blog/announcing-vite8-1.md",
+      "says": "It is now seeing 41.6 million weekly downloads, almost reaching the total downloads of Vite 7.",
+      "code": "docs/.vitepress/theme/landing/Community.vue",
+      "quote": "<p class=\"text-grey\">Weekly NPM downloads</p>",
+      "why": "The landing page displays 80m+ weekly npm downloads while the Vite 8.1 announcement states 41.6 million, so the two numbers disagree."
+    },
+    {
+      "request": 3,
+      "doc": "packages/plugin-legacy/src/types.ts",
+      "says": "   * default: 'defaults'",
+      "code": "packages/plugin-legacy/src/index.ts",
+      "quote": "    'last 2 versions and not dead, > 0.3%, Firefox ESR'",
+      "why": "The option is documented as defaulting to 'defaults', but the plugin loads the browserslist config or falls back to 'last 2 versions and not dead, > 0.3%, Firefox ESR'."
+    },
+    {
+      "request": 3,
+      "doc": "packages/plugin-legacy/src/types.ts",
+      "says": "   * default: 'edge>=79, firefox>=67, chrome>=64, safari>=12, chromeAndroid>=64, iOS>=12'",
+      "code": "packages/plugin-legacy/src/index.ts",
+      "quote": "  'edge>=105, firefox>=106, chrome>=105, safari>=16.4, chromeAndroid>=105, iOS>=16.4'",
+      "why": "The documented default modern target list is older than the one the plugin actually uses."
+    },
+    {
+      "request": 3,
+      "doc": "packages/create-vite/template-svelte-ts/README.md",
+      "says": "**Why `global.d.ts` instead of `compilerOptions.types` inside `jsconfig.json` or `tsconfig.json`?**",
+      "code": "packages/create-vite/template-svelte-ts/tsconfig.app.json",
+      "quote": "    \"types\": [\"svelte\", \"vite/client\"],",
+      "why": "The README explains that this template uses a global.d.ts triple-slash file instead of compilerOptions.types, but tsconfig.app.json sets compilerOptions.types directly."
+    },
+    {
+      "request": 2,
+      "doc": "docs/guide/troubleshooting.md",
+      "says": "In Node.js <=22, ESM files cannot be loaded by [`require`](https://nodejs.org/docs/latest-v22.x/api/esm.html#require) by default.",
+      "code": "package.json",
+      "quote": "    \"node\": \"^20.19.0 || >=22.12.0\"",
+      "why": "The supported Node ranges start at 20.19 and 22.12, where require(ESM) is enabled by default, so the document's '<=22' cutoff is wrong."
+    },
+    {
+      "request": 16,
+      "doc": "playground/worker/__tests__/relative-base/worker-relative-base.spec.ts",
+      "says": "// TODO: inline worker should inline assets",
+      "code": "playground/worker/__tests__/relative-base/worker-relative-base.spec.ts",
+      "quote": "test.skip('inlined', async () => {",
+      "why": "The comment expects inlined worker assets, but the only inlined test is skipped."
+    },
+    {
+      "request": 12,
+      "doc": "packages/vite/src/node/ssr/runtime/__tests__/server-runtime.spec.ts",
+      "says": "  // files are virtual, so url is not defined",
+      "code": "packages/vite/src/node/ssr/runtime/__tests__/server-runtime.spec.ts",
+      "quote": "    expect(meta.url).toBe(basicUrl)",
+      "why": "The comment says the module URL is not defined, but the test asserts it equals the resolved file URL."
+    },
+    {
+      "request": 17,
+      "doc": "playground/worker/index.html",
+      "says": "  <span>new myWorker({ name: \"named-worker\" })</span>",
+      "code": "playground/worker/worker/main-module.js",
+      "quote": "const namedWorker = new myWorker({ name: 'namedWorker' })",
+      "why": "The document shows the worker name as \"named-worker\", but the code constructs it with \"namedWorker\"."
+    },
+    {
+      "request": 17,
+      "doc": "playground/worker/index.html",
+      "says": "  <span>new InlineWorker({ name: \"named-inline-worker\" })</span>",
+      "code": "playground/worker/worker/main-module.js",
+      "quote": "const namedInlineWorker = new InlineWorker({ name: 'namedInlineWorker' })",
+      "why": "The document shows the inline worker name as \"named-inline-worker\", but the code passes \"namedInlineWorker\"."
+    },
+    {
+      "request": 17,
+      "doc": "playground/worker/index.html",
+      "says": "  require('./some.json') in worker",
+      "code": "playground/worker/dep-cjs-with-json/importer.cjs",
+      "quote": "module.exports.content = require('./data.json')",
+      "why": "The document says the worker requires some.json, but the required file in the code is data.json."
+    },
+    {
+      "request": 17,
+      "doc": "playground/worker/__tests__/sourcemap/worker-sourcemap.spec.ts",
+      "says": "    // sourcemap should exist and have a data URL",
+      "code": "playground/worker/__tests__/sourcemap/worker-sourcemap.spec.ts",
+      "quote": "    expect(indexSourcemap).toMatch(/^main-module-[-\\w]+\\.js\\.map$/)",
+      "why": "The comment says the sourcemap URL is a data URL, but the assertion expects a .js.map file name."
+    },
+    {
+      "request": 17,
+      "doc": "playground/worker/worker/main.js",
+      "says": "/* flag: will replace in vite config import(\"./format-es.js\") */",
+      "code": "playground/worker/vite.config-es.js",
+      "quote": "            `import(\"./main-format-es\")`,",
+      "why": "The marker says vite will replace it with an import of format-es.js, but the config replaces it with main-format-es."
+    },
+    {
+      "request": 6,
+      "doc": "packages/vite/src/node/__tests__/build.spec.ts",
+      "says": "  // The import map maps the specifier without the base to the actual URL.",
+      "code": "packages/vite/src/node/__tests__/build.spec.ts",
+      "quote": "  expect(entry.code).toContain(JSON.stringify(cssSpecifier.slice(base.length)))",
+      "why": "The comment says the import-map key is the specifier without the base, but the assertion strips base.length from the key, which only makes sense when the key includes the base."
+    }
+  ]
+}
