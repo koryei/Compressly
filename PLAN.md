@@ -69,9 +69,9 @@ Vite's documents against its code (Dec 16-17). 43 disagreements with a known ans
 |---|---|---|---|---|---|
 | Whole project in every look | 13 | 38, 37, 37 | 36, 35, 36 | 31, 42, 40 min | 0.47, 0.49, 0.35 |
 | Thirteen small looks | 13 | 35, 37 | 27, 30 | 16, 11 min | 0.20, 0.21 |
-| `--deep`, one part at a time | 18 | 0 | 0 | 33 min | 0.37 |
+| Parts: the project cut into pieces, one piece per request (the test's own way, not `ask --deep`) | 18 | 0 | 0 | 33 min | 0.37 |
 
-The deep run is not a fair loss: each look is handed only its own files and told not to describe the rest, so a document and the code it describes rarely meet. It still wrote 13 real disagreements, just none of the 43 that need two files compared. That is why "Go through every part" now starts off for questions that cross files.
+The Parts run is not a fair loss: each request holds only one piece, so a document and the code it describes rarely meet. It still wrote 13 real disagreements, just none of the 43 that need two files compared. That is a result for cutting a project up, and says nothing about `ask --deep`, where every look sees the whole project and answers for a few of its files. `ask --deep` has not been run on the Vite test.
 
 Snap as a second opinion (Dec 16): on 86 claims about Vite's documents with a known answer, it backed none of the 43 false ones and 34 of the 43 true ones, in about 0.1 s each. On 30 points from the two answers above it backed 28, and none when given the wrong quotes. On the 11 Protect findings from Atrui it agreed with everything, including the overstated one, so Protect doesn't use it.
 
