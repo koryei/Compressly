@@ -2,6 +2,8 @@
 
 # Compressly
 
+**[Website](https://koryei.github.io/Compressly/)** · [Demo](brand/demo.mp4) · [Install](#start)
+
 A small IDE for when your app is finished. It reads your whole codebase at once, code and documents together, and does three things: **Ask**, **Protect** and **Shrink**.
 
 ## What it found in a well-known project

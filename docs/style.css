@@ -1,0 +1,130 @@
+/* Compressly website: same look as the app. Near-black ground, one blue, square corners, square pixels.
+   No lines, no shadows, no gradients: sections are told apart by a change of tone. */
+@font-face { font-family: Newsreader; src: url(fonts/newsreader.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: Hanken; src: url(fonts/hanken-grotesk.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: Code; src: url(fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+
+:root {
+  --ground: #0b0b0c; --panel: #131315; --raise: #1d1d20;
+  --ink: #f2f1ee; --soft: #a5a4a0;
+  --blue: #2b4bff; --blue-text: #93a5ff;
+  --margin: clamp(20px, 4vw, 56px);
+  --ease: cubic-bezier(.2, 0, 0, 1);
+}
+
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { font: 400 18px/1.55 Hanken, system-ui, sans-serif; color: var(--ink); background: var(--ground); }
+img, video { display: block; max-width: 100%; }
+a { color: inherit; }
+::selection { background: var(--blue); color: #fff; }
+:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 3px; }
+
+h1, h2, h3 { font-family: Newsreader, Georgia, serif; font-weight: 300; line-height: 1; letter-spacing: -.03em; text-wrap: balance; }
+p { max-width: 60ch; text-wrap: pretty; }
+code, pre { font-family: Code, ui-monospace, monospace; }
+
+/* ---- the frame: one pair of equal margins everywhere ---- */
+section, footer, nav { padding-inline: var(--margin); }
+section { padding-block: clamp(64px, 8vw, 120px); }
+
+/* ---- navigation: plain bar, wordmark, a few links, one action ---- */
+nav { display: flex; align-items: center; gap: 32px; height: 76px; background: var(--blue); }
+nav .brand { display: flex; align-items: center; gap: 12px; font: 600 18px Hanken, sans-serif; text-decoration: none; margin-right: auto; }
+nav .brand img { width: 26px; height: 26px; }
+nav a:not(.brand):not(.button) { text-decoration: none; color: #dfe4ff; min-height: 44px; display: flex; align-items: center; }
+nav a:not(.brand):not(.button):hover { color: #fff; }
+
+/* ---- buttons: flat, one fill, square ---- */
+.button { display: inline-flex; align-items: center; min-height: 48px; padding: 0 24px; font: 600 16px Hanken, sans-serif; text-decoration: none;
+  background: var(--ink); color: #0b0b0c; transition-property: background-color, scale; transition-duration: .15s; transition-timing-function: ease-out; }
+.button.quiet { background: transparent; color: inherit; padding-inline: 0; text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px; }
+.button:active { scale: .96; }
+@media (hover: hover) { .button:not(.quiet):hover { background: #fff; } .button.quiet:hover { color: #fff; } }
+nav .button { min-height: 44px; padding-inline: 20px; }
+
+/* ---- hero ---- */
+.hero { background: var(--blue); display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); grid-template-areas: "title title" "text pixels"; gap: clamp(32px, 4vw, 64px) var(--margin); align-items: end;
+  padding-block: clamp(48px, 7vw, 96px) clamp(56px, 8vw, 112px); }
+.hero h1 { grid-area: title; font-size: clamp(64px, 19vw, 320px); font-weight: 300; line-height: .88; margin-left: -.04em; }
+.hero .text { grid-area: text; }
+.hero p { font-size: clamp(22px, 2.4vw, 34px); line-height: 1.3; color: #fff; max-width: 24ch; }
+.hero .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; margin-top: 36px; }
+.hero canvas { grid-area: pixels; width: 100%; max-width: 420px; justify-self: end; aspect-ratio: 1; image-rendering: pixelated; }
+
+/* ---- demo ---- */
+.demo { background: var(--ground); }
+.demo h2, .figures h2, .memory h2, .jobs h2, .limit h2 { font-size: clamp(40px, 5.6vw, 92px); max-width: 26ch; }
+.demo video { width: 100%; aspect-ratio: 16 / 9; margin-top: clamp(40px, 5vw, 72px); background: var(--panel); }
+.caption { margin-top: 20px; color: var(--soft); font-size: 16px; max-width: 70ch; }
+
+/* ---- figures: whole fields of colour, big numbers ---- */
+.figures { background: var(--panel); }
+.figures .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: clamp(40px, 5vw, 72px); }
+.figures .field { padding: clamp(28px, 3vw, 48px); min-height: clamp(260px, 30vw, 440px); display: flex; flex-direction: column; justify-content: space-between; gap: 40px; background: var(--raise); }
+.figures .field:first-child { background: var(--blue); }
+.figures .big { display: block; font: 300 clamp(72px, 8.4vw, 136px)/.85 Newsreader, Georgia, serif; letter-spacing: -.04em; }
+.figures .field p { font-size: 20px; line-height: 1.35; max-width: 20ch; }
+.figures .after { margin-top: 32px; }
+.figures .after a { color: var(--blue-text); }
+
+/* ---- three jobs ---- */
+.jobs { background: var(--ground); }
+.job { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--margin); align-items: baseline; padding-block: clamp(28px, 4vw, 56px); }
+.job:first-of-type { margin-top: clamp(32px, 4vw, 56px); }
+.job:nth-of-type(odd) { background: var(--panel); margin-inline: calc(var(--margin) * -1); padding-inline: var(--margin); }
+.job h3 { font-size: clamp(56px, 9vw, 150px); }
+.job p { font-size: 20px; }
+
+/* ---- memory table ---- */
+.memory { background: var(--panel); }
+.memory .lead { margin-top: 28px; font-size: 20px; }
+.memory table { width: 100%; margin-top: clamp(32px, 4vw, 56px); border-collapse: separate; border-spacing: 0 6px; font-variant-numeric: tabular-nums; }
+.memory th { text-align: left; font-weight: 500; font-size: 16px; color: var(--soft); padding: 8px 20px; }
+.memory td { background: var(--raise); padding: 18px 20px; font-size: 20px; }
+.memory tr:nth-child(3) td { background: var(--blue); }
+.memory td:not(:first-child) { white-space: nowrap; }
+.memory td:first-child { width: 40%; }
+.memory .note { margin-top: 24px; color: var(--soft); font-size: 16px; max-width: 80ch; }
+.memory .scroll { overflow-x: auto; }
+
+/* ---- the honest part ---- */
+.limit { background: var(--ground); display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--margin); align-items: start; }
+.limit p { font-size: 20px; }
+.limit p + p { margin-top: 20px; }
+.limit a { color: var(--blue-text); }
+
+/* ---- start ---- */
+.start { background: var(--blue); }
+.start h2 { font-size: clamp(48px, 8vw, 132px); max-width: 14ch; }
+.start .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--margin); margin-top: clamp(40px, 5vw, 72px); align-items: start; }
+.start pre { background: var(--ground); color: var(--ink); padding: 28px; font-size: 16px; line-height: 1.8; overflow-x: auto; }
+.start .need { font-size: 20px; color: #fff; }
+.start .need + .need { margin-top: 20px; }
+.start .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; margin-top: 32px; }
+
+/* ---- footer: the name returns at full width ---- */
+footer { background: var(--ground); padding-top: clamp(64px, 8vw, 120px); padding-bottom: 40px; }
+footer .name { font: 300 clamp(56px, 19vw, 320px)/.85 Newsreader, Georgia, serif; letter-spacing: -.04em; color: var(--ink); margin-left: -.04em; }
+footer .links { display: flex; flex-wrap: wrap; gap: 8px 32px; margin-top: 40px; color: var(--soft); font-size: 16px; }
+footer .links a { min-height: 44px; display: inline-flex; align-items: center; }
+footer .links a:hover { color: var(--ink); }
+
+/* ---- phone: its own composition ---- */
+@media (max-width: 860px) {
+  nav a:not(.brand):not(.button) { display: none; }
+  .hero { grid-template-columns: 1fr; grid-template-areas: "title" "text" "pixels"; }
+  .hero canvas { justify-self: start; max-width: 300px; }
+  .figures .row, .start .cols, .limit, .job { grid-template-columns: 1fr; }
+  .figures .field { min-height: 220px; }
+  .job { gap: 12px; }
+  body { font-size: 17px; }
+  .memory td { padding: 14px; font-size: 17px; }
+  .memory th { padding-inline: 14px; }
+}
+
+/* ---- entrance: rises once, only when scripting is on; content never stays hidden ---- */
+@media (prefers-reduced-motion: no-preference) {
+  .js .rise { opacity: 0; translate: 0 24px; transition: opacity .6s var(--ease), translate .6s var(--ease); transition-delay: var(--delay, 0ms); }
+  .js .rise.in { opacity: 1; translate: 0 0; }
+}
