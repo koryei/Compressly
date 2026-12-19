@@ -18,7 +18,9 @@ It also made 34 minor points, and 2 that were wrong. [See all 81, and check them
 
 Use it in its own window, or from a terminal. Coding agents can use it too.
 
-![Compressly with a project of 91,031 lines open. Every square stands for about 18 lines.](brand/app.png)
+![Compressly answering a question about Fastify, 99.9% of it from memory, 13 seconds after one line of code was changed.](brand/app.png)
+
+[Watch the 80-second demo](brand/demo.mp4): a real run on Fastify, recorded as it happened. Only the first wait is sped up, and the timer on screen is real.
 
 ## Start
 You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install.
@@ -59,7 +61,7 @@ Your agent can use the same three jobs while it works, over MCP. In Claude Code:
 claude mcp add compressly -- compressly mcp
 ```
 
-For another agent, add a server that runs `compressly mcp`. It uses the model you connected in the window, or `SUBQ_API_KEY`. An agent can then ask one question about the whole project instead of opening file after file. A big project takes several minutes, and many apps stop a tool after one. So Compressly answers within 40 seconds either way: if it isn't finished, it says how far it is, keeps working, and gives the result when the agent asks again. While SubQ still remembers the project, the next ones are much faster: on 863,401 tokens, a one-word question took 24 seconds the first time and 6 seconds the second.
+For another agent, add a server that runs `compressly mcp`. It uses the model you connected in the window, or `SUBQ_API_KEY`. An agent can then ask one question about the whole project instead of opening file after file. **That did not make an agent better at making changes:** on five real Fastify changes, an agent solved 5 of 10 runs both with and without it, and was much slower with it ([the test](bench/agent/README.md)). Use it for questions where you don't know where to look. A big project takes several minutes, and many apps stop a tool after one. So Compressly answers within 40 seconds either way: if it isn't finished, it says how far it is, keeps working, and gives the result when the agent asks again. While SubQ still remembers the project, the next ones are much faster: on 863,401 tokens, a one-word question took 24 seconds the first time and 6 seconds the second.
 
 In a script, add `--json`. The result is printed to stdout as one JSON object, and progress goes to stderr. The exit code is 0 when the job finished, 1 when it couldn't, and 2 when the command was wrong.
 
@@ -67,6 +69,39 @@ In a script, add `--json`. The result is printed to stdout as one JSON object, a
 export SUBQ_API_KEY=...
 compressly ask "Which files handle payments, and who calls them?" --json
 ```
+
+## How it uses Savant
+Savant is the only model that does the long-context work. Every job sends the whole project to it in one request, with no chunking and no search step: up to about 3.85 million tokens.
+
+- **Ask** puts every file in one request, so a document and the code it describes are in view together. We measured that on [Vite](bench/README.md): the whole project proved the right code file for 35 to 36 of 43 planted mistakes, and a search-then-read way for 27 to 30.
+- **Protect** follows data across files in one read, then asks Savant for the lines each problem passes through.
+- **Shrink** shows Savant the whole project to find copies and dead code across files, then tests every change with your project's own check.
+- **Coding agents** call the same jobs over MCP, so an agent can ask one question about the whole project instead of opening file after file.
+
+Snap, SubQ's second model, reads each claim next to its quotes and says when they don't prove it alone. Every quote is also looked up in your files by code, so a made-up quote never gets a line number.
+
+## Long context that lasts
+Savant only remembers text that starts exactly like an earlier request. If one file in the middle of the project changed, everything after it would be read again. So Compressly keeps the project as it was at one commit, and puts what changed after it:
+
+```
+every request   [ house rules ][ the project at one commit ......... ][ what changed since ][ your question ]
+                 \_____________ the same every time: Savant remembers it _____________/ \__ new each time __/
+```
+
+We measured it on Fastify (913,579 tokens, 384 files), asking short questions while we edited it. Prices are list prices.
+
+| Step | Read from memory | Time | Cost |
+|---|---|---|---|
+| First question | 0% | 29 s | $0.086 |
+| Second question | 99.9% | 11 s | $0.009 |
+| One line edited | 99.9% | 15 s | $0.009 |
+| Six files edited | 99.8% | 15 s | $0.009 |
+| Edits committed | 99.9% | 58 s | $0.010 |
+| After 10 minutes idle | 99.9% | 14 s | $0.009 |
+| After 30 minutes idle | 99.9% | 17 s | $0.009 |
+| After 55 minutes idle | 99.9% | 30 s | $0.009 |
+
+A new base replaces the old one when more than 5% of the project changed, when the house rules changed, or when nobody asked for an hour. We didn't test a longer silence than 55 minutes, so the hour is a limit we chose, not one we measured. The times depend on how busy Savant is: the first answer in the demo took 4 minutes 18 seconds because other runs were using it.
 
 ## How an answer is checked
 Every claim has to quote the line it comes from. Compressly looks each quote up in your files and finds the line number itself, so a made-up quote never gets one. With SubQ connected, a second and much smaller model, Snap, then reads each claim next to its quotes. If the quotes don't prove it alone, the answer says so. We tried that on 30 claims from two real answers: Snap backed 28 of them, and none of the same claims when we gave it the wrong quotes.

@@ -32,6 +32,44 @@ The agent is Mistral Vibe with DeepSeek Flash, at the same settings both times. 
 - A run where the agent looked up the real change online doesn't count, and is run again.
 - We report the tokens the agent read and wrote, its steps, the time and the price, with any helpers it starts counted in. Compressly's own tokens and price are added to its side.
 
+## Results
+**Compressly did not help the agent on these tasks.** Both ways solved 5 of 10 runs. With Compressly the agent was much slower and used more tokens.
+
+| Task | Solved without | Solved with | Minutes without | Minutes with |
+|---|---|---|---|---|
+| `6c14896e` Mark HEAD routes | 2 of 2 | 2 of 2 | 3 and 3 | 12 and 40 |
+| `5d4c2335` Close things that clean up | 1 of 2 | 1 of 2 | 7 and 8 | 40 and 40 |
+| `89ec1068` Move the `ajv` option | 1 of 2 | 1 of 2 | 7 and 8 | 22 and 40 |
+| `60a02dc6` Move the `serializerOpts` option | 1 of 2 | 1 of 2 | 5 and 5 | 37 and 40 |
+| `eb087582` One place for log lines | 0 of 2 | 0 of 2 | 7 and 12 | 40 and 22 |
+| **All** | **5 of 10** | **5 of 10** | **median 7** | **median 40** |
+
+| | Without | With |
+|---|---|---|
+| Runs stopped by the 40-minute limit | 0 | 6 (3 of them still solved) |
+| Agent tokens read per run, mean | 9.5M | 12.4M |
+| Agent steps per run, mean | 102 | 126 |
+| All the changed documents updated | 9 of 10 runs | 10 of 10 runs |
+| Compressly, all 10 runs | none | 261M tokens read, $5.02 at list price |
+
+Every run is in [`results`](results), and [`results/summary.md`](results/summary.md) lists them one by one.
+
+**Why it didn't help.** The tasks say what to change, and the agent's own tools (search, open, edit, run the tests) find the files fast. When it asked Compressly, an answer took minutes. In 7 of the 10 runs the agent asked for the "every part" mode and made 30 to 50 requests, and in the other 3 it asked once or twice. It then spent most of its 40 minutes waiting and asking again. The three runs that asked once or twice were the three fastest runs with Compressly (12, 22 and 22 minutes).
+
+**One task can't be solved from its description.** In `eb087582` the team's type test requires one parameter of a new method to be the exact words `'header_overflow'`. The description doesn't say that. The agent's work passed 154 unit tests and 15 of the 16 type files. No run, with or without Compressly, solved it.
+
+**What this doesn't show.**
+- One agent and one model (DeepSeek Flash), two runs for each task and way. The agent itself varies: the same task was solved in one run and not in the next.
+- These tasks name what to change. Compressly is built for questions where you don't know where to look, such as "where do the documents and the code disagree?". This test doesn't measure that.
+- We didn't measure time to compaction, and the agent's own cost isn't in dollars, because Vibe reports $0 for this model. Tokens are the comparison.
+
+## What went wrong, and what is missing
+- **The grader was wrong at first.** A commit-message hook on the computer rejected the starting commit, so in most runs the test folder had no history, every file looked new, and the count of changed documents showed full marks. If the agent committed its own work, the saved diff was empty. Whether a run was solved comes from the tests and was never affected. We fixed the grader and recounted every run's documents and diff from its saved data (`summary.js`), so the numbers above are the recounted ones. The agent's runs themselves were unchanged, apart from the baseline commit that exists in the last few.
+- **Runs stopped by a limit on our side.** The first batch of runs with Compressly was cut off by a 2-hour limit on our computer's background task. Two runs of `5d4c2335` were stopped partway and the two of `6c14896e` never started. We ran those four again from the start. The stopped runs' files are in `results` with `killed` in their names.
+- **Runs lost overnight.** An earlier set of runs was lost when the computer slept and its temporary folder was cleared. Every run above was done again today, so none of the lost ones are mixed in.
+- **The 40-minute limit.** Six runs with Compressly hit it. They are graded on what the agent had done at that moment, and three were solved anyway.
+- **Not every run used the same copy of the runner.** The grader fix was merged while the batches were running, so later tasks used the fixed one. Whether a run was solved doesn't depend on the part that changed.
+
 ## Run it
 ```
 node bench/agent/run.js with|without <task> --fastify <full clone of Fastify> --out <folder>

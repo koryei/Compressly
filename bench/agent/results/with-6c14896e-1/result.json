@@ -1,0 +1,34 @@
+{
+  "way": "with",
+  "task": "6c14896e",
+  "solved": true,
+  "pass": 10,
+  "fail": 0,
+  "types": true,
+  "docsChanged": 1,
+  "docsExpected": 1,
+  "seconds": 745,
+  "outcome": "finished",
+  "agent": {
+    "read": 5021744,
+    "cached": 4952704,
+    "wrote": 43597,
+    "steps": 71,
+    "helpers": 0
+  },
+  "compressly": {
+    "requests": 2,
+    "questions": [
+      "We plan to add a boolean flag `isGeneratedHeadRoute` to the route options object passed to `onRoute` hooks, true only for HEAD routes automatically generated from GET routes (including the prefixed trailing-slash alias), and false for explicit HEAD routes and combined GET/HEAD declarations. Every place in this repository that this change touches (source, types, docs, tests, benchmark/other consumers), and what it could break (including behavioural contracts, existing consumers reading route options, and type declarations).",
+      "We implemented `isGeneratedHeadRoute` on the route options passed to `onRoute` hooks. Changes made: in lib/route.js, prepareRoute and route now take an internal `isGeneratedHeadRoute` parameter, addNewRoute assigns `opts.isGeneratedHeadRoute = isGeneratedHeadRoute === true` just before the onRoute hooks run (per alias registration), and the HEAD mirror call passes `isGeneratedHeadRoute: true`. types/hooks.d.ts adds `isGeneratedHeadRoute: boolean` to the onRoute opts intersection; test/types/hooks.tst.ts asserts it; docs/Reference/Hooks.md and docs/Reference/Routes.md document it; test/route.6.test.js asserts true for generated HEAD routes (including /v1 and /v1/ aliases), false for explicit HEAD, combined GET/HEAD, GET routes, and that a user supplied option is ignored. Lint, unit tests, and tstyche pass. What did we miss anywhere in this repository - other files, other surfaces such as request.routeOptions or reply.routeOptions, docs, types, tests, examples, migration notes - and what could still break?"
+    ],
+    "changedFiles": [
+      0,
+      6
+    ],
+    "read": 1666879,
+    "cached": 830336,
+    "wrote": 36021,
+    "dollars": 0.10996816
+  }
+}

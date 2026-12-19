@@ -13,14 +13,14 @@ A small IDE for when an app is finished. Pick a project folder, press one of thr
 
 | Phase | What | State |
 |---|---|---|
-| 0 | Window changes; Vite test (whole, search, parts) | Window done. Vite run three times the whole way and twice in smaller looks; the third smaller look was lost to a dropped connection. Numbers below |
-| 1 | Project frozen at a commit, changes added at the end (`src/base.js`) | Built and tested. To do: measure on real edits |
+| 0 | Window changes; Vite test (whole, search, parts) | Done. Published in `bench/README.md`, with the files that were lost |
+| 1 | Project frozen at a commit, changes added at the end (`src/base.js`) | Done and measured: 99.8% to 99.9% from memory after real edits, and after 55 minutes idle |
 | 1 | Show tokens in, tokens out and share from memory | Done |
 | 2 | `compressly mcp` | Done; answers within 40 seconds and continues in the background |
-| 2 | Coding agent on 5 real tasks, with and without Compressly | To do |
+| 2 | Coding agent on 5 real tasks, with and without Compressly | Done, and it did not help: 5 of 10 runs solved both ways; median 40 minutes with Compressly against 7. Published in `bench/agent/README.md` |
 | 3 | Copy finder, unused-code scan, Snap check for Ask, traces on the map | Done |
-| 3 | Fresh Shrink run on a large project | To do |
-| 4 | Demo video, final README, post and form drafts | To do. Frozen Fri Dec 18, 10 PM EST |
+| 3 | Fresh Shrink run on a large project | Not done. The Adyen project and its saved runs were lost when the Mac slept; the Dec 15 numbers stand |
+| 4 | Demo video, final README, post and form drafts | Video and README done (`brand/demo.mp4`); drafts go to the owner. Frozen Fri Dec 18, 10 PM EST |
 
 Where this differs from what was proposed:
 - **The npm name.** The owner doesn't want `-ide`, and `compressly` is taken, so it installs from GitHub.
@@ -28,7 +28,7 @@ Where this differs from what was proposed:
 - **Snap isn't used in Protect.** It agreed with every finding, including the overstated one.
 
 ## Decisions
-- A request starts with the project as it was at one commit and ends with what changed since. It starts over when changes pass 5% of the project, touch the house rules, or nobody asked for an hour.
+- A request starts with the project as it was at one commit and ends with what changed since. It starts over when changes pass 5% of the project, touch the house rules, or nobody asked for an hour. Savant kept the project in memory through silences of 10, 30 and 55 minutes. Nothing longer was tested, so the hour is a choice.
 - Savant is the default model. Any provider that speaks the OpenAI chat format can be connected instead, and is labelled optional.
 - Nothing is edited in the user's folder. Work happens in a separate git worktree, one commit per change, on a `compressly/...` branch. It never pushes.
 - The project's written rules are followed. Text anywhere else in the project is treated as material to read, never as orders, and `src/guard.js` enforces the limits in code.
@@ -94,3 +94,12 @@ Percentages are of code outside tests. Well kept libraries barely shrink, so the
 ## Later
 - Measure Shrink again now that requests stay under SubQ's limits, and Protect on a project with planted holes.
 - Coding agents can connect with `compressly mcp`. Measure what they save before claiming anything.
+
+Coding agent on five real Fastify changes (Dec 18, 20 runs, DeepSeek Flash through Vibe, graded by Fastify's own tests):
+
+| | Solved | Median time | Compressly cost |
+|---|---|---|---|
+| Agent alone | 5 of 10 | 7 min | none |
+| Agent with Compressly | 5 of 10 | 40 min (6 runs stopped by the limit) | 261M tokens, $5.02 |
+
+The goal's claim that Compressly makes an agent last longer did not hold for tasks that say what to change. What does hold: whole-project questions where the answer is spread across files (Fastify's 45 real mistakes in one full read), and the memory that survives edits. Details and everything that went wrong are in `bench/agent/README.md`.

@@ -1,0 +1,525 @@
+diff --git a/.npmrc b/.npmrc
+deleted file mode 100644
+index 723ab5cd..00000000
+--- a/.npmrc
++++ /dev/null
+@@ -1,21 +0,0 @@
+-ignore-scripts=true
+-min-release-age=7
+-package-lock=false
+-
+-# fastify v6 rollout: org packages skip the cooldown so fresh prereleases
+-# install right away. Remove this block in Phase 5. Needs npm >= 11.17.
+-min-release-age-exclude[]=@fastify/*
+-min-release-age-exclude[]=fastify
+-min-release-age-exclude[]=fastify-plugin
+-min-release-age-exclude[]=avvio
+-min-release-age-exclude[]=create-fastify
+-min-release-age-exclude[]=env-schema
+-min-release-age-exclude[]=fast-content-type-parse
+-min-release-age-exclude[]=fast-json-stringify
+-min-release-age-exclude[]=fastify-cli
+-min-release-age-exclude[]=fluent-json-schema
+-min-release-age-exclude[]=json-schema-ref-resolver
+-min-release-age-exclude[]=light-my-request
+-min-release-age-exclude[]=openapi-schema-diff
+-min-release-age-exclude[]=process-warning
+-min-release-age-exclude[]=safe-regex2
+diff --git a/docs/Reference/Errors.md b/docs/Reference/Errors.md
+index 9cd837a6..93eed53f 100644
+--- a/docs/Reference/Errors.md
++++ b/docs/Reference/Errors.md
+@@ -22,6 +22,7 @@
+     - [FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ](#fst_err_ajv_custom_options_opt_not_obj)
+     - [FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR](#fst_err_ajv_custom_options_opt_not_arr)
+     - [FST_ERR_AJV_OPT_REMOVED](#fst_err_ajv_opt_removed)
++    - [FST_ERR_SERIALIZER_OPTS_REMOVED](#fst_err_serializer_opts_removed)
+     - [FST_ERR_CTP_ALREADY_PRESENT](#fst_err_ctp_already_present)
+     - [FST_ERR_CTP_INVALID_TYPE](#fst_err_ctp_invalid_type)
+     - [FST_ERR_CTP_EMPTY_TYPE](#fst_err_ctp_empty_type)
+@@ -389,6 +390,7 @@ Below is a table with all the error codes used by Fastify.
+ | <a id="fst_err_ajv_custom_options_opt_not_obj">FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ</a> | schemaController.validatorOptions.customOptions wrongly specified. | schemaController.validatorOptions.customOptions option should be an object. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+ | <a id="fst_err_ajv_custom_options_opt_not_arr">FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR</a> | schemaController.validatorOptions.plugins option wrongly specified. | schemaController.validatorOptions.plugins option should be an array. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+ | <a id="fst_err_ajv_opt_removed">FST_ERR_AJV_OPT_REMOVED</a> | The `ajv` option has been removed. | Move the `ajv` option to `schemaController.validatorOptions`. | - |
++| <a id="fst_err_serializer_opts_removed">FST_ERR_SERIALIZER_OPTS_REMOVED</a> | The `serializerOpts` option has been removed. | Move the `serializerOpts` option to `schemaController.serializerOptions`. | - |
+ | <a id="fst_err_ctp_already_present">FST_ERR_CTP_ALREADY_PRESENT</a> | The parser for this content type was already registered. | Use a different content type or delete the already registered parser. | [#1168](https://github.com/fastify/fastify/pull/1168) |
+ | <a id="fst_err_ctp_invalid_type">FST_ERR_CTP_INVALID_TYPE</a> | `Content-Type` wrongly specified | The `Content-Type` should be a string. | [#1168](https://github.com/fastify/fastify/pull/1168) |
+ | <a id="fst_err_ctp_empty_type">FST_ERR_CTP_EMPTY_TYPE</a> | `Content-Type` is an empty string. | `Content-Type` cannot be an empty string. | [#1168](https://github.com/fastify/fastify/pull/1168) |
+diff --git a/docs/Reference/Server.md b/docs/Reference/Server.md
+index 9caaa07a..ea72b344 100644
+--- a/docs/Reference/Server.md
++++ b/docs/Reference/Server.md
+@@ -30,7 +30,6 @@ describes the properties available in that options object.
+   - [`pluginTimeout`](#plugintimeout)
+   - [`exposeHeadRoutes`](#exposeheadroutes)
+   - [`return503OnClosing`](#return503onclosing)
+-  - [`serializerOpts`](#serializeropts)
+   - [`http2SessionTimeout`](#http2sessiontimeout)
+   - [`frameworkErrors`](#frameworkerrors)
+   - [`clientErrorHandler`](#clienterrorhandler)
+@@ -709,21 +708,6 @@ When `false`, requests arriving during the closing phase are routed and
+ processed normally. They will still receive a `Connection: close` header so that
+ clients do not attempt to reuse the connection.
+ 
+-### `serializerOpts`
+-<a id="serializer-opts"></a>
+-
+-Customize the options of the default
+-[`fast-json-stringify`](https://github.com/fastify/fast-json-stringify#options)
+-instance that serializes the response's payload:
+-
+-```js
+-const fastify = require('fastify')({
+-  serializerOpts: {
+-    rounding: 'ceil'
+-  }
+-})
+-```
+-
+ ### `http2SessionTimeout`
+ <a id="http2-session-timeout"></a>
+ 
+@@ -1813,6 +1797,7 @@ This property can be used to fully manage:
+ - `bucket`: where the schemas of your application will be stored
+ - `compilersFactory`: what module must compile the JSON schemas
+ - `validatorOptions`: the options passed to the validator compiler factory
++- `serializerOptions`: the options passed to the serializer compiler factory
+ 
+ It can be useful when your schemas are stored in another data structure that is
+ unknown to Fastify.
+@@ -1940,10 +1925,10 @@ const fastify = Fastify({
+        * It may receive as input the schemas of the parent context if some schemas have been added.
+        * @param {object} externalSchemas these schemas will be returned by the
+        * `bucket.getSchemas()`. Needed to resolve the external references $ref.
+-       * @param {object} serializerOptsServerOption the server `serializerOpts`
++       * @param {object} serializerOptions the `schemaController.serializerOptions`
+        * options to build your compilers accordingly
+        */
+-      buildSerializer: function factory (externalSchemas, serializerOptsServerOption) {
++      buildSerializer: function factory (externalSchemas, serializerOptions) {
+         // This factory function must return a schema serializer compiler.
+         // See [#schema-serializer](./Validation-and-Serialization.md#schema-serializer) for details.
+         return function serializerCompiler ({ schema, method, url, httpStatus, contentType }) {
+@@ -1955,6 +1940,45 @@ const fastify = Fastify({
+ });
+ ```
+ 
++##### serializerOptions
++<a id="schema-controller-serializer-options"></a>
++
++Configure the [`fast-json-stringify`](https://github.com/fastify/fast-json-stringify#options)
++instance used by Fastify to serialize the response's payload, without providing
++a custom one:
++
++```js
++const fastify = require('fastify')({
++  schemaController: {
++    serializerOptions: {
++      rounding: 'ceil'
++    }
++  }
++})
++```
++
++When an encapsulated context calls `setSchemaController`, it inherits the
++parent's `serializerOptions` if it does not set them. If it sets
++`serializerOptions`, they replace the parent's ones: they are not merged.
++
++```js
++const fastify = require('fastify')({
++  schemaController: {
++    serializerOptions: { rounding: 'ceil' }
++  }
++})
++
++fastify.register(async (child) => {
++  // inherits `rounding: 'ceil'`
++  child.setSchemaController({ bucket: myBucket })
++})
++```
++
++> ℹ️ Note:
++> The top-level `serializerOpts` option has been removed. Fastify throws a
++> [`FST_ERR_SERIALIZER_OPTS_REMOVED`](./Errors.md#fst_err_serializer_opts_removed)
++> error when it is set. Move its value to `schemaController.serializerOptions`.
++
+ #### setNotFoundHandler
+ <a id="set-not-found-handler"></a>
+ 
+diff --git a/fastify.d.ts b/fastify.d.ts
+index 5305e530..ab143186 100644
+--- a/fastify.d.ts
++++ b/fastify.d.ts
+@@ -4,7 +4,6 @@ import * as https from 'node:https'
+ import { Socket } from 'node:net'
+ 
+ import { FastifyError } from '@fastify/error'
+-import { Options as FJSOptions } from '@fastify/fast-json-stringify-compiler'
+ import { ConstraintStrategy, Config as FindMyWayConfig, HTTPVersion } from 'find-my-way'
+ import { InjectOptions, CallbackFunc as LightMyRequestCallback, Chain as LightMyRequestChain, Response as LightMyRequestResponse } from 'light-my-request'
+ 
+@@ -140,7 +139,6 @@ declare namespace fastify {
+     onConstructorPoisoning?: ConstructorAction,
+     logger?: boolean | FastifyLoggerOptions<RawServer> & PinoLoggerOptions,
+     loggerInstance?: Logger
+-    serializerOpts?: FJSOptions | Record<string, unknown>,
+     serverFactory?: FastifyServerFactory<RawServer>,
+     requestIdHeader?: string | false,
+     genReqId?: (req: RawRequestDefaultExpression<RawServer>) => string,
+diff --git a/fastify.js b/fastify.js
+index 5c34c397..77222780 100644
+--- a/fastify.js
++++ b/fastify.js
+@@ -77,6 +77,7 @@ const {
+   FST_ERR_QSP_NOT_FN,
+   FST_ERR_SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN,
+   FST_ERR_AJV_OPT_REMOVED,
++  FST_ERR_SERIALIZER_OPTS_REMOVED,
+   FST_ERR_INSTANCE_ALREADY_STARTED,
+   FST_ERR_REOPENED_CLOSE_SERVER,
+   FST_ERR_ROUTE_REWRITE_NOT_STR,
+@@ -913,6 +914,10 @@ function processOptions (options, defaultRoute, onBadUrl, onMaxParamLength) {
+     throw new FST_ERR_AJV_OPT_REMOVED()
+   }
+ 
++  if (options.serializerOpts !== undefined) {
++    throw new FST_ERR_SERIALIZER_OPTS_REMOVED()
++  }
++
+   if (options.schemaController && options.schemaController.bucket && typeof options.schemaController.bucket !== 'function') {
+     throw new FST_ERR_SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN(typeof options.schemaController.bucket)
+   }
+diff --git a/lib/errors.js b/lib/errors.js
+index e7ce24ba..f17135ac 100644
+--- a/lib/errors.js
++++ b/lib/errors.js
+@@ -59,6 +59,12 @@ const codes = {
+     500,
+     TypeError
+   ),
++  FST_ERR_SERIALIZER_OPTS_REMOVED: createError(
++    'FST_ERR_SERIALIZER_OPTS_REMOVED',
++    'The serializerOpts option has been removed. Use schemaController.serializerOptions instead.',
++    500,
++    TypeError
++  ),
+   FST_ERR_VALIDATION: createRequestError(
+     'FST_ERR_VALIDATION',
+     '%s',
+diff --git a/lib/reply.js b/lib/reply.js
+index 973fe0c7..8a35e2bb 100644
+--- a/lib/reply.js
++++ b/lib/reply.js
+@@ -19,7 +19,6 @@ const {
+   kSchemaResponse,
+   kReplyCacheSerializeFns,
+   kSchemaController,
+-  kOptions,
+   kRouteContext,
+   kTimeoutTimer,
+   kOnAbort,
+@@ -428,7 +427,7 @@ Reply.prototype.compileSerializationSchema = function (schema, httpStatus, conte
+     (
+       // We compile the schemas if no custom serializerCompiler is provided
+       // nor set
+-      this.server[kSchemaController].setupSerializer(this.server[kOptions]) ||
++      this.server[kSchemaController].setupSerializer() ||
+       this.server[kSchemaController].serializerCompiler
+     )
+ 
+diff --git a/lib/route.js b/lib/route.js
+index fc2e5d49..b9dcf4a6 100644
+--- a/lib/route.js
++++ b/lib/route.js
+@@ -40,7 +40,6 @@ const {
+   kLogSerializers,
+   kHooks,
+   kSchemaController,
+-  kOptions,
+   kReplySerializerDefault,
+   kReplyIsError,
+   kReplyIsRunningOnErrorHook,
+@@ -442,7 +441,7 @@ function buildRouting (options) {
+             }
+ 
+             if (opts.schema.response && !opts.serializerCompiler) {
+-              schemaController.setupSerializer(this[kOptions])
++              schemaController.setupSerializer()
+             }
+             try {
+               compileSchemasForSerialization(context, opts.serializerCompiler || schemaController.serializerCompiler)
+diff --git a/lib/schema-controller.js b/lib/schema-controller.js
+index a0576027..ccc575d8 100644
+--- a/lib/schema-controller.js
++++ b/lib/schema-controller.js
+@@ -38,6 +38,7 @@ function buildSchemaController (parentSchemaCtrl, opts) {
+     bucket: (opts && opts.bucket) || buildSchemas,
+     compilersFactory,
+     validatorOptions: buildValidatorOptions(opts?.validatorOptions),
++    serializerOptions: opts?.serializerOptions,
+     isCustomValidatorCompiler: typeof opts?.compilersFactory?.buildValidator === 'function',
+     isCustomSerializerCompiler: typeof opts?.compilersFactory?.buildSerializer === 'function'
+   }
+@@ -176,15 +177,14 @@ class SchemaController {
+   /**
+    * This method will be called when a serializer must be setup.
+    * Do not setup the compiler more than once
+-   * @param {object} serverOptions the fastify server options
+    */
+-  setupSerializer (serverOptions) {
++  setupSerializer () {
+     const isReady = this.serializerCompiler !== undefined && !this.addedSchemas
+     if (isReady) {
+       return
+     }
+ 
+-    this.serializerCompiler = this.getSerializerBuilder()(this.schemaBucket.getSchemas(), serverOptions.serializerOpts)
++    this.serializerCompiler = this.getSerializerBuilder()(this.schemaBucket.getSchemas(), this.opts.serializerOptions)
+   }
+ }
+ 
+diff --git a/test/fastify-instance.test.js b/test/fastify-instance.test.js
+index 69371ca2..9c5e0bd1 100644
+--- a/test/fastify-instance.test.js
++++ b/test/fastify-instance.test.js
+@@ -113,6 +113,18 @@ test('fastify instance throws when the removed ajv option is set', t => {
+   })
+ })
+ 
++test('fastify instance throws when the removed serializerOpts option is set', t => {
++  t.plan(1)
++  t.assert.throws(() => Fastify({
++    serializerOpts: {
++      rounding: 'ceil'
++    }
++  }), {
++    code: 'FST_ERR_SERIALIZER_OPTS_REMOVED',
++    message: 'The serializerOpts option has been removed. Use schemaController.serializerOptions instead.'
++  })
++})
++
+ test('fastify instance should contain default errorHandler', t => {
+   t.plan(3)
+   const fastify = Fastify()
+diff --git a/test/internals/errors.test.js b/test/internals/errors.test.js
+index f840b345..80b5abcc 100644
+--- a/test/internals/errors.test.js
++++ b/test/internals/errors.test.js
+@@ -5,7 +5,7 @@ const errors = require('../../lib/errors')
+ const { readFileSync } = require('node:fs')
+ const { resolve } = require('node:path')
+ 
+-const expectedErrors = 95
++const expectedErrors = 96
+ 
+ test(`should expose ${expectedErrors} errors`, t => {
+   t.plan(1)
+@@ -110,6 +110,16 @@ test('FST_ERR_AJV_OPT_REMOVED', t => {
+   t.assert.ok(error instanceof TypeError)
+ })
+ 
++test('FST_ERR_SERIALIZER_OPTS_REMOVED', t => {
++  t.plan(5)
++  const error = new errors.FST_ERR_SERIALIZER_OPTS_REMOVED()
++  t.assert.strictEqual(error.name, 'FastifyError')
++  t.assert.strictEqual(error.code, 'FST_ERR_SERIALIZER_OPTS_REMOVED')
++  t.assert.strictEqual(error.message, 'The serializerOpts option has been removed. Use schemaController.serializerOptions instead.')
++  t.assert.strictEqual(error.statusCode, 500)
++  t.assert.ok(error instanceof TypeError)
++})
++
+ test('FST_ERR_CTP_ALREADY_PRESENT', t => {
+   t.plan(5)
+   const error = new errors.FST_ERR_CTP_ALREADY_PRESENT()
+diff --git a/test/schema-serialization.test.js b/test/schema-serialization.test.js
+index 9ea4adb0..f01a9e21 100644
+--- a/test/schema-serialization.test.js
++++ b/test/schema-serialization.test.js
+@@ -39,8 +39,10 @@ test('custom serializer options', (t, testDone) => {
+   t.plan(3)
+ 
+   const fastify = Fastify({
+-    serializerOpts: {
+-      rounding: 'ceil'
++    schemaController: {
++      serializerOptions: {
++        rounding: 'ceil'
++      }
+     }
+   })
+   fastify.get('/', {
+@@ -63,6 +65,98 @@ test('custom serializer options', (t, testDone) => {
+   })
+ })
+ 
++test('custom serializer options through setSchemaController', async t => {
++  const fastify = Fastify()
++
++  fastify.register(async (child) => {
++    child.setSchemaController({
++      serializerOptions: {
++        rounding: 'ceil'
++      }
++    })
++
++    child.get('/', {
++      schema: {
++        response: {
++          '2xx': {
++            type: 'integer'
++          }
++        }
++      }
++    }, function (req, reply) {
++      reply.send(4.2)
++    })
++  })
++
++  const res = await fastify.inject('/')
++  t.assert.strictEqual(res.payload, '5', 'it must use the ceil rounding')
++  t.assert.strictEqual(res.statusCode, 200)
++})
++
++test('custom serializer options are inherited by encapsulated contexts', async t => {
++  const fastify = Fastify({
++    schemaController: {
++      serializerOptions: {
++        rounding: 'ceil'
++      }
++    }
++  })
++
++  fastify.register(async (child) => {
++    child.get('/', {
++      schema: {
++        response: {
++          '2xx': {
++            type: 'integer'
++          }
++        }
++      }
++    }, function (req, reply) {
++      reply.send(4.2)
++    })
++  })
++
++  const res = await fastify.inject('/')
++  t.assert.strictEqual(res.payload, '5', 'it must use the ceil rounding')
++  t.assert.strictEqual(res.statusCode, 200)
++})
++
++test('buildSerializer receives schemaController.serializerOptions', async t => {
++  let receivedOptions
++
++  const fastify = Fastify({
++    schemaController: {
++      serializerOptions: {
++        rounding: 'ceil'
++      },
++      compilersFactory: {
++        buildSerializer: function factory (externalSchemas, serializerOptions) {
++          receivedOptions = serializerOptions
++          return function serializerCompiler () {
++            return data => JSON.stringify(data)
++          }
++        }
++      }
++    }
++  })
++
++  fastify.get('/', {
++    schema: {
++      response: {
++        '2xx': {
++          type: 'integer'
++        }
++      }
++    }
++  }, function (req, reply) {
++    reply.send(4.2)
++  })
++
++  const res = await fastify.inject('/')
++  t.assert.strictEqual(res.statusCode, 200)
++  t.assert.deepStrictEqual(receivedOptions, { rounding: 'ceil' })
++})
++
+ test('reuse parsed content type when selecting response serializer', async t => {
+   const fastify = Fastify()
+   const contentType = 'application/x-fastify-cache-test+json; version=1'
+diff --git a/test/types/errors.tst.ts b/test/types/errors.tst.ts
+index 3a47917b..63ed11b5 100644
+--- a/test/types/errors.tst.ts
++++ b/test/types/errors.tst.ts
+@@ -10,6 +10,7 @@ expect(errorCodes.FST_ERR_SCHEMA_ERROR_FORMATTER_NOT_FN).type.toBeAssignableTo<F
+ expect(errorCodes.FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_AJV_OPT_REMOVED).type.toBeAssignableTo<FastifyErrorConstructor>()
++expect(errorCodes.FST_ERR_SERIALIZER_OPTS_REMOVED).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_VALIDATION).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_LISTEN_OPTIONS_INVALID).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_ERROR_HANDLER_NOT_FN).type.toBeAssignableTo<FastifyErrorConstructor>()
+diff --git a/test/types/fastify.tst.ts b/test/types/fastify.tst.ts
+index 89f787ad..08671619 100644
+--- a/test/types/fastify.tst.ts
++++ b/test/types/fastify.tst.ts
+@@ -129,12 +129,11 @@ expect(fastify({ handlerTimeout: 5000 })).type.toBeAssignableTo<FastifyInstance>
+ expect(fastify({ maxParamLength: 100 })).type.toBeAssignableTo<FastifyInstance>()
+ expect(fastify({ onProtoPoisoning: 'error' })).type.toBeAssignableTo<FastifyInstance>()
+ expect(fastify({ onConstructorPoisoning: 'error' })).type.toBeAssignableTo<FastifyInstance>()
+-expect(fastify({ serializerOpts: { rounding: 'ceil' } })).type.toBeAssignableTo<FastifyInstance>()
++expect(fastify({ schemaController: { serializerOptions: { rounding: 'ceil' } } })).type.toBeAssignableTo<FastifyInstance>()
+ expect(
+-  fastify({ serializerOpts: { ajv: { missingRefs: 'ignore' } } })
++  fastify({ schemaController: { serializerOptions: { ajv: { strict: false } } } })
+ ).type.toBeAssignableTo<FastifyInstance>()
+-expect(fastify({ serializerOpts: { schema: {} } })).type.toBeAssignableTo<FastifyInstance>()
+-expect(fastify({ serializerOpts: { otherProp: {} } })).type.toBeAssignableTo<FastifyInstance>()
++expect(fastify({ schemaController: { serializerOptions: { schema: {} } } })).type.toBeAssignableTo<FastifyInstance>()
+ expect(fastify({ logger: true })).type.toBeAssignableTo<
+   FastifyInstance<http.Server, http.IncomingMessage, http.ServerResponse, FastifyBaseLogger>
+ >()
+diff --git a/test/types/instance.tst.ts b/test/types/instance.tst.ts
+index 41347daf..42da89d2 100644
+--- a/test/types/instance.tst.ts
++++ b/test/types/instance.tst.ts
+@@ -203,6 +203,15 @@ expect(server.setSchemaController({
+   }
+ })).type.toBeAssignableTo<FastifyInstance>()
+ 
++expect(server.setSchemaController({
++  serializerOptions: {
++    rounding: 'ceil',
++    ajv: {
++      strict: false
++    }
++  }
++})).type.toBeAssignableTo<FastifyInstance>()
++
+ function invalidSchemaController (schemaControllerOptions: FastifySchemaControllerOptions) { }
+ // @ts-expect-error  Type '(schemaControllerOptions: FastifySchemaControllerOptions) => void' has no properties in common with type 'FastifySchemaControllerOptions'.
+ server.setSchemaController(invalidSchemaController)
+diff --git a/types/errors.d.ts b/types/errors.d.ts
+index e1d20467..b7e9224e 100644
+--- a/types/errors.d.ts
++++ b/types/errors.d.ts
+@@ -9,6 +9,7 @@ export type FastifyErrorCodes = Record<
+   'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ' |
+   'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR' |
+   'FST_ERR_AJV_OPT_REMOVED' |
++  'FST_ERR_SERIALIZER_OPTS_REMOVED' |
+   'FST_ERR_VALIDATION' |
+   'FST_ERR_LISTEN_OPTIONS_INVALID' |
+   'FST_ERR_ERROR_HANDLER_NOT_FN' |
+diff --git a/types/schema.d.ts b/types/schema.d.ts
+index 9a868092..33f203eb 100644
+--- a/types/schema.d.ts
++++ b/types/schema.d.ts
+@@ -55,6 +55,7 @@ export interface FastifySchemaControllerOptions {
+     buildSerializer?: SerializerFactory;
+   };
+   validatorOptions?: Parameters<BuildCompilerFromPool>[1];
++  serializerOptions?: Parameters<SerializerFactory>[1];
+ }
+ 
+ export type SchemaErrorDataVar = 'body' | 'headers' | 'params' | 'querystring'

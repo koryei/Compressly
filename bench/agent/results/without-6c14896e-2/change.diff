@@ -1,0 +1,270 @@
+diff --git a/.npmrc b/.npmrc
+deleted file mode 100644
+index a08e3438..00000000
+--- a/.npmrc
++++ /dev/null
+@@ -1,6 +0,0 @@
+-ignore-scripts=true
+-min-release-age=7
+-package-lock=false
+-# find-my-way@9.10.0 was published on 2026-10-10. Remove this exclusion
+-# after 2026-10-17, once it is older than min-release-age.
+-min-release-age-exclude[]=find-my-way
+diff --git a/docs/Reference/Hooks.md b/docs/Reference/Hooks.md
+index 35be49cc..61605cbc 100644
+--- a/docs/Reference/Hooks.md
++++ b/docs/Reference/Hooks.md
+@@ -586,9 +586,19 @@ fastify.addHook('onRoute', (routeOptions) => {
+   routeOptions.logLevel
+   routeOptions.logSerializers
+   routeOptions.prefix
++  routeOptions.isGeneratedHeadRoute // true for the HEAD routes generated from GET ones
+ })
+ ```
+ 
++`isGeneratedHeadRoute` is always present and reports the origin of the route. It
++is `true` only for the `HEAD` routes that Fastify generates automatically from a
++`GET` route, either through the [`exposeHeadRoute`](./Routes.md#routes-options)
++route option or the [`exposeHeadRoutes`](./Server.md#exposeHeadRoutes) instance
++option. The aliases created for a prefixed `/` route are included. The flag is
++`false` for explicitly declared `HEAD` routes and for routes declared with an
++array of methods such as `['GET', 'HEAD']`. Use it instead of inferring the
++origin of a route from its URL, prefix and constraints.
++
+ If you are authoring a plugin and you need to customize application routes, like
+ modifying the options or adding new route hooks, this is the right place.
+ 
+diff --git a/docs/Reference/Routes.md b/docs/Reference/Routes.md
+index 917e6b64..4098e7be 100644
+--- a/docs/Reference/Routes.md
++++ b/docs/Reference/Routes.md
+@@ -52,7 +52,9 @@ fastify.route(options)
+ * `exposeHeadRoute`: creates a sibling `HEAD` route for any `GET` routes.
+   Defaults to the value of [`exposeHeadRoutes`](./Server.md#exposeHeadRoutes)
+   instance option. If you want a custom `HEAD` handler without disabling this
+-  option, make sure to define it before the `GET` route.
++  option, make sure to define it before the `GET` route. The generated `HEAD`
++  route is reported with `isGeneratedHeadRoute: true` in the
++  [`onRoute`](./Hooks.md#onroute) hook.
+ * `attachValidation`: attach `validationError` to request, if there is a schema
+   validation error, instead of sending the error to the error handler. The
+   default [error format](https://ajv.js.org/api.html#error-objects) is the Ajv
+diff --git a/docs/Reference/Server.md b/docs/Reference/Server.md
+index 3306027c..c4bb101b 100644
+--- a/docs/Reference/Server.md
++++ b/docs/Reference/Server.md
+@@ -659,7 +659,8 @@ const fastify = require('fastify')({
+ 
+ Automatically creates a sibling `HEAD` route for each `GET` route defined. If
+ you want a custom `HEAD` handler without disabling this option, make sure to
+-define it before the `GET` route.
++define it before the `GET` route. The generated `HEAD` routes are reported with
++`isGeneratedHeadRoute: true` in the [`onRoute`](./Hooks.md#onroute) hook.
+ 
+ ### `return503OnClosing`
+ <a id="factory-return-503-on-closing"></a>
+diff --git a/lib/route.js b/lib/route.js
+index 87ddc784..6bbdf562 100644
+--- a/lib/route.js
++++ b/lib/route.js
+@@ -140,7 +140,7 @@ function buildRouting (options) {
+   }
+ 
+   // Convert shorthand to extended route declaration
+-  function prepareRoute ({ method, url, options, handler, isFastify }) {
++  function prepareRoute ({ method, url, options, handler, isFastify, isGeneratedHeadRoute = false }) {
+     if (typeof url !== 'string') {
+       throw new FST_ERR_INVALID_URL(typeof url)
+     }
+@@ -167,7 +167,7 @@ function buildRouting (options) {
+       handler: handler || (options && options.handler)
+     })
+ 
+-    return route.call(this, { options, isFastify })
++    return route.call(this, { options, isFastify, isGeneratedHeadRoute })
+   }
+ 
+   function hasRoute ({ options }) {
+@@ -201,14 +201,18 @@ function buildRouting (options) {
+ 
+   /**
+    * Route management
+-   * @param {{ options: import('../fastify').RouteOptions, isFastify: boolean }}
++   * @param {{ options: import('../fastify').RouteOptions, isFastify: boolean, isGeneratedHeadRoute?: boolean }}
+    */
+-  function route ({ options, isFastify }) {
++  function route ({ options, isFastify, isGeneratedHeadRoute = false }) {
+     throwIfAlreadyStarted('Cannot add route!')
+ 
+     // Since we are mutating/assigning only top level props, it is fine to have a shallow copy using the spread operator
+     const opts = { ...options }
+ 
++    // Fastify computes this flag itself instead of reading it from the user
++    // options, so that the origin of a route cannot be forged by a plugin.
++    opts.isGeneratedHeadRoute = isGeneratedHeadRoute
++
+     const path = opts.url || opts.path || ''
+ 
+     if (!opts.handler) {
+@@ -454,7 +458,13 @@ function buildRouting (options) {
+ 
+       if (shouldExposeHead && isGetRoute && !isHeadRoute && !hasHEADHandler) {
+         const onSendHandlers = parseHeadOnSendHandlers(headOpts.onSend)
+-        prepareRoute.call(this, { method: 'HEAD', url: path, options: { ...headOpts, onSend: onSendHandlers }, isFastify: true })
++        prepareRoute.call(this, {
++          method: 'HEAD',
++          url: path,
++          options: { ...headOpts, onSend: onSendHandlers },
++          isFastify: true,
++          isGeneratedHeadRoute: true
++        })
+       }
+     }
+   }
+diff --git a/test/route.6.test.js b/test/route.6.test.js
+index 592c5868..4e5d8c27 100644
+--- a/test/route.6.test.js
++++ b/test/route.6.test.js
+@@ -297,3 +297,113 @@ test('no warning for exposeHeadRoute', async t => {
+ 
+   await fastify.ready()
+ })
++
++test('onRoute reports isGeneratedHeadRoute for generated and explicit routes', async t => {
++  t.plan(1)
++
++  const fastify = Fastify({ exposeHeadRoutes: true })
++  const routes = []
++
++  fastify.addHook('onRoute', (routeOptions) => {
++    routes.push({
++      method: routeOptions.method,
++      url: routeOptions.url,
++      isGeneratedHeadRoute: routeOptions.isGeneratedHeadRoute
++    })
++  })
++
++  const handler = (req, reply) => { reply.send('hello world') }
++
++  fastify.get('/coffee', handler)
++  fastify.head('/explicit-head', handler)
++  fastify.route({ method: ['GET', 'HEAD'], url: '/combined', handler })
++  // the flag is computed by Fastify, so a value coming from
++  // the route options must not be trusted
++  fastify.route({ method: 'GET', url: '/spoofed', isGeneratedHeadRoute: true, handler })
++
++  await fastify.ready()
++
++  t.assert.deepStrictEqual(routes, [
++    { method: 'GET', url: '/coffee', isGeneratedHeadRoute: false },
++    { method: 'HEAD', url: '/coffee', isGeneratedHeadRoute: true },
++    { method: 'HEAD', url: '/explicit-head', isGeneratedHeadRoute: false },
++    { method: ['GET', 'HEAD'], url: '/combined', isGeneratedHeadRoute: false },
++    { method: 'GET', url: '/spoofed', isGeneratedHeadRoute: false },
++    { method: 'HEAD', url: '/spoofed', isGeneratedHeadRoute: true }
++  ])
++})
++
++test('isGeneratedHeadRoute is true for the prefixed trailing slash aliases', async t => {
++  t.plan(1)
++
++  const fastify = Fastify({ exposeHeadRoutes: true })
++  const routes = []
++
++  fastify.addHook('onRoute', (routeOptions) => {
++    routes.push(`${routeOptions.method} ${routeOptions.url} ${routeOptions.isGeneratedHeadRoute}`)
++  })
++
++  fastify.register((instance, opts, next) => {
++    instance.get('/', (req, reply) => { reply.send('hello world') })
++    next()
++  }, { prefix: '/v1' })
++
++  await fastify.ready()
++
++  t.assert.deepStrictEqual(routes, [
++    'GET /v1 false',
++    'HEAD /v1 true',
++    'HEAD /v1/ true'
++  ])
++})
++
++test('isGeneratedHeadRoute is true when the HEAD route comes from the exposeHeadRoute option', async t => {
++  t.plan(1)
++
++  const fastify = Fastify({ exposeHeadRoutes: false })
++  const routes = []
++
++  fastify.addHook('onRoute', (routeOptions) => {
++    routes.push(`${routeOptions.method} ${routeOptions.url} ${routeOptions.isGeneratedHeadRoute}`)
++  })
++
++  fastify.route({
++    method: 'GET',
++    url: '/coffee',
++    exposeHeadRoute: true,
++    handler: (req, reply) => { reply.send('hello world') }
++  })
++
++  await fastify.ready()
++
++  t.assert.deepStrictEqual(routes, [
++    'GET /coffee false',
++    'HEAD /coffee true'
++  ])
++})
++
++test('isGeneratedHeadRoute is false when Fastify does not generate a HEAD route', async t => {
++  t.plan(1)
++
++  const fastify = Fastify({ exposeHeadRoutes: true })
++  const routes = []
++
++  fastify.addHook('onRoute', (routeOptions) => {
++    routes.push(`${routeOptions.method} ${routeOptions.url} ${routeOptions.isGeneratedHeadRoute}`)
++  })
++
++  const handler = (req, reply) => { reply.send('hello world') }
++
++  // an explicit HEAD route declared before the GET one is reused, so no HEAD route is generated
++  fastify.head('/with-custom-head', handler)
++  fastify.get('/with-custom-head', handler)
++  fastify.route({ method: 'GET', url: '/head-disabled', exposeHeadRoute: false, handler })
++
++  await fastify.ready()
++
++  t.assert.deepStrictEqual(routes, [
++    'HEAD /with-custom-head false',
++    'GET /with-custom-head false',
++    'GET /head-disabled false'
++  ])
++})
+diff --git a/test/types/hooks.tst.ts b/test/types/hooks.tst.ts
+index 35ea6e06..726d5481 100644
+--- a/test/types/hooks.tst.ts
++++ b/test/types/hooks.tst.ts
+@@ -127,7 +127,10 @@ server.addHook('onRequestAbort', function (request, done) {
+ 
+ server.addHook('onRoute', function (opts) {
+   expect(this).type.toBe<FastifyInstance>()
+-  expect(opts).type.toBe<RouteOptions & { routePath: string; path: string; prefix: string }>()
++  expect(opts).type.toBe<
++    RouteOptions & { routePath: string; path: string; prefix: string; isGeneratedHeadRoute: boolean }
++  >()
++  expect(opts.isGeneratedHeadRoute).type.toBe<boolean>()
+ })
+ 
+ server.addHook('onRegister', function (instance, opts) {
+diff --git a/types/hooks.d.ts b/types/hooks.d.ts
+index ce31ab8f..13774d5b 100644
+--- a/types/hooks.d.ts
++++ b/types/hooks.d.ts
+@@ -753,7 +753,7 @@ export interface onRouteHookHandler<
+   (
+     this: FastifyInstance<RawServer, RawRequest, RawReply, Logger, TypeProvider>,
+     opts: RouteOptions<RawServer, RawRequest, RawReply, RouteGeneric, ContextConfig, SchemaCompiler,
+-      TypeProvider> & { routePath: string; path: string; prefix: string }
++      TypeProvider> & { routePath: string; path: string; prefix: string; isGeneratedHeadRoute: boolean }
+   ): Promise<unknown> | void;
+ }
+ 

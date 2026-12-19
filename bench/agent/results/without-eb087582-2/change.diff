@@ -1,0 +1,1483 @@
+diff --git a/.npmrc b/.npmrc
+deleted file mode 100644
+index a08e3438..00000000
+--- a/.npmrc
++++ /dev/null
+@@ -1,6 +0,0 @@
+-ignore-scripts=true
+-min-release-age=7
+-package-lock=false
+-# find-my-way@9.10.0 was published on 2026-10-10. Remove this exclusion
+-# after 2026-10-17, once it is older than min-release-age.
+-min-release-age-exclude[]=find-my-way
+diff --git a/docs/Reference/Server.md b/docs/Reference/Server.md
+index 2d7f0f1a..804cff8d 100644
+--- a/docs/Reference/Server.md
++++ b/docs/Reference/Server.md
+@@ -434,6 +434,11 @@ class MyLogController extends LogController {
+       reply.log.info({ res: reply, responseTime: reply.elapsedTime, customField: 'value' }, 'request completed')
+     }
+   }
++
++  serverListening (logger, server, address, listenTextResolver) {
++    // Add structured data to the "Server listening at ..." line
++    logger.info({ address }, listenTextResolver(address))
++  }
+ }
+ 
+ const fastify = require('fastify')({
+@@ -442,23 +447,44 @@ const fastify = require('fastify')({
+ })
+ ```
+ 
++Every log line Fastify writes on its own goes through the controller, so
++overriding a method is the supported way to change or drop that line.
++
+ The error-related methods share a unified signature:
+ `(error, request, reply, metadata)`, where `metadata` carries any extra
+-per-method data (for example, the `statusCode` passed to `serializerError`).
+-`incomingRequest` and `routeNotFound` omit the `error` argument, since they fire
+-at lifecycle points where no error exists. `serviceUnavailable` is a further
+-exception, since no route — and therefore no `request`/`reply` — is formed.
++per-method data (for example, the `statusCode` passed to `serializerError` or
++the `trailerName` passed to `trailerError`). `incomingRequest`,
++`routeNotFound`, `streamHeadersAlreadySent`, `streamPayloadNotClosable` and
++`notFoundInNotFoundHandler` omit the `error` argument, since they fire at
++lifecycle points where no error exists. `serviceUnavailable`,
++`onListenHookError`, `clientError` and `serverListening` are further
++exceptions, since they run with no route — and therefore no
++`request`/`reply` — to log from.
+ 
+ | Method | Signature | Description |
+ |--------|-----------|-------------|
+-| `isLogDisabled` | `(request)` | Checks whether request logging is disabled for the given request. It impacts all other log methods. |
++| `isLogDisabled` | `(request)` | Checks whether request logging is disabled for the given request. It impacts the request lifecycle log methods only. |
+ | `incomingRequest` | `(request, reply, metadata)` | Logs an incoming request at `info` level. |
+ | `requestCompleted` | `(error, request, reply, metadata)` | Logs the outcome of a completed request. Uses `error` level when an error is present, `info` otherwise. |
+ | `defaultErrorLog` | `(error, request, reply, metadata)` | Logs an error handled by the default error handler. Uses `error` for 5xx, `info` for 4xx. |
++| `replyAlreadySent` | `(error, request, reply, metadata)` | Logs a warning when `reply.send()` is called on a reply that was already sent. |
++| `headersAlreadySent` | `(error, request, reply, metadata)` | Logs a warning when `writeHead` fails because the headers were already sent, which usually means the route forgot to `return reply`. |
++| `replyThenRejection` | `(error, request, reply, metadata)` | Logs a warning when a `reply.then` promise rejects and no reject callback was provided. |
++| `notFoundInNotFoundHandler` | `(request, reply, metadata)` | Logs a warning when `reply.callNotFound()` is called inside a 404 handler. |
+ | `streamError` | `(error, request, reply, metadata)` | Logs stream-level errors after headers have been sent. |
++| `streamHeadersAlreadySent` | `(request, reply, metadata)` | Logs a warning when a stream is sent after `res.writeHead` was called directly. |
++| `streamPayloadNotClosable` | `(request, reply, metadata)` | Logs a warning when a stream payload has no `destroy`, `close` or `abort` function. |
++| `trailerError` | `(error, request, reply, metadata)` | Logs a trailer error at `debug` level. The failing trailer is available as `metadata.trailerName`. |
++| `headStreamError` | `(error, request, reply, metadata)` | Logs an error raised while streaming the payload of a HEAD route. |
++| `promiseRejectedAfterSent` | `(error, request, reply, metadata)` | Logs an error when a route promise rejects after the reply was sent, so the error can no longer reach the client. |
+ | `routeNotFound` | `(request, reply, metadata)` | Logs a "route not found" message at `info` level. |
++| `fourOhFourFallback` | `(request, reply, metadata)` | Logs a warning when the router falls through to the default 404 handler, which is very likely a Fastify bug. The router is available as `metadata.router`. |
+ | `writeHeadError` | `(error, request, reply, metadata)` | Logs a warning when `writeHead` fails during error handling. |
+ | `serializerError` | `(error, request, reply, metadata)` | Logs an error when the serializer for a given status code fails. The triggering status code is available as `metadata.statusCode`. |
++| `onRequestAbortError` | `(error, request, reply, metadata)` | Logs an error thrown by an `onRequestAbort` hook. |
++| `onListenHookError` | `(logger, server, error)` | Logs an error thrown by an `onListen` hook. |
++| `clientError` | `(logger, server, error, label)` | Logs a malformed client request at `trace` level from the default `clientErrorHandler`. The label describes the error, for example `timeout`. |
++| `serverListening` | `(logger, server, address, listenTextResolver)` | Logs the address the server is listening on at `info` level. |
+ | `serviceUnavailable` | `(logger, server)` | Logs a 503 when the server is closing. Always emitted, not gated by `disableRequestLogging`. |
+ 
+ **Note:** When you override a method, you take full control of it — the
+@@ -466,6 +492,16 @@ default `disableRequestLogging` check is **not** automatically applied.
+ If you need conditional logging, call `this.isLogDisabled(request)` yourself
+ or override `isLogDisabled` as well.
+ 
++`replyAlreadySent`, `headersAlreadySent`, `replyThenRejection`,
++`notFoundInNotFoundHandler`, `streamHeadersAlreadySent`,
++`streamPayloadNotClosable`, `trailerError`, `headStreamError`,
++`promiseRejectedAfterSent`, `fourOhFourFallback`, `onRequestAbortError`,
++`onListenHookError`, `clientError` and `serverListening` never check
++`isLogDisabled`. They report misuse, failed hooks or possible Fastify bugs
++rather than routine request traffic, so `disableRequestLogging` leaves them
++alone. Their defaults log the same level, object and message that Fastify
++logged before the controller existed.
++
+ ### `serverFactory`
+ <a id="custom-http-server"></a>
+ 
+diff --git a/fastify.js b/fastify.js
+index bce70fbd..2e8f8bc6 100644
+--- a/fastify.js
++++ b/fastify.js
+@@ -1006,7 +1006,7 @@ function defaultClientErrorHandler (err, socket) {
+   // Most devs do not know what to do with this error.
+   // In the vast majority of cases, it's a network error and/or some
+   // config issue on the load balancer side.
+-  this.log.trace({ err }, `client ${errorLabel}`)
++  this[kLogController].clientError(this.log, this, err, errorLabel)
+   // Copying standard node behavior
+   // https://github.com/nodejs/node/blob/6ca23d7846cb47e84fd344543e394e50938540be/lib/_http_server.js#L666
+ 
+diff --git a/lib/four-oh-four.js b/lib/four-oh-four.js
+index d994fd43..136e26ce 100644
+--- a/lib/four-oh-four.js
++++ b/lib/four-oh-four.js
+@@ -171,9 +171,9 @@ function fourOhFour (options) {
+ 
+     fourOhFourContext.server[kLogController].incomingRequest(request, reply)
+ 
+-    // Since this could be a bug, we log it without checking if the logging is disabled
+-    request.log.warn('the default handler for 404 did not catch this, this is likely a fastify bug, please report it')
+-    request.log.warn(router.prettyPrint())
++    // Since this could be a bug, the controller is asked to log it
++    // without checking if the logging is disabled
++    fourOhFourContext.server[kLogController].fourOhFourFallback(request, reply, { router })
+     reply.code(404).send(new FST_ERR_NOT_FOUND())
+   }
+ }
+diff --git a/lib/head-route.js b/lib/head-route.js
+index 63f3519c..ac1b3f77 100644
+--- a/lib/head-route.js
++++ b/lib/head-route.js
+@@ -1,4 +1,6 @@
+ 'use strict'
++const { kLogController } = require('./symbols')
++
+ function headRouteOnSendHandler (req, reply, payload, done) {
+   // If payload is undefined
+   if (payload === undefined) {
+@@ -10,7 +12,7 @@ function headRouteOnSendHandler (req, reply, payload, done) {
+   // node:stream
+   if (typeof payload.resume === 'function') {
+     payload.on('error', (err) => {
+-      reply.log.error({ err }, 'Error on Stream found for HEAD route')
++      reply.server[kLogController].headStreamError(err, reply.request, reply)
+     })
+     payload.resume()
+     done(null, null)
+@@ -20,7 +22,7 @@ function headRouteOnSendHandler (req, reply, payload, done) {
+   // node:stream/web
+   if (typeof payload.getReader === 'function') {
+     payload.cancel('Stream cancelled by HEAD route').catch((err) => {
+-      reply.log.error({ err }, 'Error on Stream found for HEAD route')
++      reply.server[kLogController].headStreamError(err, reply.request, reply)
+     })
+     done(null, null)
+     return
+diff --git a/lib/hooks.js b/lib/hooks.js
+index 3895ac46..b5a114ae 100644
+--- a/lib/hooks.js
++++ b/lib/hooks.js
+@@ -34,6 +34,7 @@ const {
+ const {
+   kChildren,
+   kHooks,
++  kLogController,
+   kRequestPayloadStream
+ } = require('./symbols')
+ 
+@@ -190,7 +191,7 @@ function onListenHookRunner (server) {
+   next()
+ 
+   function next (err) {
+-    err && server.log.error(err)
++    err && server[kLogController].onListenHookError(server.log, server, err)
+ 
+     if (
+       i === hooksLen
+diff --git a/lib/log-controller.js b/lib/log-controller.js
+index 9492c0ec..c31a048c 100644
+--- a/lib/log-controller.js
++++ b/lib/log-controller.js
+@@ -86,6 +86,73 @@ class LogController {
+     }
+   }
+ 
++  /**
++   * Logs a warning when `reply.send()` is called on a reply that was already
++   * sent.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports misuse
++   * of the reply API rather than routine request traffic.
++   *
++   * @param {Error} error         The `FST_ERR_REP_ALREADY_SENT` error.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  replyAlreadySent (error, request, reply, metadata) {
++    reply.log.warn({ err: error })
++  }
++
++  /**
++   * Logs a warning when `writeHead` fails because the headers were already
++   * sent. Most of the time the route forgot to `return reply`.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports misuse
++   * of the reply API rather than routine request traffic.
++   *
++   * @param {Error} error         The `ERR_HTTP_HEADERS_SENT` error. The
++   *                              default line does not include it.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  // eslint-disable-next-line n/handle-callback-err
++  headersAlreadySent (error, request, reply, metadata) {
++    reply.log.warn(`Reply was already sent, did you forget to "return reply" in the "${request.raw.url}" (${request.raw.method}) route?`)
++  }
++
++  /**
++   * Logs a warning when a `reply.then` promise rejects and no reject
++   * callback was provided.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports misuse
++   * of the reply API rather than routine request traffic.
++   *
++   * @param {Error} error         The rejection reason. The default line does
++   *                              not include it.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  // eslint-disable-next-line n/handle-callback-err
++  replyThenRejection (error, request, reply, metadata) {
++    reply.log.warn('unhandled rejection on reply.then')
++  }
++
++  /**
++   * Logs a warning when `reply.callNotFound()` is called from inside a 404
++   * handler.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports misuse
++   * of the reply API rather than routine request traffic.
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  notFoundInNotFoundHandler (request, reply, metadata) {
++    reply.log.warn('Trying to send a NotFound error inside a 404 handler. Sending basic 404 response.')
++  }
++
+   /**
+    * Logs stream-level errors that occur after headers have been sent.
+    * Premature closes are logged at `info`; other errors at `warn`.
+@@ -105,6 +172,85 @@ class LogController {
+     }
+   }
+ 
++  /**
++   * Logs a warning when a stream payload is sent after `res.writeHead` was
++   * called directly. Streaming relies on `setHeader`, so the headers written
++   * by hand may be lost.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports misuse
++   * of the reply API rather than routine request traffic.
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  streamHeadersAlreadySent (request, reply, metadata) {
++    reply.log.warn('response will send, but you shouldn\'t use res.writeHead in stream mode')
++  }
++
++  /**
++   * Logs a warning when a stream payload has no `destroy`, `close` or `abort`
++   * function, so Fastify cannot stop it once the response is gone.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports misuse
++   * of the reply API rather than routine request traffic.
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  streamPayloadNotClosable (request, reply, metadata) {
++    reply.log.warn('stream payload does not end properly')
++  }
++
++  /**
++   * Logs an error thrown by a trailer function at `debug` level. Trailer
++   * errors do not affect the client, so the line only exists for debugging.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports misuse
++   * of the reply API rather than routine request traffic.
++   *
++   * @param {Error} error         The error passed to the trailer callback.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} metadata     Extra contextual data.
++   * @param {string} metadata.trailerName The trailer that failed.
++   */
++  trailerError (error, request, reply, metadata) {
++    reply.log.debug(error)
++  }
++
++  /**
++   * Logs an error raised while streaming the payload of a HEAD route.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports a
++   * failed stream rather than routine request traffic.
++   *
++   * @param {Error} error         The stream error.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  headStreamError (error, request, reply, metadata) {
++    reply.log.error({ err: error }, 'Error on Stream found for HEAD route')
++  }
++
++  /**
++   * Logs an error when a route promise rejects after the reply was sent, so
++   * the error can no longer reach the client.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports a lost
++   * error rather than routine request traffic.
++   *
++   * @param {Error} error         The rejection reason.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  promiseRejectedAfterSent (error, request, reply, metadata) {
++    reply.log.error({ err: error }, 'Promise errored, but reply.sent = true was set')
++  }
++
+   /**
+    * Logs a "route not found" message at `info` level.
+    * Used by the default 404 handler.
+@@ -120,6 +266,24 @@ class LogController {
+     request.log.info(`Route ${method}:${url} not found`)
+   }
+ 
++  /**
++   * Logs a warning when the router falls through to the default 404 handler,
++   * which means the request reached neither a route nor the configured 404
++   * handler. This is very likely a Fastify bug.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports a
++   * possible framework bug rather than routine request traffic.
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} metadata     Extra contextual data.
++   * @param {object} metadata.router The router instance, for its route tree.
++   */
++  fourOhFourFallback (request, reply, metadata) {
++    request.log.warn('the default handler for 404 did not catch this, this is likely a fastify bug, please report it')
++    request.log.warn(metadata.router.prettyPrint())
++  }
++
+   /**
+    * Logs a warning when writeHead fails during error handling.
+    *
+@@ -152,6 +316,70 @@ class LogController {
+     reply.log.error({ err: error, statusCode: metadata.statusCode }, 'The serializer for the given status code failed')
+   }
+ 
++  /**
++   * Logs an error thrown by an `onRequestAbort` hook.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports a
++   * failed hook rather than routine request traffic.
++   *
++   * @param {Error} error         The error thrown by the hook.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  onRequestAbortError (error, request, reply, metadata) {
++    reply.log.error({ err: error }, 'onRequestAborted hook failed')
++  }
++
++  /**
++   * Logs an error thrown by an `onListen` hook. Runs before any request
++   * exists, so there is no `request`/`reply` to pass.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it reports a
++   * failed hook rather than routine request traffic.
++   *
++   * @param {import('../fastify').FastifyBaseLogger} logger
++   * @param {import('../fastify').FastifyInstance} server
++   * @param {Error} error         The error thrown by the hook.
++   */
++  onListenHookError (logger, server, error) {
++    logger.error(error)
++  }
++
++  /**
++   * Logs a malformed client request at `trace` level. This is emitted by the
++   * default `clientErrorHandler`, before any request object exists, and most
++   * of the time it is a network or load balancer issue.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): it runs outside
++   * any request and reports client traffic Node.js could not parse.
++   *
++   * @param {import('../fastify').FastifyBaseLogger} logger
++   * @param {import('../fastify').FastifyInstance} server
++   * @param {Error} error         The error reported by Node.js.
++   * @param {string} label        Short label describing the error, such as
++   *                              `timeout` or `header_overflow`.
++   */
++  clientError (logger, server, error, label) {
++    logger.trace({ err: error }, `client ${label}`)
++  }
++
++  /**
++   * Logs the address the server is listening on at `info` level.
++   *
++   * Always emitted (not gated by `disableRequestLogging`): no request exists
++   * at this point.
++   *
++   * @param {import('../fastify').FastifyBaseLogger} logger
++   * @param {import('../fastify').FastifyInstance} server
++   * @param {string} address      A single resolved server address.
++   * @param {(address: string) => string} listenTextResolver
++   *                              Builds the logged text from the address.
++   */
++  serverListening (logger, server, address, listenTextResolver) {
++    logger.info(listenTextResolver(address))
++  }
++
+   /**
+    * Logs a 503 Service Unavailable when the server is closing.
+    * Always emitted (not gated by `disableRequestLogging`).
+diff --git a/lib/reply.js b/lib/reply.js
+index 151bcd89..9836f800 100644
+--- a/lib/reply.js
++++ b/lib/reply.js
+@@ -159,7 +159,8 @@ Reply.prototype.send = function (payload) {
+   }
+ 
+   if (this.sent === true) {
+-    this.log.warn({ err: new FST_ERR_REP_ALREADY_SENT(this.request.url, this.request.method) })
++    const error = new FST_ERR_REP_ALREADY_SENT(this.request.url, this.request.method)
++    this.server[kLogController].replyAlreadySent(error, this.request, this)
+     return this
+   }
+ 
+@@ -500,7 +501,7 @@ Reply.prototype.then = function (fulfilled, rejected) {
+       if (rejected) {
+         rejected(err)
+       } else {
+-        this.log && this.log.warn('unhandled rejection on reply.then')
++        this.server[kLogController].replyThenRejection(err, this.request, this)
+       }
+     } else {
+       fulfilled()
+@@ -590,7 +591,7 @@ function safeWriteHead (reply, statusCode) {
+     res.writeHead(statusCode, reply[kReplyHeaders])
+   } catch (err) {
+     if (err.code === 'ERR_HTTP_HEADERS_SENT') {
+-      reply.log.warn(`Reply was already sent, did you forget to "return reply" in the "${reply.request.raw.url}" (${reply.request.raw.method}) route?`)
++      reply.server[kLogController].headersAlreadySent(err, reply.request, reply)
+     }
+     throw err
+   }
+@@ -791,7 +792,7 @@ function sendWebStream (payload, res, reply) {
+       res.setHeader(key, reply[kReplyHeaders][key])
+     }
+   } else {
+-    reply.log.warn('response will send, but you shouldn\'t use res.writeHead in stream mode')
++    reply.server[kLogController].streamHeadersAlreadySent(reply.request, reply)
+   }
+ 
+   function onRead (result) {
+@@ -876,7 +877,7 @@ function sendStream (payload, res, reply) {
+       } else if (typeof payload.abort === 'function') {
+         payload.abort()
+       } else {
+-        reply.log.warn('stream payload does not end properly')
++        reply.server[kLogController].streamPayloadNotClosable(reply.request, reply)
+       }
+     }
+   })
+@@ -890,7 +891,7 @@ function sendStream (payload, res, reply) {
+       res.setHeader(key, reply[kReplyHeaders][key])
+     }
+   } else {
+-    reply.log.warn('response will send, but you shouldn\'t use res.writeHead in stream mode')
++    reply.server[kLogController].streamHeadersAlreadySent(reply.request, reply)
+   }
+   // trailers set: the eos listener above ends the response, not pipe
+   if (reply[kReplyTrailers] !== null) {
+@@ -937,7 +938,7 @@ function sendTrailer (payload, res, reply) {
+       // we can safely ignore error for trailer
+       // since it does affect the client
+       // we log in here only for debug usage
+-      if (err) reply.log.debug(err)
++      if (err) reply.server[kLogController].trailerError(err, reply.request, reply, { trailerName })
+       else trailers[trailerName] = value
+ 
+       // we push the check to the end of event
+@@ -1052,7 +1053,7 @@ function buildReply (R) {
+ 
+ function notFound (reply) {
+   if (reply[kRouteContext][kFourOhFourContext] === null) {
+-    reply.log.warn('Trying to send a NotFound error inside a 404 handler. Sending basic 404 response.')
++    reply.server[kLogController].notFoundInNotFoundHandler(reply.request, reply)
+     reply.code(404).send('404 Not Found')
+     return
+   }
+diff --git a/lib/route.js b/lib/route.js
+index edb84995..ff3c2f61 100644
+--- a/lib/route.js
++++ b/lib/route.js
+@@ -620,7 +620,7 @@ function buildRouting (options) {
+ 
+ function handleOnRequestAbortHooksErrors (reply, err) {
+   if (err) {
+-    reply.log.error({ err }, 'onRequestAborted hook failed')
++    reply.server[kLogController].onRequestAbortError(err, reply.request, reply)
+   }
+ }
+ 
+diff --git a/lib/server.js b/lib/server.js
+index 9e89b244..3c4d2b88 100644
+--- a/lib/server.js
++++ b/lib/server.js
+@@ -6,7 +6,7 @@ const http2 = require('node:http2')
+ const dns = require('node:dns')
+ const os = require('node:os')
+ 
+-const { kState, kOptions, kServerBindings, kHttp2ServerSessions } = require('./symbols')
++const { kState, kOptions, kServerBindings, kHttp2ServerSessions, kLogController } = require('./symbols')
+ const { FSTWRN003 } = require('./warnings')
+ const { onListenHookRunner } = require('./hooks')
+ const {
+@@ -390,7 +390,7 @@ function logServerAddress (server, listenTextResolver) {
+   }
+ 
+   for (const address of addresses) {
+-    this.log.info(listenTextResolver(address))
++    this[kLogController].serverListening(this.log, this, address, listenTextResolver)
+   }
+   return addresses[0]
+ }
+diff --git a/lib/wrap-thenable.js b/lib/wrap-thenable.js
+index 6ff5091d..df7dc4e6 100644
+--- a/lib/wrap-thenable.js
++++ b/lib/wrap-thenable.js
+@@ -2,7 +2,8 @@
+ 
+ const {
+   kReplyIsError,
+-  kReplyHijacked
++  kReplyHijacked,
++  kLogController
+ } = require('./symbols')
+ const { setErrorStatusCode } = require('./error-status')
+ 
+@@ -61,7 +62,7 @@ function wrapThenable (thenable, reply, store) {
+ 
+     try {
+       if (reply.sent === true) {
+-        reply.log.error({ err }, 'Promise errored, but reply.sent = true was set')
++        reply.server[kLogController].promiseRejectedAfterSent(err, reply.request, reply)
+         return
+       }
+ 
+diff --git a/test/internals/logger.test.js b/test/internals/logger.test.js
+index 1b7fbb89..9442ea92 100644
+--- a/test/internals/logger.test.js
++++ b/test/internals/logger.test.js
+@@ -372,6 +372,261 @@ test('serializerError should log error with status code', t => {
+   logController.serializerError(err, request, reply, { statusCode: 500 })
+ })
+ 
++test('replyAlreadySent should log warn with the error', t => {
++  t.plan(2)
++  const logController = new LogController()
++  const error = new Error('Reply was already sent')
++  const reply = {
++    log: {
++      warn: (data) => {
++        t.assert.strictEqual(data.err, error)
++      }
++    }
++  }
++  logController.replyAlreadySent(error, { url: '/hello' }, reply)
++  t.assert.ok(true, 'warn was called')
++})
++
++test('headersAlreadySent should log warn with the route that did not return reply', t => {
++  t.plan(1)
++  const logController = new LogController()
++  const request = { raw: { url: '/hello', method: 'GET' } }
++  const reply = {
++    log: {
++      warn: (msg) => {
++        t.assert.strictEqual(msg, 'Reply was already sent, did you forget to "return reply" in the "/hello" (GET) route?')
++      }
++    }
++  }
++  logController.headersAlreadySent(new Error('kaboom'), request, reply)
++})
++
++test('replyThenRejection should log warn without a reject callback', t => {
++  t.plan(1)
++  const logController = new LogController()
++  const reply = {
++    log: {
++      warn: (msg) => {
++        t.assert.strictEqual(msg, 'unhandled rejection on reply.then')
++      }
++    }
++  }
++  logController.replyThenRejection(new Error('kaboom'), {}, reply)
++})
++
++test('notFoundInNotFoundHandler should log warn', t => {
++  t.plan(1)
++  const logController = new LogController()
++  const reply = {
++    log: {
++      warn: (msg) => {
++        t.assert.strictEqual(msg, 'Trying to send a NotFound error inside a 404 handler. Sending basic 404 response.')
++      }
++    }
++  }
++  logController.notFoundInNotFoundHandler({}, reply)
++})
++
++test('streamHeadersAlreadySent should log warn', t => {
++  t.plan(1)
++  const logController = new LogController()
++  const reply = {
++    log: {
++      warn: (msg) => {
++        t.assert.strictEqual(msg, 'response will send, but you shouldn\'t use res.writeHead in stream mode')
++      }
++    }
++  }
++  logController.streamHeadersAlreadySent({}, reply)
++})
++
++test('streamPayloadNotClosable should log warn', t => {
++  t.plan(1)
++  const logController = new LogController()
++  const reply = {
++    log: {
++      warn: (msg) => {
++        t.assert.strictEqual(msg, 'stream payload does not end properly')
++      }
++    }
++  }
++  logController.streamPayloadNotClosable({}, reply)
++})
++
++test('trailerError should log debug with the error and receive the trailer name', t => {
++  t.plan(2)
++  const error = new Error('kaboom')
++  const reply = {
++    log: {
++      debug: (data) => {
++        t.assert.strictEqual(data, error)
++      }
++    }
++  }
++  class MyLogController extends LogController {
++    trailerError (error, request, reply, metadata) {
++      t.assert.strictEqual(metadata.trailerName, 'ETag')
++      super.trailerError(error, request, reply, metadata)
++    }
++  }
++  new MyLogController().trailerError(error, {}, reply, { trailerName: 'ETag' })
++})
++
++test('headStreamError should log error with the error', t => {
++  t.plan(2)
++  const logController = new LogController()
++  const error = new Error('kaboom')
++  const reply = {
++    log: {
++      error: (data, msg) => {
++        t.assert.strictEqual(data.err, error)
++        t.assert.strictEqual(msg, 'Error on Stream found for HEAD route')
++      }
++    }
++  }
++  logController.headStreamError(error, {}, reply)
++})
++
++test('promiseRejectedAfterSent should log error with the error', t => {
++  t.plan(2)
++  const logController = new LogController()
++  const error = new Error('kaboom')
++  const reply = {
++    log: {
++      error: (data, msg) => {
++        t.assert.strictEqual(data.err, error)
++        t.assert.strictEqual(msg, 'Promise errored, but reply.sent = true was set')
++      }
++    }
++  }
++  logController.promiseRejectedAfterSent(error, {}, reply)
++})
++
++test('fourOhFourFallback should log warn with the bug message and the route tree', t => {
++  t.plan(1)
++  const logController = new LogController()
++  const lines = []
++  const request = {
++    log: {
++      warn: (msg) => { lines.push(msg) }
++    }
++  }
++  const router = { prettyPrint: () => 'the route tree' }
++  logController.fourOhFourFallback(request, {}, { router })
++  t.assert.deepStrictEqual(lines, [
++    'the default handler for 404 did not catch this, this is likely a fastify bug, please report it',
++    'the route tree'
++  ])
++})
++
++test('onRequestAbortError should log error with the error', t => {
++  t.plan(2)
++  const logController = new LogController()
++  const error = new Error('kaboom')
++  const reply = {
++    log: {
++      error: (data, msg) => {
++        t.assert.strictEqual(data.err, error)
++        t.assert.strictEqual(msg, 'onRequestAborted hook failed')
++      }
++    }
++  }
++  logController.onRequestAbortError(error, {}, reply)
++})
++
++test('onListenHookError should log error with the logger and server', t => {
++  t.plan(2)
++  const error = new Error('kaboom')
++  const server = { name: 'test-server' }
++  const logger = {
++    error: (err) => {
++      t.assert.strictEqual(err, error)
++    }
++  }
++  class MyLogController extends LogController {
++    onListenHookError (logger, server, error) {
++      t.assert.strictEqual(server.name, 'test-server')
++      super.onListenHookError(logger, server, error)
++    }
++  }
++  new MyLogController().onListenHookError(logger, server, error)
++})
++
++test('clientError should log trace with the error and the label', t => {
++  t.plan(2)
++  const logController = new LogController()
++  const error = new Error('kaboom')
++  const logger = {
++    trace: (data, msg) => {
++      t.assert.strictEqual(data.err, error)
++      t.assert.strictEqual(msg, 'client timeout')
++    }
++  }
++  logController.clientError(logger, {}, error, 'timeout')
++})
++
++test('serverListening should log info with the resolved text', t => {
++  t.plan(1)
++  const logController = new LogController()
++  const logger = {
++    info: (msg) => {
++      t.assert.strictEqual(msg, 'Server listening at http://127.0.0.1:3000')
++    }
++  }
++  logController.serverListening(logger, {}, 'http://127.0.0.1:3000', (address) => `Server listening at ${address}`)
++})
++
++test('the log lines that report misuse are not gated by disableRequestLogging', t => {
++  // These lines report misuse, failed hooks or possible Fastify bugs, so they
++  // ignore disableRequestLogging. This test pins that behaviour.
++  const levels = []
++  const log = {
++    error: () => { levels.push('error') },
++    warn: () => { levels.push('warn') },
++    debug: () => { levels.push('debug') },
++    info: () => { levels.push('info') },
++    trace: () => { levels.push('trace') }
++  }
++
++  const logController = new LogController({ disableRequestLogging: true })
++  const error = new Error('kaboom')
++  const request = { raw: { url: '/', method: 'GET' }, log }
++  const reply = { request, log }
++
++  logController.replyAlreadySent(error, request, reply)
++  logController.headersAlreadySent(error, request, reply)
++  logController.replyThenRejection(error, request, reply)
++  logController.notFoundInNotFoundHandler(request, reply)
++  logController.streamHeadersAlreadySent(request, reply)
++  logController.streamPayloadNotClosable(request, reply)
++  logController.trailerError(error, request, reply, { trailerName: 'ETag' })
++  logController.fourOhFourFallback(request, reply, { router: { prettyPrint: () => '' } })
++  logController.headStreamError(error, request, reply)
++  logController.promiseRejectedAfterSent(error, request, reply)
++  logController.onRequestAbortError(error, request, reply)
++  logController.onListenHookError(log, {}, error)
++  logController.clientError(log, {}, error, 'error')
++  logController.serverListening(log, {}, 'http://127.0.0.1:3000', (address) => address)
++
++  t.assert.deepStrictEqual(levels, [
++    'warn', // replyAlreadySent
++    'warn', // headersAlreadySent
++    'warn', // replyThenRejection
++    'warn', // notFoundInNotFoundHandler
++    'warn', // streamHeadersAlreadySent
++    'warn', // streamPayloadNotClosable
++    'debug', // trailerError
++    'warn', // fourOhFourFallback, bug message
++    'warn', // fourOhFourFallback, route tree
++    'error', // headStreamError
++    'error', // promiseRejectedAfterSent
++    'error', // onRequestAbortError
++    'error', // onListenHookError
++    'trace', // clientError
++    'info' // serverListening
++  ])
++})
++
+ test('createLogController should use LogController instance directly', t => {
+   t.plan(2)
+   const custom = new LogController({ disableRequestLogging: true, requestIdLogLabel: 'traceId' })
+diff --git a/test/internals/reply.test.js b/test/internals/reply.test.js
+index deea321d..53ce1aa9 100644
+--- a/test/internals/reply.test.js
++++ b/test/internals/reply.test.js
+@@ -1768,6 +1768,8 @@ test('reply.then', async t => {
+   t.plan(4)
+ 
+   function request () { }
++  // reply.then reports rejections through the log controller of the route context
++  request[kRouteContext] = { server: { [kLogController]: new LogController() } }
+ 
+   await t.test('without an error', (t, done) => {
+     t.plan(1)
+@@ -1804,7 +1806,7 @@ test('reply.then', async t => {
+     t.plan(1)
+ 
+     const response = new Writable()
+-    const reply = new Reply(response, request)
++    const reply = new Reply(response, request, { warn: () => { } })
+     const _err = new Error('kaboom')
+ 
+     reply.then(function () {
+@@ -2018,7 +2020,10 @@ test('reply.send will intercept ERR_HTTP_HEADERS_SENT and log an error message',
+     }
+   }
+ 
+-  const reply = new Reply(response, { [kRouteContext]: { onSend: null }, raw: { url: '/hello', method: 'GET' } }, log)
++  const reply = new Reply(response, {
++    [kRouteContext]: { onSend: null, server: { [kLogController]: new LogController() } },
++    raw: { url: '/hello', method: 'GET' }
++  }, log)
+ 
+   try {
+     reply.send('')
+diff --git a/test/logger/log-controller.test.js b/test/logger/log-controller.test.js
+new file mode 100644
+index 00000000..41b52736
+--- /dev/null
++++ b/test/logger/log-controller.test.js
+@@ -0,0 +1,452 @@
++'use strict'
++
++const { test } = require('node:test')
++const { Readable, Writable } = require('node:stream')
++const { ReadableStream } = require('node:stream/web')
++const net = require('node:net')
++const proxyquire = require('proxyquire')
++const h2url = require('h2url')
++
++const Fastify = require('../..')
++const Reply = require('../../lib/reply')
++const { LogController } = require('../../lib/log-controller')
++const { kRouteContext, kLogController } = require('../../lib/symbols')
++
++/**
++ * Builds a LogController that records the arguments of the given methods
++ * instead of logging them. A test can then assert that a line which used to
++ * bypass the controller is now delivered to it.
++ *
++ * @param {string[]} methods Names of the LogController methods to intercept.
++ */
++function spyController (methods) {
++  const calls = []
++  let notify = null
++
++  class SpyController extends LogController {}
++  for (const method of methods) {
++    SpyController.prototype[method] = function (...args) {
++      calls.push({ method, args })
++      if (notify !== null) {
++        const resolve = notify
++        notify = null
++        resolve()
++      }
++    }
++  }
++
++  return {
++    calls,
++    controller: new SpyController(),
++    /**
++     * Waits until `count` calls have been recorded and returns the last one.
++     *
++     * @param {number} [count] 1-based number of the call to wait for.
++     */
++    async waitForCall (count = 1) {
++      while (calls.length < count) {
++        await new Promise(resolve => { notify = resolve })
++      }
++      return calls[count - 1]
++    }
++  }
++}
++
++test('a custom controller receives the server listening line', async t => {
++  const spy = spyController(['serverListening'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  const address = await fastify.listen({ host: '127.0.0.1', port: 0 })
++
++  const [logger, server, loggedAddress, listenTextResolver] = (await spy.waitForCall()).args
++  t.assert.strictEqual(logger, fastify.log)
++  t.assert.strictEqual(server, fastify)
++  t.assert.strictEqual(loggedAddress, address)
++  t.assert.strictEqual(listenTextResolver(address), `Server listening at ${address}`)
++})
++
++test('a custom controller receives onListen hook errors', async t => {
++  const spy = spyController(['onListenHookError'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  const expected = new Error('FAIL ON LISTEN')
++  fastify.addHook('onListen', function (done) {
++    done(expected)
++  })
++
++  await fastify.listen({ host: '127.0.0.1', port: 0 })
++
++  const [logger, server, error] = (await spy.waitForCall()).args
++  t.assert.strictEqual(logger, fastify.log)
++  t.assert.strictEqual(server, fastify)
++  t.assert.strictEqual(error, expected)
++})
++
++test('a custom controller receives malformed client requests', async t => {
++  const spy = spyController(['clientError'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  await fastify.listen({ host: '127.0.0.1', port: 0 })
++
++  const socket = net.connect(fastify.server.address().port, '127.0.0.1')
++  t.after(() => socket.destroy())
++  await new Promise((resolve, reject) => {
++    socket.once('connect', resolve)
++    socket.once('error', reject)
++  })
++
++  // A header line without a colon makes Node.js report HPE_INVALID_HEADER_TOKEN
++  socket.write('GET / HTTP/1.1\r\nHost: fastify.test\r\nNot a header\r\n\r\n')
++
++  const [logger, server, error, label] = (await spy.waitForCall()).args
++  t.assert.strictEqual(logger, fastify.log)
++  t.assert.strictEqual(server, fastify)
++  t.assert.strictEqual(error.code, 'HPE_INVALID_HEADER_TOKEN')
++  t.assert.strictEqual(label, 'error')
++})
++
++test('a custom controller receives reply send on an already sent reply', async t => {
++  const spy = spyController(['replyAlreadySent'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  fastify.get('/', function (request, reply) {
++    reply.send('hello')
++    reply.send('world')
++  })
++
++  const response = await fastify.inject({ method: 'GET', url: '/' })
++  t.assert.strictEqual(response.statusCode, 200)
++  t.assert.strictEqual(response.body, 'hello')
++
++  const [error, request, reply] = (await spy.waitForCall()).args
++  t.assert.strictEqual(error.code, 'FST_ERR_REP_ALREADY_SENT')
++  t.assert.strictEqual(error.message, 'Reply was already sent, did you forget to "return reply" in "/" (GET)?')
++  t.assert.strictEqual(request.url, '/')
++  t.assert.strictEqual(reply.request, request)
++})
++
++test('a custom controller receives writeHead failures', t => {
++  const spy = spyController(['headersAlreadySent'])
++  const expected = new Error('Cannot write headers after they are sent to the client')
++  expected.code = 'ERR_HTTP_HEADERS_SENT'
++
++  const response = new Writable()
++  Object.assign(response, {
++    setHeader: () => { },
++    hasHeader: () => false,
++    getHeader: () => undefined,
++    writeHead: () => { throw expected },
++    write: () => { },
++    headersSent: true
++  })
++
++  const request = {
++    [kRouteContext]: { onSend: null, server: { [kLogController]: spy.controller } },
++    raw: { url: '/hello', method: 'GET' }
++  }
++  const reply = new Reply(response, request, { warn: () => { } })
++
++  t.assert.throws(() => reply.send(''), expected)
++
++  t.assert.strictEqual(spy.calls.length, 1)
++  const [error, loggedRequest, loggedReply] = spy.calls[0].args
++  t.assert.strictEqual(error, expected)
++  t.assert.strictEqual(loggedRequest, request)
++  t.assert.strictEqual(loggedReply, reply)
++})
++
++test('a custom controller receives reply.then rejections without a reject callback', async t => {
++  const spy = spyController(['replyThenRejection'])
++  const expected = new Error('kaboom')
++  const request = {
++    [kRouteContext]: { server: { [kLogController]: spy.controller } }
++  }
++  const response = new Writable()
++  const reply = new Reply(response, request, { warn: () => { } })
++
++  reply.then(function () {
++    t.assert.fail('fulfilled called')
++  })
++
++  response.destroy(expected)
++
++  const [error, loggedRequest, loggedReply] = (await spy.waitForCall()).args
++  t.assert.strictEqual(error, expected)
++  t.assert.strictEqual(loggedRequest, request)
++  t.assert.strictEqual(loggedReply, reply)
++})
++
++test('a custom controller receives streams sent after res.writeHead', async t => {
++  const spy = spyController(['streamHeadersAlreadySent'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  fastify.get('/node', function (request, reply) {
++    reply.raw.writeHead(200, { 'content-type': 'text/plain' })
++    reply.send(Readable.from('hello'))
++  })
++  fastify.get('/web', function (request, reply) {
++    reply.raw.writeHead(200, { 'content-type': 'text/plain' })
++    reply.send(new ReadableStream({
++      start (controller) {
++        controller.enqueue('hello')
++        controller.close()
++      }
++    }))
++  })
++
++  await fastify.listen({ port: 0 })
++  const base = `http://127.0.0.1:${fastify.server.address().port}`
++
++  const nodeResponse = await fetch(`${base}/node`)
++  t.assert.strictEqual(nodeResponse.status, 200)
++  t.assert.strictEqual(await nodeResponse.text(), 'hello')
++
++  const webResponse = await fetch(`${base}/web`)
++  t.assert.strictEqual(webResponse.status, 200)
++  t.assert.strictEqual(await webResponse.text(), 'hello')
++
++  const nodeCall = await spy.waitForCall(1)
++  t.assert.strictEqual(nodeCall.args[0].url, '/node')
++  t.assert.strictEqual(nodeCall.args[1].request, nodeCall.args[0])
++
++  const webCall = await spy.waitForCall(2)
++  t.assert.strictEqual(webCall.args[0].url, '/web')
++  t.assert.strictEqual(webCall.args[1].request, webCall.args[0])
++})
++
++test('a custom controller receives stream payloads that cannot be closed', async t => {
++  const spy = spyController(['streamPayloadNotClosable'])
++
++  // A stream that errors immediately and has no way to be stopped
++  const replyModule = proxyquire('../../lib/reply', {
++    'node:stream': {
++      finished: (...args) => {
++        if (args.length === 2) { args[1](new Error('test-error')) }
++      }
++    }
++  })
++  const ProxiedFastify = proxyquire('../..', { './lib/reply.js': replyModule })
++
++  const fastify = ProxiedFastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  fastify.get('/', function (request, reply) {
++    reply.send({ hello: 'world' })
++  })
++  fastify.addHook('onSend', (request, reply, payload, done) => {
++    done(null, { pipe: () => { } })
++  })
++
++  // The mocked stream finishes with an error before the payload is piped, so
++  // the response never completes and the injection is not awaited.
++  fastify.inject({ method: 'GET', url: '/' }).catch(() => { })
++
++  const [request, reply] = (await spy.waitForCall()).args
++  t.assert.strictEqual(request.url, '/')
++  t.assert.strictEqual(reply.request, request)
++})
++
++test('a custom controller receives trailer errors', async t => {
++  const spy = spyController(['trailerError'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  const expected = new Error('kaboom')
++  fastify.get('/', function (request, reply) {
++    reply.trailer('ETag', function (reply, payload, done) {
++      done(expected)
++    })
++    reply.send('hello')
++  })
++
++  const response = await fastify.inject({ method: 'GET', url: '/' })
++  t.assert.strictEqual(response.statusCode, 200)
++
++  const [error, request, reply, metadata] = (await spy.waitForCall()).args
++  t.assert.strictEqual(error, expected)
++  t.assert.strictEqual(request.url, '/')
++  t.assert.strictEqual(reply.request, request)
++  t.assert.deepStrictEqual(metadata, { trailerName: 'etag' })
++})
++
++test('a custom controller receives a not found sent from a 404 handler', async t => {
++  const spy = spyController(['notFoundInNotFoundHandler'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  fastify.setNotFoundHandler(function (request, reply) {
++    reply.callNotFound()
++  })
++
++  const response = await fastify.inject({ method: 'GET', url: '/nope' })
++  t.assert.strictEqual(response.statusCode, 404)
++  t.assert.strictEqual(response.body, '404 Not Found')
++
++  const [request, reply] = (await spy.waitForCall()).args
++  t.assert.strictEqual(request.url, '/nope')
++  t.assert.strictEqual(reply.request, request)
++})
++
++test('a custom controller receives promises rejected after the reply was sent', async t => {
++  const spy = spyController(['promiseRejectedAfterSent'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  const expected = new Error('kaboom')
++  fastify.get('/', function (request, reply) {
++    reply.hijack()
++    reply.raw.end('hello world')
++    return Promise.reject(expected)
++  })
++
++  const response = await fastify.inject({ method: 'GET', url: '/' })
++  t.assert.strictEqual(response.statusCode, 200)
++  t.assert.strictEqual(response.body, 'hello world')
++
++  const [error, request, reply] = (await spy.waitForCall()).args
++  t.assert.strictEqual(error, expected)
++  t.assert.strictEqual(request.url, '/')
++  t.assert.strictEqual(reply.request, request)
++})
++
++test('a custom controller receives HEAD stream errors', async t => {
++  const spy = spyController(['headStreamError'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  const expectedStreamError = new Error('Hello!')
++  const expectedWebStreamError = new Error('Cancel error!')
++
++  fastify.route({
++    method: 'GET',
++    path: '/stream',
++    exposeHeadRoute: true,
++    handler: (request, reply) => {
++      const stream = Readable.from('Hello with error!')
++      process.nextTick(() => stream.emit('error', expectedStreamError))
++      return stream
++    }
++  })
++
++  fastify.route({
++    method: 'GET',
++    path: '/web-stream',
++    exposeHeadRoute: true,
++    handler: (request, reply) => {
++      return new ReadableStream({
++        start (controller) {
++          controller.enqueue('Hello from web stream!')
++        },
++        cancel () {
++          throw expectedWebStreamError
++        }
++      })
++    }
++  })
++
++  const streamResponse = await fastify.inject({ method: 'HEAD', url: '/stream' })
++  t.assert.strictEqual(streamResponse.statusCode, 200)
++
++  const firstCall = await spy.waitForCall(1)
++  t.assert.strictEqual(firstCall.args[0], expectedStreamError)
++  t.assert.strictEqual(firstCall.args[1].url, '/stream')
++  t.assert.strictEqual(firstCall.args[2].request, firstCall.args[1])
++
++  const webStreamResponse = await fastify.inject({ method: 'HEAD', url: '/web-stream' })
++  t.assert.strictEqual(webStreamResponse.statusCode, 200)
++
++  const secondCall = await spy.waitForCall(2)
++  t.assert.strictEqual(secondCall.args[0], expectedWebStreamError)
++  t.assert.strictEqual(secondCall.args[1].url, '/web-stream')
++})
++
++test('a custom controller receives onRequestAbort hook errors', async t => {
++  const spy = spyController(['onRequestAbortError'])
++  const fastify = Fastify({ logController: spy.controller })
++  t.after(() => fastify.close())
++
++  const expected = new Error('KABOOM!')
++  fastify.addHook('onRequestAbort', function (request, done) {
++    done(expected)
++  })
++  fastify.get('/', async function () {
++    await new Promise(resolve => setTimeout(resolve, 1000))
++    return { hello: 'world' }
++  })
++
++  await fastify.listen({ host: '127.0.0.1', port: 0 })
++
++  const socket = net.connect(fastify.server.address().port, '127.0.0.1')
++  t.after(() => socket.destroy())
++  await new Promise((resolve, reject) => {
++    socket.once('connect', resolve)
++    socket.once('error', reject)
++  })
++  socket.write('GET / HTTP/1.1\r\nHost: fastify.test\r\n\r\n')
++  socket.destroy()
++
++  const [error, request, reply] = (await spy.waitForCall()).args
++  t.assert.strictEqual(error, expected)
++  t.assert.strictEqual(request.url, '/')
++  t.assert.strictEqual(reply.request, request)
++})
++
++test('a custom controller receives the router fallback', async t => {
++  const spy = spyController(['fourOhFourFallback'])
++  const fastify = Fastify({ http2: true, logController: spy.controller })
++  t.after(() => fastify.close())
++
++  fastify.get('/', function (request, reply) {
++    reply.send({ hello: 'world' })
++  })
++
++  await fastify.listen({ host: '127.0.0.1', port: 0 })
++
++  // An unknown HTTP method never reaches the 404 handler, so the router falls
++  // through to its default route.
++  const url = `http://127.0.0.1:${fastify.server.address().port}`
++  const response = await h2url.concat({ url, method: 'UNKNOWN_METHOD' })
++  t.assert.strictEqual(response.headers[':status'], 404)
++
++  const [request, reply, metadata] = (await spy.waitForCall()).args
++  t.assert.strictEqual(request.raw.method, 'UNKNOWN_METHOD')
++  t.assert.strictEqual(reply.request, request)
++  t.assert.strictEqual(typeof metadata.router.prettyPrint, 'function')
++  t.assert.strictEqual(typeof metadata.router.prettyPrint(), 'string')
++})
++
++test('a custom controller can adapt the listen line to a (msg, meta) logger', async t => {
++  // Loggers such as winston take (msg, meta) instead of pino's (obj, msg).
++  // Routing the line through the controller lets users adapt it.
++  const lines = []
++  const winstonLikeLogger = {
++    info (message, meta) { lines.push({ message, meta }) },
++    error () { },
++    warn () { },
++    debug () { },
++    trace () { },
++    fatal () { },
++    child () { return winstonLikeLogger }
++  }
++
++  class WinstonLogController extends LogController {
++    serverListening (logger, server, address, listenTextResolver) {
++      logger.info(listenTextResolver(address), { address })
++    }
++  }
++
++  const fastify = Fastify({
++    loggerInstance: winstonLikeLogger,
++    logController: new WinstonLogController()
++  })
++  t.after(() => fastify.close())
++
++  const address = await fastify.listen({ host: '127.0.0.1', port: 0 })
++
++  t.assert.deepStrictEqual(lines, [{ message: `Server listening at ${address}`, meta: { address } }])
++})
+diff --git a/test/types/logger.tst.ts b/test/types/logger.tst.ts
+index 34a82b65..0dcb550e 100644
+--- a/test/types/logger.tst.ts
++++ b/test/types/logger.tst.ts
+@@ -10,6 +10,7 @@ import fastify, {
+   FastifyRequest,
+   LogLevel
+ } from '../../fastify.js'
++import { Instance as RouterInstance } from 'find-my-way'
+ import { LogController } from '../../types/logger.js'
+ 
+ expect(fastify().log).type.toBe<FastifyBaseLogger>()
+@@ -276,3 +277,44 @@ const logController = new LogController()
+ expect(logController.requestCompleted).type.toBeCallableWith(undefined, {} as FastifyRequest, {} as FastifyReply)
+ expect(logController.requestCompleted).type.toBeCallableWith(null, {} as FastifyRequest, {} as FastifyReply)
+ expect(logController.requestCompleted).type.toBeCallableWith(new Error(), {} as FastifyRequest, {} as FastifyReply)
++
++expect(logController.replyAlreadySent).type.toBeCallableWith(new Error(), {} as FastifyRequest, {} as FastifyReply)
++expect(logController.headersAlreadySent).type.toBeCallableWith(new Error(), {} as FastifyRequest, {} as FastifyReply)
++expect(logController.replyThenRejection).type.toBeCallableWith(new Error(), {} as FastifyRequest, {} as FastifyReply)
++expect(logController.notFoundInNotFoundHandler).type.toBeCallableWith({} as FastifyRequest, {} as FastifyReply)
++expect(logController.streamHeadersAlreadySent).type.toBeCallableWith({} as FastifyRequest, {} as FastifyReply)
++expect(logController.streamPayloadNotClosable).type.toBeCallableWith({} as FastifyRequest, {} as FastifyReply)
++expect(logController.trailerError).type.toBeCallableWith(
++  new Error(),
++  {} as FastifyRequest,
++  {} as FastifyReply,
++  { trailerName: 'etag' }
++)
++expect(logController.trailerError).type.not.toBeCallableWith(new Error(), {} as FastifyRequest, {} as FastifyReply)
++expect(logController.headStreamError).type.toBeCallableWith(new Error(), {} as FastifyRequest, {} as FastifyReply)
++expect(logController.promiseRejectedAfterSent).type.toBeCallableWith(
++  new Error(),
++  {} as FastifyRequest,
++  {} as FastifyReply
++)
++expect(logController.onRequestAbortError).type.toBeCallableWith(new Error(), {} as FastifyRequest, {} as FastifyReply)
++expect(logController.fourOhFourFallback).type.toBeCallableWith(
++  {} as FastifyRequest,
++  {} as FastifyReply,
++  { router: {} as RouterInstance<any> }
++)
++expect(logController.fourOhFourFallback).type.not.toBeCallableWith(
++  {} as FastifyRequest,
++  {} as FastifyReply,
++  { router: {} }
++)
++expect(logController.onListenHookError).type.toBeCallableWith({} as FastifyBaseLogger, fastify(), new Error())
++expect(logController.clientError).type.toBeCallableWith({} as FastifyBaseLogger, fastify(), new Error(), 'timeout')
++expect(logController.clientError).type.not.toBeCallableWith({} as FastifyBaseLogger, fastify(), new Error())
++expect(logController.serverListening).type.toBeCallableWith(
++  {} as FastifyBaseLogger,
++  fastify(),
++  'http://localhost:3000',
++  (address: string) => `Server listening at ${address}`
++)
++expect(logController.serverListening).type.not.toBeCallableWith({} as FastifyBaseLogger, fastify(), 'http://localhost:3000')
+diff --git a/test/wrap-thenable.test.js b/test/wrap-thenable.test.js
+index b906acea..252848cd 100644
+--- a/test/wrap-thenable.test.js
++++ b/test/wrap-thenable.test.js
+@@ -1,9 +1,10 @@
+ 'use strict'
+ 
+ const { test } = require('node:test')
+-const { kReplyHijacked } = require('../lib/symbols')
++const { kReplyHijacked, kRouteContext, kLogController } = require('../lib/symbols')
+ const wrapThenable = require('../lib/wrap-thenable')
+ const Reply = require('../lib/reply')
++const { LogController } = require('../lib/log-controller')
+ 
+ test('should resolve immediately when reply[kReplyHijacked] is true', async t => {
+   await new Promise(resolve => {
+@@ -17,7 +18,11 @@ test('should resolve immediately when reply[kReplyHijacked] is true', async t =>
+ 
+ test('should reject immediately when reply[kReplyHijacked] is true', t => {
+   t.plan(1)
+-  const reply = new Reply({}, {}, {})
++  // The rejection is logged through the route context's log controller
++  const request = {
++    [kRouteContext]: { server: { [kLogController]: new LogController() } }
++  }
++  const reply = new Reply({}, request, {})
+   reply[kReplyHijacked] = true
+   reply.log = {
+     error: ({ err }) => {
+diff --git a/types/logger.d.ts b/types/logger.d.ts
+index 2027f73d..1eab834f 100644
+--- a/types/logger.d.ts
++++ b/types/logger.d.ts
+@@ -1,4 +1,5 @@
+ import { FastifyError } from '@fastify/error'
++import { Instance as RouterInstance } from 'find-my-way'
+ import { FastifyInstance } from './instance'
+ import { FastifyReply } from './reply'
+ import { FastifyRequest } from './request'
+@@ -115,10 +116,58 @@ export declare class LogController {
+     metadata?: Record<string, unknown>
+   ): void
+   defaultErrorLog (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
++  replyAlreadySent (
++    error: Error,
++    request: FastifyRequest,
++    reply: FastifyReply,
++    metadata?: Record<string, unknown>
++  ): void
++  headersAlreadySent (
++    error: Error,
++    request: FastifyRequest,
++    reply: FastifyReply,
++    metadata?: Record<string, unknown>
++  ): void
++  replyThenRejection (
++    error: Error,
++    request: FastifyRequest,
++    reply: FastifyReply,
++    metadata?: Record<string, unknown>
++  ): void
++  notFoundInNotFoundHandler (request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
+   streamError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
++  streamHeadersAlreadySent (request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
++  streamPayloadNotClosable (request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
++  trailerError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata: { trailerName: string }): void
++  headStreamError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
++  promiseRejectedAfterSent (
++    error: Error,
++    request: FastifyRequest,
++    reply: FastifyReply,
++    metadata?: Record<string, unknown>
++  ): void
+   routeNotFound (request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
++  fourOhFourFallback (
++    request: FastifyRequest,
++    reply: FastifyReply,
++    metadata: { router: RouterInstance<any> }
++  ): void
+   writeHeadError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
+   serializerError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata: { statusCode: number }): void
++  onRequestAbortError (
++    error: Error,
++    request: FastifyRequest,
++    reply: FastifyReply,
++    metadata?: Record<string, unknown>
++  ): void
++  onListenHookError (logger: FastifyBaseLogger, server: FastifyInstance, error: Error): void
++  clientError (logger: FastifyBaseLogger, server: FastifyInstance, error: Error, label: string): void
++  serverListening (
++    logger: FastifyBaseLogger,
++    server: FastifyInstance,
++    address: string,
++    listenTextResolver: (address: string) => string
++  ): void
+   serviceUnavailable (logger: FastifyBaseLogger, server: FastifyInstance): void
+ }
+ 
