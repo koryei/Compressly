@@ -98,8 +98,10 @@ We measured it on Fastify (913,579 tokens, 384 files), asking short questions wh
 | Six files edited | 99.8% | 15 s | $0.009 |
 | Edits committed | 99.9% | 58 s | $0.010 |
 | After 10 minutes idle | 99.9% | 14 s | $0.009 |
+| After 30 minutes idle | 99.9% | 17 s | $0.009 |
+| After 55 minutes idle | 99.9% | 30 s | $0.009 |
 
-A new base replaces the old one when more than 5% of the project changed, when the house rules changed, or when nobody asked for an hour. The times depend on how busy Savant is: the first answer in the demo took 4 minutes 18 seconds because other runs were using it.
+A new base replaces the old one when more than 5% of the project changed, when the house rules changed, or when nobody asked for an hour. We didn't test a longer silence than 55 minutes, so the hour is a limit we chose, not one we measured. The times depend on how busy Savant is: the first answer in the demo took 4 minutes 18 seconds because other runs were using it.
 
 ## How an answer is checked
 Every claim has to quote the line it comes from. Compressly looks each quote up in your files and finds the line number itself, so a made-up quote never gets one. With SubQ connected, a second and much smaller model, Snap, then reads each claim next to its quotes. If the quotes don't prove it alone, the answer says so. We tried that on 30 claims from two real answers: Snap backed 28 of them, and none of the same claims when we gave it the wrong quotes.

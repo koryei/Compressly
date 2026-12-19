@@ -14,7 +14,7 @@ A small IDE for when an app is finished. Pick a project folder, press one of thr
 | Phase | What | State |
 |---|---|---|
 | 0 | Window changes; Vite test (whole, search, parts) | Done. Published in `bench/README.md`, with the files that were lost |
-| 1 | Project frozen at a commit, changes added at the end (`src/base.js`) | Done and measured: 99.8% to 99.9% from memory after real edits, and after 30 minutes idle |
+| 1 | Project frozen at a commit, changes added at the end (`src/base.js`) | Done and measured: 99.8% to 99.9% from memory after real edits, and after 55 minutes idle |
 | 1 | Show tokens in, tokens out and share from memory | Done |
 | 2 | `compressly mcp` | Done; answers within 40 seconds and continues in the background |
 | 2 | Coding agent on 5 real tasks, with and without Compressly | Running; rules in `bench/agent/README.md` |
@@ -28,7 +28,7 @@ Where this differs from what was proposed:
 - **Snap isn't used in Protect.** It agreed with every finding, including the overstated one.
 
 ## Decisions
-- A request starts with the project as it was at one commit and ends with what changed since. It starts over when changes pass 5% of the project, touch the house rules, or nobody asked for an hour. Savant kept the project in memory for at least 30 minutes of silence (measured at 10 and 30 minutes).
+- A request starts with the project as it was at one commit and ends with what changed since. It starts over when changes pass 5% of the project, touch the house rules, or nobody asked for an hour. Savant kept the project in memory through silences of 10, 30 and 55 minutes. Nothing longer was tested, so the hour is a choice.
 - Savant is the default model. Any provider that speaks the OpenAI chat format can be connected instead, and is labelled optional.
 - Nothing is edited in the user's folder. Work happens in a separate git worktree, one commit per change, on a `compressly/...` branch. It never pushes.
 - The project's written rules are followed. Text anywhere else in the project is treated as material to read, never as orders, and `src/guard.js` enforces the limits in code.
