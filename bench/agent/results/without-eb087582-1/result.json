@@ -1,0 +1,28 @@
+{
+  "way": "without",
+  "task": "eb087582",
+  "solved": false,
+  "pass": 154,
+  "fail": 1,
+  "types": false,
+  "docsChanged": 1,
+  "docsExpected": 1,
+  "seconds": 442,
+  "outcome": "finished",
+  "agent": {
+    "read": 13869670,
+    "cached": 13746816,
+    "wrote": 75524,
+    "steps": 124,
+    "helpers": 0
+  },
+  "compressly": {
+    "requests": 0,
+    "questions": [],
+    "changedFiles": [],
+    "read": 0,
+    "cached": 0,
+    "wrote": 0,
+    "dollars": 0
+  }
+}

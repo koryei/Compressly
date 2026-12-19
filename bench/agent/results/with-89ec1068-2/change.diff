@@ -1,0 +1,1227 @@
+diff --git a/.npmrc b/.npmrc
+deleted file mode 100644
+index a08e3438..00000000
+--- a/.npmrc
++++ /dev/null
+@@ -1,6 +0,0 @@
+-ignore-scripts=true
+-min-release-age=7
+-package-lock=false
+-# find-my-way@9.10.0 was published on 2026-10-10. Remove this exclusion
+-# after 2026-10-17, once it is older than min-release-age.
+-min-release-age-exclude[]=find-my-way
+diff --git a/docs/Guides/Index.md b/docs/Guides/Index.md
+index 1220b0c0..e35910de 100644
+--- a/docs/Guides/Index.md
++++ b/docs/Guides/Index.md
+@@ -23,6 +23,8 @@ This table of contents is in alphabetical order.
+   written with a fluent API and used in Fastify.
+ + [Getting Started](./Getting-Started.md): Introduction tutorial for Fastify.
+   This is where beginners should start.
+++ [Migration Guide (v6)](./Migration-Guide-V6.md): Details how to migrate to
++  Fastify v6 from earlier versions.
+ + [Migration Guide (v4)](./Migration-Guide-V4.md): Details how to migrate to
+   Fastify v4 from earlier versions.
+ + [Migration Guide (v3)](./Migration-Guide-V3.md): Details how to migrate to
+diff --git a/docs/Guides/Migration-Guide-V6.md b/docs/Guides/Migration-Guide-V6.md
+new file mode 100644
+index 00000000..c7e8e2da
+--- /dev/null
++++ b/docs/Guides/Migration-Guide-V6.md
+@@ -0,0 +1,75 @@
++<h1 align="center">Fastify</h1>
++
++## Migration Guide from v5 to v6
++<a id="migration-guide-v6"></a>
++
++The following is a set of guidelines to migrate a Fastify v5 application to
++Fastify v6. The list is not exhaustive, so read the rest of the documentation
++for the other changes.
++
++## Table of Contents
++- [Migration Guide from v5 to v6](#migration-guide-v6)
++  - [`ajv` option](#ajv-option)
++
++### `ajv` option
++<a id="ajv-option"></a>
++
++The top-level `ajv` server option has been removed. Its options now live under
++`schemaController.validatorOptions`, which accepts the same shape: the
++`customOptions`, `plugins` and `onCreate` properties are forwarded unchanged.
++
++Before:
++
++```js
++const fastify = require('fastify')({
++  ajv: {
++    customOptions: {
++      removeAdditional: 'all'
++    }
++  }
++})
++```
++
++After:
++
++```js
++const fastify = require('fastify')({
++  schemaController: {
++    validatorOptions: {
++      customOptions: {
++        removeAdditional: 'all'
++      }
++    }
++  }
++})
++```
++
++The defaults and the `customOptions`/`plugins` checks are now applied by the
++schema controller instead of the factory, so the option is validated the same
++way when it is given to `fastify.setSchemaController()`:
++
++```js
++const fastify = require('fastify')()
++
++fastify.setSchemaController({
++  validatorOptions: {
++    customOptions: {
++      removeAdditional: 'all'
++    }
++  }
++})
++```
++
++Setting the removed `ajv` option throws
++[`FST_ERR_AJV_OPT_REMOVED`](../Reference/Errors.md#fst_err_ajv_opt_removed) so
++the options are never silently ignored.
++
++The two errors about the option shape keep their codes and now name the new
++location:
++
++- [`FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ`](../Reference/Errors.md#fst_err_ajv_custom_options_opt_not_obj)
++- [`FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR`](../Reference/Errors.md#fst_err_ajv_custom_options_opt_not_arr)
++
++See the
++[`schemaController.validatorOptions`](../Reference/Server.md#factory-validator-options)
++reference for the full list of properties.
+diff --git a/docs/Guides/Recommendations.md b/docs/Guides/Recommendations.md
+index 3747a2dc..eef422ab 100644
+--- a/docs/Guides/Recommendations.md
++++ b/docs/Guides/Recommendations.md
+@@ -298,11 +298,12 @@ These patterns can increase latency or reduce throughput in production:
+   performance-sensitive paths. See [Middleware](../Reference/Middleware.md).
+ - Define response schemas to speed up JSON serialization. See
+   [Getting Started - Serialize your data](./Getting-Started.md#serialize-data).
+-- Keep Ajv `allErrors` disabled by default. Enable it only when detailed
+-  validation feedback is needed (for example, form-heavy APIs), and avoid it
+-  on latency-sensitive endpoints. When `allErrors: true` is enabled, validation
+-  can do more work per request and make denial-of-service attacks easier on
+-  untrusted inputs.
++- Keep Ajv `allErrors` disabled by default. Enable it through
++  `schemaController.validatorOptions.customOptions.allErrors` only when
++  detailed validation feedback is needed (for example, form-heavy APIs), and
++  avoid it on latency-sensitive endpoints. When `allErrors: true` is enabled,
++  validation can do more work per request and make denial-of-service attacks
++  easier on untrusted inputs.
+   See also:
+   - [Validation and Serialization - Validator Compiler](../Reference/Validation-and-Serialization.md#schema-validator)
+   - [Ajv Security Risks of Trusted Schemas](https://ajv.js.org/security.html#security-risks-of-trusted-schemas).
+diff --git a/docs/Reference/Errors.md b/docs/Reference/Errors.md
+index f6d73f01..62ad0ae5 100644
+--- a/docs/Reference/Errors.md
++++ b/docs/Reference/Errors.md
+@@ -19,6 +19,7 @@
+     - [FST_ERR_QSP_NOT_FN](#fst_err_qsp_not_fn)
+     - [FST_ERR_SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN](#fst_err_schema_controller_bucket_opt_not_fn)
+     - [FST_ERR_SCHEMA_ERROR_FORMATTER_NOT_FN](#fst_err_schema_error_formatter_not_fn)
++    - [FST_ERR_AJV_OPT_REMOVED](#fst_err_ajv_opt_removed)
+     - [FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ](#fst_err_ajv_custom_options_opt_not_obj)
+     - [FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR](#fst_err_ajv_custom_options_opt_not_arr)
+     - [FST_ERR_CTP_ALREADY_PRESENT](#fst_err_ctp_already_present)
+@@ -385,8 +386,9 @@ Below is a table with all the error codes used by Fastify.
+ | <a id="fst_err_qsp_not_fn">FST_ERR_QSP_NOT_FN</a> | QueryStringParser wrongly specified. | QueryStringParser option should be a function. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+ | <a id="fst_err_schema_controller_bucket_opt_not_fn">FST_ERR_SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN</a> | SchemaController.bucket wrongly specified. | SchemaController.bucket option should be a function. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+ | <a id="fst_err_schema_error_formatter_not_fn">FST_ERR_SCHEMA_ERROR_FORMATTER_NOT_FN</a> | SchemaErrorFormatter option wrongly specified. | SchemaErrorFormatter option should be a non async function. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+-| <a id="fst_err_ajv_custom_options_opt_not_obj">FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ</a> | ajv.customOptions wrongly specified. | ajv.customOptions option should be an object. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+-| <a id="fst_err_ajv_custom_options_opt_not_arr">FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR</a> | ajv.plugins option wrongly specified. | ajv.plugins option should be an array. | [#4554](https://github.com/fastify/fastify/pull/4554) |
++| <a id="fst_err_ajv_opt_removed">FST_ERR_AJV_OPT_REMOVED</a> | The `ajv` server option has been removed. | Use `schemaController.validatorOptions` instead, see [Server](./Server.md#factory-validator-options). | - |
++| <a id="fst_err_ajv_custom_options_opt_not_obj">FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ</a> | `schemaController.validatorOptions.customOptions` wrongly specified. | `schemaController.validatorOptions.customOptions` option should be an object. | [#4554](https://github.com/fastify/fastify/pull/4554) |
++| <a id="fst_err_ajv_custom_options_opt_not_arr">FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR</a> | `schemaController.validatorOptions.plugins` option wrongly specified. | `schemaController.validatorOptions.plugins` option should be an array. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+ | <a id="fst_err_ctp_already_present">FST_ERR_CTP_ALREADY_PRESENT</a> | The parser for this content type was already registered. | Use a different content type or delete the already registered parser. | [#1168](https://github.com/fastify/fastify/pull/1168) |
+ | <a id="fst_err_ctp_invalid_type">FST_ERR_CTP_INVALID_TYPE</a> | `Content-Type` wrongly specified | The `Content-Type` should be a string. | [#1168](https://github.com/fastify/fastify/pull/1168) |
+ | <a id="fst_err_ctp_empty_type">FST_ERR_CTP_EMPTY_TYPE</a> | `Content-Type` is an empty string. | `Content-Type` cannot be an empty string. | [#1168](https://github.com/fastify/fastify/pull/1168) |
+diff --git a/docs/Reference/Server.md b/docs/Reference/Server.md
+index 0c2fa406..77b5385c 100644
+--- a/docs/Reference/Server.md
++++ b/docs/Reference/Server.md
+@@ -30,7 +30,7 @@ describes the properties available in that options object.
+   - [`pluginTimeout`](#plugintimeout)
+   - [`exposeHeadRoutes`](#exposeheadroutes)
+   - [`return503OnClosing`](#return503onclosing)
+-  - [`ajv`](#ajv)
++  - [`schemaController.validatorOptions`](#factory-validator-options)
+   - [`serializerOpts`](#serializeropts)
+   - [`http2SessionTimeout`](#http2sessiontimeout)
+   - [`frameworkErrors`](#frameworkerrors)
+@@ -697,33 +697,48 @@ When `false`, requests arriving during the closing phase are routed and
+ processed normally. They will still receive a `Connection: close` header so that
+ clients do not attempt to reuse the connection.
+ 
+-### `ajv`
+-<a id="factory-ajv"></a>
++### `schemaController.validatorOptions`
++<a id="factory-validator-options"></a>
+ 
+-Configure the Ajv v8 instance used by Fastify without providing a custom one.
+-The default configuration is explained in the
++Configure the Ajv v8 instance Fastify builds by default, without providing a
++custom one. The default configuration is explained in the
+ [#schema-validator](./Validation-and-Serialization.md#schema-validator) section.
+ 
+ ```js
+ const fastify = require('fastify')({
+-  ajv: {
+-    customOptions: {
+-      removeAdditional: 'all' // Refer to [ajv options](https://ajv.js.org/options.html#removeadditional)
+-    },
+-    plugins: [
+-      require('ajv-merge-patch'),
+-      [require('ajv-keywords'), 'instanceof']
+-      // Usage: [plugin, pluginOptions] - Plugin with options
+-      // Usage: plugin - Plugin without options
+-    ],
+-    onCreate: (ajv) => {
+-      // Modify the ajv instance as you need.
+-      ajv.addFormat('myFormat', (data) => typeof data === 'string')
++  schemaController: {
++    validatorOptions: {
++      customOptions: {
++        removeAdditional: 'all' // Refer to [ajv options](https://ajv.js.org/options.html#removeadditional)
++      },
++      plugins: [
++        require('ajv-merge-patch'),
++        [require('ajv-keywords'), 'instanceof']
++        // Usage: [plugin, pluginOptions] - Plugin with options
++        // Usage: plugin - Plugin without options
++      ],
++      onCreate: (ajv) => {
++        // Modify the ajv instance as you need.
++        ajv.addFormat('myFormat', (data) => typeof data === 'string')
++      }
+     }
+   }
+ })
+ ```
+ 
++The options are forwarded to
++[`compilersFactory.buildValidator`](#schema-controller) as its second argument,
++so a custom `buildValidator` receives them as well. The defaults and the
++`customOptions`/`plugins` checks are applied by the schema controller, so they
++also run when the options are given to
++[`setSchemaController()`](#schemacontroller).
++
++> ⚠ The top-level `ajv` server option has been removed in favor of
++> `schemaController.validatorOptions`. Fastify throws
++> [`FST_ERR_AJV_OPT_REMOVED`](./Errors.md#fst_err_ajv_opt_removed) when it is
++> still set. See the
++> [migration guide](../Guides/Migration-Guide-V6.md#ajv-option).
++
+ ### `serializerOpts`
+ <a id="serializer-opts"></a>
+ 
+@@ -1827,6 +1842,7 @@ the `validationCompiler` fails to validate the schema. See
+ This property can be used to fully manage:
+ - `bucket`: where the schemas of your application will be stored
+ - `compilersFactory`: what module must compile the JSON schemas
++- `validatorOptions`: how the default Ajv instance is configured
+ 
+ It can be useful when your schemas are stored in another data structure that is
+ unknown to Fastify.
+@@ -1836,6 +1852,13 @@ to use Ajv v8 JTD or Standalone feature. To use such as JTD or the Standalone
+ mode, refers to the [`@fastify/ajv-compiler`
+ documentation](https://github.com/fastify/ajv-compiler#usage).
+ 
++`validatorOptions` accepts the same shape as the former top-level `ajv` option:
++`customOptions`, `plugins` and `onCreate`. The schema controller applies the
++defaults and the `customOptions`/`plugins` checks, so
++[`setSchemaController()`](#schemacontroller) accepts and validates the option
++too. It is documented in the
++[factory options](#factory-validator-options) section.
++
+ ```js
+ const fastify = Fastify({
+   schemaController: {
+@@ -1880,12 +1903,13 @@ const fastify = Fastify({
+        * It may receive as input the schemas of the parent context if some schemas have been added.
+        * @param {object} externalSchemas these schemas will be returned by the
+        * `bucket.getSchemas()`. Needed to resolve the external references $ref.
+-       * @param {object} ajvServerOption the server `ajv` options to build your compilers accordingly
++       * @param {object} validatorOptions the `schemaController.validatorOptions`
++       * to build your compilers accordingly
+        */
+-      buildValidator: function factory (externalSchemas, ajvServerOption) {
++      buildValidator: function factory (externalSchemas, validatorOptions) {
+         // This factory function must return a schema validator compiler.
+         // See [#schema-validator](./Validation-and-Serialization.md#schema-validator) for details.
+-        const yourAjvInstance = new Ajv(ajvServerOption.customOptions)
++        const yourAjvInstance = new Ajv(validatorOptions.customOptions)
+         return function validatorCompiler ({ schema, method, url, httpPart }) {
+           return yourAjvInstance.compile(schema)
+         }
+diff --git a/docs/Reference/Validation-and-Serialization.md b/docs/Reference/Validation-and-Serialization.md
+index 343e8039..ef6c51d2 100644
+--- a/docs/Reference/Validation-and-Serialization.md
++++ b/docs/Reference/Validation-and-Serialization.md
+@@ -447,14 +447,17 @@ For more information, see [Ajv Coercion](https://ajv.js.org/coercion.html).
+ A list of plugins can be provided for use with the default `ajv` instance.
+ Ensure the plugin is **compatible with the Ajv version shipped within Fastify**.
+ 
+-> Refer to [`ajv options`](./Server.md#ajv) to check plugins format.
++> Refer to [`schemaController.validatorOptions`](./Server.md#factory-validator-options)
++> to check plugins format.
+ 
+ ```js
+ const fastify = require('fastify')({
+-  ajv: {
+-    plugins: [
+-      require('ajv-merge-patch')
+-    ]
++  schemaController: {
++    validatorOptions: {
++      plugins: [
++        require('ajv-merge-patch')
++      ]
++    }
+   }
+ })
+ 
+@@ -530,7 +533,10 @@ configuration](https://github.com/fastify/ajv-compiler#ajv-configuration) is:
+ ```
+ 
+ Modify the baseline configuration by providing
+-[`ajv.customOptions`](./Server.md#factory-ajv) to the Fastify factory.
++[`schemaController.validatorOptions.customOptions`](./Server.md#factory-validator-options)
++to the Fastify factory. The schema controller applies these defaults and checks
++the option, so it can be changed with
++[`setSchemaController()`](./Server.md#schemacontroller) as well.
+ 
+ To change or set additional config options, create a custom instance and
+ override the existing one:
+@@ -1029,15 +1035,17 @@ case:
+ 
+ ```js
+ const fastify = Fastify({
+-  ajv: {
+-    customOptions: {
+-      jsonPointers: true,
+-      // ⚠ Warning: Enabling this option may lead to this security issue https://www.cvedetails.com/cve/CVE-2020-8192/
+-      allErrors: true
+-    },
+-    plugins: [
+-      require('ajv-errors')
+-    ]
++  schemaController: {
++    validatorOptions: {
++      customOptions: {
++        jsonPointers: true,
++        // ⚠ Warning: Enabling this option may lead to this security issue https://www.cvedetails.com/cve/CVE-2020-8192/
++        allErrors: true
++      },
++      plugins: [
++        require('ajv-errors')
++      ]
++    }
+   }
+ })
+ 
+diff --git a/fastify.d.ts b/fastify.d.ts
+index 394db9d7..0d1f62ac 100644
+--- a/fastify.d.ts
++++ b/fastify.d.ts
+@@ -3,7 +3,7 @@ import * as http2 from 'node:http2'
+ import * as https from 'node:https'
+ import { Socket } from 'node:net'
+ 
+-import { BuildCompilerFromPool, ValidatorFactory } from '@fastify/ajv-compiler'
++import { ValidatorFactory } from '@fastify/ajv-compiler'
+ import { FastifyError } from '@fastify/error'
+ import { Options as FJSOptions, SerializerFactory } from '@fastify/fast-json-stringify-compiler'
+ import { ConstraintStrategy, Config as FindMyWayConfig, HTTPVersion } from 'find-my-way'
+@@ -28,7 +28,7 @@ import { FastifyRegister, FastifyRegisterOptions, RegisterOptions } from './type
+ import { FastifyReply } from './types/reply'
+ import { FastifyRequest, RequestGenericInterface } from './types/request'
+ import { RouteGenericInterface, RouteHandler, RouteHandlerMethod, RouteOptions, RouteShorthandMethod, RouteShorthandOptions, RouteShorthandOptionsWithHandler } from './types/route'
+-import { FastifySchema, FastifySchemaCompiler, FastifySchemaValidationError, FastifySerializerCompiler, SchemaErrorDataVar, SchemaErrorFormatter } from './types/schema'
++import { FastifySchema, FastifySchemaCompiler, FastifySchemaValidationError, FastifySerializerCompiler, FastifyValidatorOptions, SchemaErrorDataVar, SchemaErrorFormatter } from './types/schema'
+ import { FastifyServerFactory, FastifyServerFactoryHandler } from './types/server-factory'
+ import { FastifyTypeProvider, FastifyTypeProviderDefault, SafePromiseLike } from './types/type-provider'
+ import { ContextConfigDefault, HTTPMethods, RawReplyDefaultExpression, RawRequestDefaultExpression, RawServerBase, RawServerDefault, RequestBodyDefault, RequestHeadersDefault, RequestParamsDefault, RequestQuerystringDefault } from './types/utils'
+@@ -156,9 +156,9 @@ declare namespace fastify {
+         buildValidator?: ValidatorFactory;
+         buildSerializer?: SerializerFactory;
+       };
++      validatorOptions?: FastifyValidatorOptions;
+     };
+     return503OnClosing?: boolean,
+-    ajv?: Parameters<BuildCompilerFromPool>[1],
+     frameworkErrors?: <
+       RequestGeneric extends RequestGenericInterface = RequestGenericInterface,
+       TypeProvider extends FastifyTypeProvider = FastifyTypeProviderDefault,
+diff --git a/fastify.js b/fastify.js
+index 3fb188a9..ec729bd9 100644
+--- a/fastify.js
++++ b/fastify.js
+@@ -76,8 +76,7 @@ const {
+   FST_ERR_OPTIONS_NOT_OBJ,
+   FST_ERR_QSP_NOT_FN,
+   FST_ERR_SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN,
+-  FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ,
+-  FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR,
++  FST_ERR_AJV_OPT_REMOVED,
+   FST_ERR_INSTANCE_ALREADY_STARTED,
+   FST_ERR_REOPENED_CLOSE_SERVER,
+   FST_ERR_ROUTE_REWRITE_NOT_STR,
+@@ -920,16 +919,8 @@ function processOptions (options, defaultRoute, onBadUrl, onMaxParamLength) {
+   const genReqId = reqIdGenFactory(requestIdHeader, options.genReqId)
+   options.bodyLimit = options.bodyLimit || defaultInitOptions.bodyLimit
+ 
+-  const ajvOptions = Object.assign({
+-    customOptions: {},
+-    plugins: []
+-  }, options.ajv)
+-
+-  if (!ajvOptions.customOptions || Object.prototype.toString.call(ajvOptions.customOptions) !== '[object Object]') {
+-    throw new FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ(typeof ajvOptions.customOptions)
+-  }
+-  if (!ajvOptions.plugins || !Array.isArray(ajvOptions.plugins)) {
+-    throw new FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR(typeof ajvOptions.plugins)
++  if (options.ajv !== undefined) {
++    throw new FST_ERR_AJV_OPT_REMOVED()
+   }
+ 
+   const { logger, hasLogger } = createLogger(options)
+@@ -945,7 +936,6 @@ function processOptions (options, defaultRoute, onBadUrl, onMaxParamLength) {
+   options.requestTimeout = options.requestTimeout || defaultInitOptions.requestTimeout
+   options.logger = logger
+   options.requestIdHeader = requestIdHeader
+-  options.ajv = ajvOptions
+   options.clientErrorHandler = options.clientErrorHandler || defaultClientErrorHandler
+   options.allowErrorHandlerOverride = options.allowErrorHandlerOverride ?? defaultInitOptions.allowErrorHandlerOverride
+ 
+diff --git a/lib/errors.js b/lib/errors.js
+index cd0a8708..1ed30457 100644
+--- a/lib/errors.js
++++ b/lib/errors.js
+@@ -41,15 +41,21 @@ const codes = {
+     500,
+     TypeError
+   ),
++  FST_ERR_AJV_OPT_REMOVED: createError(
++    'FST_ERR_AJV_OPT_REMOVED',
++    'The ajv option has been removed. Use schemaController.validatorOptions instead.',
++    500,
++    TypeError
++  ),
+   FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ: createError(
+     'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ',
+-    "ajv.customOptions option should be an object, instead got '%s'",
++    "schemaController.validatorOptions.customOptions option should be an object, instead got '%s'",
+     500,
+     TypeError
+   ),
+   FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR: createError(
+     'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR',
+-    "ajv.plugins option should be an array, instead got '%s'",
++    "schemaController.validatorOptions.plugins option should be an array, instead got '%s'",
+     500,
+     TypeError
+   ),
+diff --git a/lib/request.js b/lib/request.js
+index f0c65cc2..3ef26995 100644
+--- a/lib/request.js
++++ b/lib/request.js
+@@ -8,7 +8,6 @@ const {
+   kSchemaParams,
+   kSchemaQuerystring,
+   kSchemaController,
+-  kOptions,
+   kRequestCacheValidateFns,
+   kRequestContentType,
+   kRouteContext,
+@@ -321,7 +320,7 @@ Object.defineProperties(Request.prototype, {
+         (
+           // We compile the schemas if no custom validatorCompiler is provided
+           // nor set
+-          this.server[kSchemaController].setupValidator(this.server[kOptions]) ||
++          this.server[kSchemaController].setupValidator() ||
+           this.server[kSchemaController].validatorCompiler
+         )
+ 
+diff --git a/lib/route.js b/lib/route.js
+index 5f881892..60dc03fc 100644
+--- a/lib/route.js
++++ b/lib/route.js
+@@ -426,7 +426,7 @@ function buildRouting (options) {
+               opts.schema.querystring !== undefined ||
+               opts.schema.params !== undefined
+             if (!opts.validatorCompiler && hasValidationSchema) {
+-              schemaController.setupValidator(this[kOptions])
++              schemaController.setupValidator()
+             }
+             try {
+               const isCustom = typeof opts?.validatorCompiler === 'function' ||
+diff --git a/lib/schema-controller.js b/lib/schema-controller.js
+index 273ed5a4..da41c386 100644
+--- a/lib/schema-controller.js
++++ b/lib/schema-controller.js
+@@ -1,6 +1,34 @@
+ 'use strict'
+ 
+ const { buildSchemas } = require('./schemas')
++const {
++  FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ,
++  FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR
++} = require('./errors')
++
++/**
++ * Applies the Ajv defaults and rejects the malformed values.
++ * This runs for every controller, so the same options and the same errors
++ * apply whether `validatorOptions` is passed to the factory or later to
++ * `fastify.setSchemaController()`.
++ * @param {object} validatorOptions: the `schemaController.validatorOptions` server option
++ * @return {object}: the options handed to `compilersFactory.buildValidator`
++ */
++function buildValidatorOptions (validatorOptions) {
++  const options = Object.assign({
++    customOptions: {},
++    plugins: []
++  }, validatorOptions)
++
++  if (!options.customOptions || Object.prototype.toString.call(options.customOptions) !== '[object Object]') {
++    throw new FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ(typeof options.customOptions)
++  }
++  if (!options.plugins || !Array.isArray(options.plugins)) {
++    throw new FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR(typeof options.plugins)
++  }
++
++  return options
++}
+ 
+ /**
+  * Called at every fastify context that is being created.
+@@ -30,6 +58,7 @@ function buildSchemaController (parentSchemaCtrl, opts) {
+   const option = {
+     bucket: (opts && opts.bucket) || buildSchemas,
+     compilersFactory,
++    validatorOptions: opts?.validatorOptions,
+     isCustomValidatorCompiler: typeof opts?.compilersFactory?.buildValidator === 'function',
+     isCustomSerializerCompiler: typeof opts?.compilersFactory?.buildSerializer === 'function'
+   }
+@@ -44,6 +73,11 @@ class SchemaController {
+ 
+     this.compilersFactory = this.opts.compilersFactory
+ 
++    // The Ajv options live on the controller rather than on the server options,
++    // so a child context inherits them and `setSchemaController()` can replace
++    // them. Resolving them here keeps the defaults and the checks in one place.
++    this.validatorOptions = buildValidatorOptions(this.opts.validatorOptions)
++
+     if (parent) {
+       this.schemaBucket = this.opts.bucket(parent.getSchemas())
+       this.validatorCompiler = parent.getValidatorCompiler()
+@@ -135,14 +169,13 @@ class SchemaController {
+   /**
+    * This method will be called when a validator must be setup.
+    * Do not setup the compiler more than once
+-   * @param {object} serverOptions the fastify server options
+    */
+-  setupValidator (serverOptions) {
++  setupValidator () {
+     const isReady = this.validatorCompiler !== undefined && !this.addedSchemas
+     if (isReady) {
+       return
+     }
+-    this.validatorCompiler = this.getValidatorBuilder()(this.schemaBucket.getSchemas(), serverOptions.ajv)
++    this.validatorCompiler = this.getValidatorBuilder()(this.schemaBucket.getSchemas(), this.validatorOptions)
+   }
+ 
+   /**
+diff --git a/test/fastify-instance.test.js b/test/fastify-instance.test.js
+index 69996b6d..b1e68b52 100644
+--- a/test/fastify-instance.test.js
++++ b/test/fastify-instance.test.js
+@@ -8,6 +8,7 @@ const {
+   kOptions,
+   kErrorHandler,
+   kChildLoggerFactory,
++  kSchemaController,
+   kState
+ } = require('../lib/symbols')
+ 
+@@ -18,16 +19,18 @@ test('root fastify instance is an object', t => {
+   t.assert.strictEqual(typeof Fastify(), 'object')
+ })
+ 
+-test('fastify instance should contains ajv options', t => {
++test('fastify instance should contains validator options', t => {
+   t.plan(1)
+   const fastify = Fastify({
+-    ajv: {
+-      customOptions: {
+-        nullable: false
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          nullable: false
++        }
+       }
+     }
+   })
+-  t.assert.deepStrictEqual(fastify[kOptions].ajv, {
++  t.assert.deepStrictEqual(fastify[kSchemaController].validatorOptions, {
+     customOptions: {
+       nullable: false
+     },
+@@ -35,17 +38,19 @@ test('fastify instance should contains ajv options', t => {
+   })
+ })
+ 
+-test('fastify instance should contains ajv options.plugins nested arrays', t => {
++test('fastify instance should contains validator options.plugins nested arrays', t => {
+   t.plan(1)
+   const fastify = Fastify({
+-    ajv: {
+-      customOptions: {
+-        nullable: false
+-      },
+-      plugins: [[]]
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          nullable: false
++        },
++        plugins: [[]]
++      }
+     }
+   })
+-  t.assert.deepStrictEqual(fastify[kOptions].ajv, {
++  t.assert.deepStrictEqual(fastify[kSchemaController].validatorOptions, {
+     customOptions: {
+       nullable: false
+     },
+@@ -53,23 +58,48 @@ test('fastify instance should contains ajv options.plugins nested arrays', t =>
+   })
+ })
+ 
+-test('fastify instance get invalid ajv options', t => {
++test('fastify instance does not set the removed ajv option', t => {
+   t.plan(1)
+-  t.assert.throws(() => Fastify({
+-    ajv: {
+-      customOptions: 8
+-    }
+-  }))
++  t.assert.strictEqual(Fastify()[kOptions].ajv, undefined)
+ })
+ 
+-test('fastify instance get invalid ajv options.plugins', t => {
++test('fastify instance throws when the ajv option is used', t => {
++  t.plan(2)
++  t.assert.throws(() => Fastify({ ajv: {} }), { code: 'FST_ERR_AJV_OPT_REMOVED' })
++  t.assert.throws(() => Fastify({ ajv: { customOptions: 8 } }), { code: 'FST_ERR_AJV_OPT_REMOVED' })
++})
++
++test('fastify instance get invalid validator options', t => {
+   t.plan(1)
+   t.assert.throws(() => Fastify({
+-    ajv: {
+-      customOptions: {},
+-      plugins: 8
++    schemaController: {
++      validatorOptions: {
++        customOptions: 8
++      }
+     }
+-  }))
++  }), { code: 'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ' })
++})
++
++test('fastify instance get invalid validator options.plugins', t => {
++  t.plan(1)
++  t.assert.throws(() => Fastify({
++    schemaController: {
++      validatorOptions: {
++        customOptions: {},
++        plugins: 8
++      }
++    }
++  }), { code: 'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR' })
++})
++
++test('fastify instance validates validator options through setSchemaController', t => {
++  t.plan(2)
++  t.assert.throws(
++    () => Fastify().setSchemaController({ validatorOptions: { customOptions: 8 } }),
++    { code: 'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ' })
++  t.assert.throws(
++    () => Fastify().setSchemaController({ validatorOptions: { plugins: 8 } }),
++    { code: 'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR' })
+ })
+ 
+ test('fastify instance should contain default errorHandler', t => {
+diff --git a/test/internals/errors.test.js b/test/internals/errors.test.js
+index 89bcb46b..5051b9f4 100644
+--- a/test/internals/errors.test.js
++++ b/test/internals/errors.test.js
+@@ -5,7 +5,7 @@ const errors = require('../../lib/errors')
+ const { readFileSync } = require('node:fs')
+ const { resolve } = require('node:path')
+ 
+-const expectedErrors = 94
++const expectedErrors = 95
+ 
+ test(`should expose ${expectedErrors} errors`, t => {
+   t.plan(1)
+@@ -80,12 +80,22 @@ test('FST_ERR_SCHEMA_ERROR_FORMATTER_NOT_FN', t => {
+   t.assert.ok(error instanceof TypeError)
+ })
+ 
++test('FST_ERR_AJV_OPT_REMOVED', t => {
++  t.plan(5)
++  const error = new errors.FST_ERR_AJV_OPT_REMOVED()
++  t.assert.strictEqual(error.name, 'FastifyError')
++  t.assert.strictEqual(error.code, 'FST_ERR_AJV_OPT_REMOVED')
++  t.assert.strictEqual(error.message, 'The ajv option has been removed. Use schemaController.validatorOptions instead.')
++  t.assert.strictEqual(error.statusCode, 500)
++  t.assert.ok(error instanceof TypeError)
++})
++
+ test('FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ', t => {
+   t.plan(5)
+   const error = new errors.FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ()
+   t.assert.strictEqual(error.name, 'FastifyError')
+   t.assert.strictEqual(error.code, 'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ')
+-  t.assert.strictEqual(error.message, "ajv.customOptions option should be an object, instead got '%s'")
++  t.assert.strictEqual(error.message, "schemaController.validatorOptions.customOptions option should be an object, instead got '%s'")
+   t.assert.strictEqual(error.statusCode, 500)
+   t.assert.ok(error instanceof TypeError)
+ })
+@@ -95,7 +105,7 @@ test('FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR', t => {
+   const error = new errors.FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR()
+   t.assert.strictEqual(error.name, 'FastifyError')
+   t.assert.strictEqual(error.code, 'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR')
+-  t.assert.strictEqual(error.message, "ajv.plugins option should be an array, instead got '%s'")
++  t.assert.strictEqual(error.message, "schemaController.validatorOptions.plugins option should be an array, instead got '%s'")
+   t.assert.strictEqual(error.statusCode, 500)
+   t.assert.ok(error instanceof TypeError)
+ })
+diff --git a/test/schema-examples.test.js b/test/schema-examples.test.js
+index 7292a813..b23f8bbe 100644
+--- a/test/schema-examples.test.js
++++ b/test/schema-examples.test.js
+@@ -106,9 +106,11 @@ test('Example - get schema encapsulated', async t => {
+ test('Example - validation', (t, done) => {
+   t.plan(1)
+   const fastify = Fastify({
+-    ajv: {
+-      customOptions: {
+-        allowUnionTypes: true
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          allowUnionTypes: true
++        }
+       }
+     }
+   })
+@@ -185,10 +187,12 @@ test('Example - ajv config', (t, done) => {
+   t.plan(1)
+ 
+   const fastify = Fastify({
+-    ajv: {
+-      plugins: [
+-        require('ajv-merge-patch')
+-      ]
++    schemaController: {
++      validatorOptions: {
++        plugins: [
++          require('ajv-merge-patch')
++        ]
++      }
+     }
+   })
+ 
+@@ -495,11 +499,13 @@ test('should return custom error messages with ajv-errors', (t, done) => {
+   t.plan(3)
+ 
+   const fastify = Fastify({
+-    ajv: {
+-      customOptions: { allErrors: true },
+-      plugins: [
+-        require('ajv-errors')
+-      ]
++    schemaController: {
++      validatorOptions: {
++        customOptions: { allErrors: true },
++        plugins: [
++          require('ajv-errors')
++        ]
++      }
+     }
+   })
+ 
+@@ -555,10 +561,12 @@ test('should be able to handle formats of ajv-formats when added by plugins opti
+   t.plan(3)
+ 
+   const fastify = Fastify({
+-    ajv: {
+-      plugins: [
+-        require('ajv-formats')
+-      ]
++    schemaController: {
++      validatorOptions: {
++        plugins: [
++          require('ajv-formats')
++        ]
++      }
+     }
+   })
+ 
+@@ -622,8 +630,10 @@ test('should return localized error messages with ajv-i18n', (t, done) => {
+   }
+ 
+   const fastify = Fastify({
+-    ajv: {
+-      customOptions: { allErrors: true }
++    schemaController: {
++      validatorOptions: {
++        customOptions: { allErrors: true }
++      }
+     }
+   })
+ 
+diff --git a/test/schema-special-usage.test.js b/test/schema-special-usage.test.js
+index 7356677f..3b4c7107 100644
+--- a/test/schema-special-usage.test.js
++++ b/test/schema-special-usage.test.js
+@@ -14,13 +14,15 @@ const { waitForCb } = require('./helper')
+ test('Ajv plugins array parameter', (t, testDone) => {
+   t.plan(3)
+   const fastify = Fastify({
+-    ajv: {
+-      customOptions: {
+-        allErrors: true
+-      },
+-      plugins: [
+-        [ajvErrors, { singleError: '@@@@' }]
+-      ]
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          allErrors: true
++        },
++        plugins: [
++          [ajvErrors, { singleError: '@@@@' }]
++        ]
++      }
+     }
+   })
+ 
+@@ -62,10 +64,12 @@ test('Ajv plugins array parameter', (t, testDone) => {
+ test('Should handle root $merge keywords in header', (t, testDone) => {
+   t.plan(5)
+   const fastify = Fastify({
+-    ajv: {
+-      plugins: [
+-        ajvMergePatch
+-      ]
++    schemaController: {
++      validatorOptions: {
++        plugins: [
++          ajvMergePatch
++        ]
++      }
+     }
+   })
+ 
+@@ -114,10 +118,12 @@ test('Should handle root $merge keywords in header', (t, testDone) => {
+ test('Should handle root $patch keywords in header', (t, testDone) => {
+   t.plan(5)
+   const fastify = Fastify({
+-    ajv: {
+-      plugins: [
+-        ajvMergePatch
+-      ]
++    schemaController: {
++      validatorOptions: {
++        plugins: [
++          ajvMergePatch
++        ]
++      }
+     }
+   })
+ 
+@@ -175,8 +181,10 @@ test('Should handle root $patch keywords in header', (t, testDone) => {
+ test('Should handle $merge keywords in body', (t, testDone) => {
+   t.plan(5)
+   const fastify = Fastify({
+-    ajv: {
+-      plugins: [ajvMergePatch]
++    schemaController: {
++      validatorOptions: {
++        plugins: [ajvMergePatch]
++      }
+     }
+   })
+ 
+@@ -227,8 +235,10 @@ test('Should handle $merge keywords in body', (t, testDone) => {
+ test('Should handle $patch keywords in body', (t, testDone) => {
+   t.plan(5)
+   const fastify = Fastify({
+-    ajv: {
+-      plugins: [ajvMergePatch]
++    schemaController: {
++      validatorOptions: {
++        plugins: [ajvMergePatch]
++      }
+     }
+   })
+ 
+@@ -825,21 +835,23 @@ test('Supports async AJV validation', (t, testDone) => {
+ 
+   const fastify = Fastify({
+     exposeHeadRoutes: false,
+-    ajv: {
+-      customOptions: {
+-        allErrors: true,
+-        keywords: [
+-          {
+-            keyword: 'idExists',
+-            async: true,
+-            type: 'number',
+-            validate: checkIdExists
+-          }
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          allErrors: true,
++          keywords: [
++            {
++              keyword: 'idExists',
++              async: true,
++              type: 'number',
++              validate: checkIdExists
++            }
++          ]
++        },
++        plugins: [
++          [ajvErrors, { singleError: '@@@@' }]
+         ]
+-      },
+-      plugins: [
+-        [ajvErrors, { singleError: '@@@@' }]
+-      ]
++      }
+     }
+   })
+ 
+@@ -1023,17 +1035,19 @@ test('async custom validator resolving false uses its validation errors', async
+ test('Check all the async AJV validation paths', async (t) => {
+   const fastify = Fastify({
+     exposeHeadRoutes: false,
+-    ajv: {
+-      customOptions: {
+-        allErrors: true,
+-        keywords: [
+-          {
+-            keyword: 'idExists',
+-            async: true,
+-            type: 'number',
+-            validate: checkIdExists
+-          }
+-        ]
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          allErrors: true,
++          keywords: [
++            {
++              keyword: 'idExists',
++              async: true,
++              type: 'number',
++              validate: checkIdExists
++            }
++          ]
++        }
+       }
+     }
+   })
+@@ -1137,17 +1151,19 @@ test('Check all the async AJV validation paths', async (t) => {
+ test('Check mixed sync and async AJV validations', async (t) => {
+   const fastify = Fastify({
+     exposeHeadRoutes: false,
+-    ajv: {
+-      customOptions: {
+-        allErrors: true,
+-        keywords: [
+-          {
+-            keyword: 'idExists',
+-            async: true,
+-            type: 'number',
+-            validate: checkIdExists
+-          }
+-        ]
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          allErrors: true,
++          keywords: [
++            {
++              keyword: 'idExists',
++              async: true,
++              type: 'number',
++              validate: checkIdExists
++            }
++          ]
++        }
+       }
+     }
+   })
+@@ -1317,17 +1333,19 @@ test('Check mixed sync and async AJV validations', async (t) => {
+ test('Check if hooks and attachValidation work with AJV validations', async (t) => {
+   const fastify = Fastify({
+     exposeHeadRoutes: false,
+-    ajv: {
+-      customOptions: {
+-        allErrors: true,
+-        keywords: [
+-          {
+-            keyword: 'idExists',
+-            async: true,
+-            type: 'number',
+-            validate: checkIdExists
+-          }
+-        ]
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          allErrors: true,
++          keywords: [
++            {
++              keyword: 'idExists',
++              async: true,
++              type: 'number',
++              validate: checkIdExists
++            }
++          ]
++        }
+       }
+     }
+   })
+diff --git a/test/schema-validation.test.js b/test/schema-validation.test.js
+index a4ded4d5..12124e00 100644
+--- a/test/schema-validation.test.js
++++ b/test/schema-validation.test.js
+@@ -1031,9 +1031,11 @@ test('Custom AJV settings - pt1', (t, testDone) => {
+ test('Custom AJV settings - pt2', (t, testDone) => {
+   t.plan(2)
+   const fastify = Fastify({
+-    ajv: {
+-      customOptions: {
+-        coerceTypes: false
++    schemaController: {
++      validatorOptions: {
++        customOptions: {
++          coerceTypes: false
++        }
+       }
+     }
+   })
+@@ -2072,7 +2074,7 @@ test('header schema detects a $ref inside propertyNames nested in an array', asy
+ 
+ test('header schema normalization traverses dependent schema keywords', async t => {
+   const fastify = Fastify({
+-    ajv: { customOptions: { strictSchema: false } }
++    schemaController: { validatorOptions: { customOptions: { strictSchema: false } } }
+   })
+ 
+   fastify.get('/', {
+@@ -2179,7 +2181,7 @@ test('header schema propertyNames: not-enum deny-list is lowercased', async t =>
+ 
+ test('header schema propertyNames: non-string enum items are left untouched', async t => {
+   const fastify = Fastify({
+-    ajv: { customOptions: { strictSchema: false } }
++    schemaController: { validatorOptions: { customOptions: { strictSchema: false } } }
+   })
+ 
+   fastify.get('/', {
+diff --git a/test/types/errors.tst.ts b/test/types/errors.tst.ts
+index 1dc1f7fd..18db3436 100644
+--- a/test/types/errors.tst.ts
++++ b/test/types/errors.tst.ts
+@@ -7,6 +7,7 @@ expect(errorCodes.FST_ERR_OPTIONS_NOT_OBJ).type.toBeAssignableTo<FastifyErrorCon
+ expect(errorCodes.FST_ERR_QSP_NOT_FN).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_SCHEMA_ERROR_FORMATTER_NOT_FN).type.toBeAssignableTo<FastifyErrorConstructor>()
++expect(errorCodes.FST_ERR_AJV_OPT_REMOVED).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR).type.toBeAssignableTo<FastifyErrorConstructor>()
+ expect(errorCodes.FST_ERR_VALIDATION).type.toBeAssignableTo<FastifyErrorConstructor>()
+diff --git a/test/types/fastify.tst.ts b/test/types/fastify.tst.ts
+index b522dca9..716f1b73 100644
+--- a/test/types/fastify.tst.ts
++++ b/test/types/fastify.tst.ts
+@@ -246,37 +246,49 @@ expect(fastify({
+ })).type.toBeAssignableTo<FastifyInstance>()
+ expect(fastify({ return503OnClosing: true })).type.toBeAssignableTo<FastifyInstance>()
+ expect(fastify({
+-  ajv: {
+-    customOptions: {
+-      removeAdditional: 'all'
+-    },
+-    plugins: [(ajv: Ajv): Ajv => ajv]
+-  }
+-})).type.toBeAssignableTo<FastifyInstance>()
+-expect(fastify({
+-  ajv: {
+-    plugins: [[(ajv: Ajv): Ajv => ajv, ['keyword1', 'keyword2']]]
+-  }
+-})).type.toBeAssignableTo<FastifyInstance>()
+-fastify({
+-  ajv: {
+-    customOptions: {
+-      removeAdditional: 'all'
+-    },
+-    plugins: [
+-      // @ts-expect-error  Type 'void' is not assignable to type 'Ajv'.
+-      () => { }
+-    ]
+-  }
+-})
+-expect(fastify({
+-  ajv: {
+-    onCreate: (ajvInstance) => {
+-      expect(ajvInstance).type.toBe<Ajv>()
+-      return ajvInstance
++  schemaController: {
++    validatorOptions: {
++      customOptions: {
++        removeAdditional: 'all'
++      },
++      plugins: [(ajv: Ajv): Ajv => ajv]
+     }
+   }
+ })).type.toBeAssignableTo<FastifyInstance>()
++expect(fastify({
++  schemaController: {
++    validatorOptions: {
++      plugins: [[(ajv: Ajv): Ajv => ajv, ['keyword1', 'keyword2']]]
++    }
++  }
++})).type.toBeAssignableTo<FastifyInstance>()
++fastify({
++  schemaController: {
++    validatorOptions: {
++      customOptions: {
++        removeAdditional: 'all'
++      },
++      plugins: [
++        // @ts-expect-error  Type 'void' is not assignable to type 'Ajv'.
++        () => { }
++      ]
++    }
++  }
++})
++expect(fastify({
++  schemaController: {
++    validatorOptions: {
++      onCreate: (ajvInstance) => {
++        expect(ajvInstance).type.toBe<Ajv>()
++        return ajvInstance
++      }
++    }
++  }
++})).type.toBeAssignableTo<FastifyInstance>()
++// The top-level `ajv` option has been replaced by
++// `schemaController.validatorOptions` and must not type-check anymore.
++// @ts-expect-error  No overload matches this call.
++fastify({ ajv: { customOptions: { removeAdditional: 'all' } } })
+ expect(fastify({ frameworkErrors: () => { } })).type.toBeAssignableTo<FastifyInstance>()
+ expect(fastify({
+   rewriteUrl: function (req) {
+diff --git a/test/types/instance.tst.ts b/test/types/instance.tst.ts
+index 352691d6..5e0e47ca 100644
+--- a/test/types/instance.tst.ts
++++ b/test/types/instance.tst.ts
+@@ -1,4 +1,5 @@
+ import { AddressInfo } from 'node:net'
++import Ajv from 'ajv'
+ import { ConstraintStrategy, Config as FindMyWayConfig } from 'find-my-way'
+ import { expect } from 'tstyche'
+ import fastify, {
+@@ -190,6 +191,19 @@ server.setSchemaController({
+   }
+ })
+ 
++server.setSchemaController({
++  validatorOptions: {
++    customOptions: {
++      removeAdditional: 'all'
++    },
++    plugins: [(ajv): typeof ajv => ajv],
++    onCreate (ajv) {
++      expect(ajv).type.toBe<Ajv>()
++      return ajv
++    }
++  }
++})
++
+ function invalidSchemaController (schemaControllerOptions: FastifySchemaControllerOptions) { }
+ // @ts-expect-error  Type '(schemaControllerOptions: FastifySchemaControllerOptions) => void' has no properties in common with type 'FastifySchemaControllerOptions'.
+ server.setSchemaController(invalidSchemaController)
+diff --git a/types/errors.d.ts b/types/errors.d.ts
+index 557891c0..2a1b3b3e 100644
+--- a/types/errors.d.ts
++++ b/types/errors.d.ts
+@@ -6,6 +6,7 @@ export type FastifyErrorCodes = Record<
+   'FST_ERR_QSP_NOT_FN' |
+   'FST_ERR_SCHEMA_CONTROLLER_BUCKET_OPT_NOT_FN' |
+   'FST_ERR_SCHEMA_ERROR_FORMATTER_NOT_FN' |
++  'FST_ERR_AJV_OPT_REMOVED' |
+   'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_OBJ' |
+   'FST_ERR_AJV_CUSTOM_OPTIONS_OPT_NOT_ARR' |
+   'FST_ERR_VALIDATION' |
+diff --git a/types/schema.d.ts b/types/schema.d.ts
+index 40a8dd1c..edbba0b3 100644
+--- a/types/schema.d.ts
++++ b/types/schema.d.ts
+@@ -1,4 +1,4 @@
+-import { ValidatorFactory } from '@fastify/ajv-compiler'
++import { BuildCompilerFromPool, ValidatorFactory } from '@fastify/ajv-compiler'
+ import { SerializerFactory } from '@fastify/fast-json-stringify-compiler'
+ import { FastifyInstance, SafePromiseLike } from '../fastify'
+ /**
+@@ -44,6 +44,15 @@ export type FastifySchemaCompiler<T> = (routeSchema: FastifyRouteSchemaDef<T>) =
+ 
+ export type FastifySerializerCompiler<T> = (routeSchema: FastifyRouteSchemaDef<T>) => (data: any) => string
+ 
++/**
++ * The options handed to `compilersFactory.buildValidator`.
++ * They configure the Ajv instance Fastify builds by default: `customOptions`
++ * are merged into the Ajv options, `plugins` are applied to the Ajv instance,
++ * `onCreate` receives the instance, and `mode: 'JTD'` switches the default
++ * validator to JTD.
++ */
++export type FastifyValidatorOptions = Parameters<BuildCompilerFromPool>[1]
++
+ export interface FastifySchemaControllerOptions {
+   bucket?: (parentSchemas?: unknown) => {
+     add(schema: unknown): FastifyInstance;
+@@ -54,6 +63,7 @@ export interface FastifySchemaControllerOptions {
+     buildValidator?: ValidatorFactory;
+     buildSerializer?: SerializerFactory;
+   };
++  validatorOptions?: FastifyValidatorOptions;
+ }
+ 
+ export type SchemaErrorDataVar = 'body' | 'headers' | 'params' | 'querystring'

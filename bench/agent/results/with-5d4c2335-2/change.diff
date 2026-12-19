@@ -1,0 +1,536 @@
+diff --git a/.npmrc b/.npmrc
+deleted file mode 100644
+index a08e3438..00000000
+--- a/.npmrc
++++ /dev/null
+@@ -1,6 +0,0 @@
+-ignore-scripts=true
+-min-release-age=7
+-package-lock=false
+-# find-my-way@9.10.0 was published on 2026-10-10. Remove this exclusion
+-# after 2026-10-17, once it is older than min-release-age.
+-min-release-age-exclude[]=find-my-way
+diff --git a/docs/Guides/Database.md b/docs/Guides/Database.md
+index 91925cf5..4fc01887 100644
+--- a/docs/Guides/Database.md
++++ b/docs/Guides/Database.md
+@@ -202,6 +202,22 @@ function fastifyMysql(fastify, options, done) {
+ export default fp(fastifyMysql, { name: 'fastify-mysql-example' })
+ ```
+ 
++If the library hands you a client that implements
++[`Symbol.asyncDispose` or `Symbol.dispose`](../Reference/Hooks.md#onclose-disposable),
++and the connection is only needed while the server is running, you do not need
++a hook function at all:
++
++```javascript
++function clientPlugin (fastify, options, done) {
++  const client = createClient(options)
++
++  // the client is disposed when the server closes
++  fastify.addHook('onClose', client)
++
++  done()
++}
++```
++
+ ### Migrations
+ 
+ Database schema migrations are an integral part of database management and
+diff --git a/docs/Reference/Errors.md b/docs/Reference/Errors.md
+index 2b7ddeea..21937369 100644
+--- a/docs/Reference/Errors.md
++++ b/docs/Reference/Errors.md
+@@ -406,7 +406,7 @@ Below is a table with all the error codes used by Fastify.
+ | <a id="fst_err_dec_reference_type">FST_ERR_DEC_REFERENCE_TYPE</a> | The decorator cannot be a reference type. | Define the decorator with a getter/setter interface or an empty decorator with a hook. | [#5462](https://github.com/fastify/fastify/pull/5462) |
+ | <a id="fst_err_dec_undeclared">FST_ERR_DEC_UNDECLARED</a> | An attempt was made to access a decorator that has not been declared. | Declare the decorator before using it. | [#5768](https://github.com/fastify/fastify/pull/5768)
+ | <a id="fst_err_hook_invalid_type">FST_ERR_HOOK_INVALID_TYPE</a> | The hook name must be a string. | Use a string for the hook name. | [#1168](https://github.com/fastify/fastify/pull/1168) |
+-| <a id="fst_err_hook_invalid_handler">FST_ERR_HOOK_INVALID_HANDLER</a> | The hook callback must be a function. | Use a function for the hook callback. | [#1168](https://github.com/fastify/fastify/pull/1168) |
++| <a id="fst_err_hook_invalid_handler">FST_ERR_HOOK_INVALID_HANDLER</a> | The hook callback must be a function, or a `Disposable`/`AsyncDisposable` resource for `onClose`. | Use a function for the hook callback, or a resource implementing `Symbol.asyncDispose` or `Symbol.dispose` for [`onClose`](./Hooks.md#onclose-disposable). | [#1168](https://github.com/fastify/fastify/pull/1168) |
+ | <a id="fst_err_hook_invalid_async_handler">FST_ERR_HOOK_INVALID_ASYNC_HANDLER</a> | Async function has too many arguments. Async hooks should not use the `done` argument. | Remove the `done` argument from the async hook. | [#4367](https://github.com/fastify/fastify/pull/4367) |
+ | <a id="fst_err_hook_not_supported">FST_ERR_HOOK_NOT_SUPPORTED</a> | The hook is not supported. | Use a supported hook. | [#4554](https://github.com/fastify/fastify/pull/4554) |
+ | <a id="fst_err_missing_middleware">FST_ERR_MISSING_MIDDLEWARE</a> | You must register a plugin for handling middlewares, visit [`Middleware`](./Middleware.md) for more info. | Register a plugin for handling middlewares. | [#2014](https://github.com/fastify/fastify/pull/2014) |
+diff --git a/docs/Reference/Hooks.md b/docs/Reference/Hooks.md
+index cabafbf3..929072b4 100644
+--- a/docs/Reference/Hooks.md
++++ b/docs/Reference/Hooks.md
+@@ -26,6 +26,7 @@ are Request/Reply hooks and application hooks:
+   - [onReady](#onready)
+   - [onListen](#onlisten)
+   - [onClose](#onclose)
++    - [Disposable resources](#onclose-disposable)
+   - [preClose](#preclose)
+   - [onRoute](#onroute)
+   - [onRegister](#onregister)
+@@ -490,6 +491,42 @@ fastify.addHook('onClose', async (instance) => {
+ })
+ ```
+ 
++#### Disposable resources
++<a id="onclose-disposable"></a>
++
++Instead of a function, `onClose` also accepts a resource that releases itself,
++as described by
++[ECMAScript Explicit Resource Management](https://tc39.es/proposal-explicit-resource-management/).
++This is convenient for database clients, queues and other services that already
++implement `Symbol.asyncDispose` or `Symbol.dispose`:
++
++```js
++// dispose the client when the server closes, the same way that
++// `await using client = createClient()` would
++fastify.addHook('onClose', client)
++
++// which is the same as
++fastify.addHook('onClose', async () => {
++  await client[Symbol.asyncDispose]()
++})
++```
++
++The `Symbol.asyncDispose` method is awaited before the shutdown continues, so
++the next `onClose` hook sees a fully released resource. A resource that only
++implements the synchronous `Symbol.dispose` method is supported as well, and it
++is called synchronously. When a resource implements both symbols,
++`Symbol.asyncDispose` takes precedence and `Symbol.dispose` is not called.
++
++Any other value is not a valid hook handler and throws
++[`FST_ERR_HOOK_INVALID_HANDLER`](./Errors.md#fst_err_hook_invalid_handler):
++
++```js
++fastify.addHook('onClose', {}) // throws FST_ERR_HOOK_INVALID_HANDLER
++```
++
++Disposable resources are only accepted by `onClose`; every other hook still
++requires a function.
++
+ #### Execution order
+ 
+ When multiple `onClose` hooks are registered across plugins, child-plugin hooks
+diff --git a/docs/Reference/Lifecycle.md b/docs/Reference/Lifecycle.md
+index 6081b1a6..302d4f8a 100644
+--- a/docs/Reference/Lifecycle.md
++++ b/docs/Reference/Lifecycle.md
+@@ -95,6 +95,8 @@ Otherwise, the data flows as follows:
+ When [`fastify.close()`](./Server.md#close) is called, the server goes through a
+ graceful shutdown sequence involving
+ [`preClose`](./Hooks.md#pre-close) hooks, connection draining, and
+-[`onClose`](./Hooks.md#on-close) hooks. See the
++[`onClose`](./Hooks.md#on-close) hooks. Resources registered with
++`addHook('onClose', resource)` are
++[disposed](./Hooks.md#onclose-disposable) during the `onClose` step. See the
+ [`close`](./Server.md#close) method documentation for the full step-by-step
+ lifecycle.
+diff --git a/docs/Reference/Server.md b/docs/Reference/Server.md
+index e385f28b..4f69e2aa 100644
+--- a/docs/Reference/Server.md
++++ b/docs/Reference/Server.md
+@@ -1509,7 +1509,9 @@ When `fastify.close()` is called, the following steps happen in order:
+    (`server.close()`). Node.js waits for all in-flight requests to complete
+    before invoking the callback.
+ 5. [`onClose`](./Hooks.md#on-close) hooks execute. All in-flight requests have
+-   completed and the server is no longer listening.
++   completed and the server is no longer listening. Resources registered as
++   disposable handlers (`addHook('onClose', resource)`) are disposed here too,
++   see [disposable resources](./Hooks.md#onclose-disposable).
+ 6. The `close` callback (or the returned Promise) resolves.
+ 
+ ```
+diff --git a/docs/Reference/TypeScript.md b/docs/Reference/TypeScript.md
+index e3a9411e..f43bb8da 100644
+--- a/docs/Reference/TypeScript.md
++++ b/docs/Reference/TypeScript.md
+@@ -1647,6 +1647,23 @@ Triggered when fastify.close() is invoked to stop the server. It is useful when
+ plugins need a "shutdown" event, for example to close an open connection to a
+ database.
+ 
++##### fastify.onCloseDisposableHookHandler
++
++[src](https://github.com/fastify/fastify/blob/main/types/hooks.d.ts#L877)
++
++The `onClose` hook also accepts a resource that releases itself, instead of a
++function. Such a resource implements the `Symbol.asyncDispose` method, which is
++awaited, or the synchronous `Symbol.dispose` method. This means that a
++`Disposable` or an `AsyncDisposable` can be passed directly:
++
++```ts
++const client: AsyncDisposable = createClient()
++
++fastify.addHook('onClose', client)
++```
++
++See [disposable resources](./Hooks.md#onclose-disposable) for more details.
++
+ 
+ <!-- Links -->
+ 
+diff --git a/fastify.d.ts b/fastify.d.ts
+index 394db9d7..2bfce3e4 100644
+--- a/fastify.d.ts
++++ b/fastify.d.ts
+@@ -12,7 +12,7 @@ import { InjectOptions, CallbackFunc as LightMyRequestCallback, Chain as LightMy
+ import { AddContentTypeParser, ConstructorAction, FastifyBodyParser, FastifyContentTypeParser, getDefaultJsonParser, hasContentTypeParser, ProtoAction } from './types/content-type-parser'
+ import { FastifyContextConfig } from './types/context'
+ import { FastifyErrorCodes } from './types/errors'
+-import { DoneFuncWithErrOrRes, HookHandlerDoneFunction, onCloseAsyncHookHandler, onCloseHookHandler, onErrorAsyncHookHandler, onErrorHookHandler, onListenAsyncHookHandler, onListenHookHandler, onReadyAsyncHookHandler, onReadyHookHandler, onRegisterHookHandler, onRequestAbortAsyncHookHandler, onRequestAbortHookHandler, onRequestAsyncHookHandler, onRequestHookHandler, onResponseAsyncHookHandler, onResponseHookHandler, onRouteHookHandler, onSendAsyncHookHandler, onSendHookHandler, onTimeoutAsyncHookHandler, onTimeoutHookHandler, preCloseAsyncHookHandler, preCloseHookHandler, preHandlerAsyncHookHandler, preHandlerHookHandler, preParsingAsyncHookHandler, preParsingHookHandler, preSerializationAsyncHookHandler, preSerializationHookHandler, preValidationAsyncHookHandler, preValidationHookHandler, RequestPayload } from './types/hooks'
++import { DoneFuncWithErrOrRes, HookHandlerDoneFunction, onCloseAsyncHookHandler, onCloseDisposableHookHandler, onCloseHookHandler, onErrorAsyncHookHandler, onErrorHookHandler, onListenAsyncHookHandler, onListenHookHandler, onReadyAsyncHookHandler, onReadyHookHandler, onRegisterHookHandler, onRequestAbortAsyncHookHandler, onRequestAbortHookHandler, onRequestAsyncHookHandler, onRequestHookHandler, onResponseAsyncHookHandler, onResponseHookHandler, onRouteHookHandler, onSendAsyncHookHandler, onSendHookHandler, onTimeoutAsyncHookHandler, onTimeoutHookHandler, preCloseAsyncHookHandler, preCloseHookHandler, preHandlerAsyncHookHandler, preHandlerHookHandler, preParsingAsyncHookHandler, preParsingHookHandler, preSerializationAsyncHookHandler, preSerializationHookHandler, preValidationAsyncHookHandler, preValidationHookHandler, RequestPayload } from './types/hooks'
+ import { FastifyInstance, FastifyListenOptions, PrintRoutesOptions } from './types/instance'
+ import {
+   FastifyBaseLogger,
+@@ -223,7 +223,8 @@ declare namespace fastify {
+     HTTPMethods, RawServerBase, RawRequestDefaultExpression, RawReplyDefaultExpression, RawServerDefault,
+     ContextConfigDefault, RequestBodyDefault, RequestQuerystringDefault, RequestParamsDefault, RequestHeadersDefault,
+     // './types/utils'
+-    DoneFuncWithErrOrRes, HookHandlerDoneFunction, RequestPayload, onCloseAsyncHookHandler, onCloseHookHandler,
++    DoneFuncWithErrOrRes, HookHandlerDoneFunction, RequestPayload, onCloseAsyncHookHandler,
++    onCloseDisposableHookHandler, onCloseHookHandler,
+     onErrorAsyncHookHandler, onErrorHookHandler, onReadyAsyncHookHandler, onReadyHookHandler,
+     onListenAsyncHookHandler, onListenHookHandler, onRegisterHookHandler, onRequestAsyncHookHandler,
+     onRequestHookHandler, onResponseAsyncHookHandler, onResponseHookHandler, onRouteHookHandler,
+diff --git a/fastify.js b/fastify.js
+index ce4fbf99..dac31e1d 100644
+--- a/fastify.js
++++ b/fastify.js
+@@ -587,6 +587,16 @@ function fastify (serverOptions) {
+       throw new errorCodes.FST_ERR_HOOK_INVALID_HANDLER(name, fn)
+     }
+ 
++    if (name === 'onClose' && typeof fn !== 'function') {
++      // `onClose` also accepts Disposable and AsyncDisposable objects, so a
++      // resource can be released with `fastify.addHook('onClose', resource)`.
++      const dispose = buildOnCloseDisposableHook(fn)
++      if (dispose === null) {
++        throw new errorCodes.FST_ERR_HOOK_INVALID_HANDLER(name, Object.prototype.toString.call(fn))
++      }
++      fn = dispose
++    }
++
+     if (name === 'onSend' || name === 'preSerialization' || name === 'onError' || name === 'preParsing') {
+       if (fn.constructor.name === 'AsyncFunction' && fn.length === 4) {
+         throw new errorCodes.FST_ERR_HOOK_INVALID_ASYNC_HANDLER()
+@@ -998,6 +1008,40 @@ function validateSchemaErrorFormatter (schemaErrorFormatter) {
+   }
+ }
+ 
++// The Explicit Resource Management symbols are missing on older Node.js
++// versions, so they are looked up once and guarded on every use.
++const kDispose = 'dispose' in Symbol ? Symbol.dispose : null
++const kAsyncDispose = 'asyncDispose' in Symbol ? Symbol.asyncDispose : null
++
++/**
++ * Turns a resource that knows how to dispose itself into a regular `onClose`
++ * hook, so that avvio awaits the cleanup like any other shutdown handler.
++ *
++ * ECMAScript Explicit Resource Management defines two ways of releasing a
++ * resource: `Symbol.asyncDispose` for asynchronous cleanup (the `await using`
++ * keyword) and `Symbol.dispose` for synchronous cleanup (the `using` keyword).
++ * The asynchronous one is preferred when a resource implements both.
++ *
++ * @param {unknown} handler the value passed to `fastify.addHook('onClose', ...)`
++ * @returns {Function|null} the hook to register, or `null` when the value is
++ * neither a function nor a disposable resource
++ */
++function buildOnCloseDisposableHook (handler) {
++  if (kAsyncDispose !== null && typeof handler[kAsyncDispose] === 'function') {
++    return async function disposeOnClose () {
++      await handler[kAsyncDispose]()
++    }
++  }
++
++  if (kDispose !== null && typeof handler[kDispose] === 'function') {
++    return function disposeOnClose () {
++      return handler[kDispose]()
++    }
++  }
++
++  return null
++}
++
+ /**
+  * These export configurations enable JS and TS developers
+  * to consume fastify in whatever way best suits their needs.
+diff --git a/test/close.test.js b/test/close.test.js
+index a30a1772..e80e1c9b 100644
+--- a/test/close.test.js
++++ b/test/close.test.js
+@@ -109,6 +109,152 @@ test('close order - async', async t => {
+   t.assert.strictEqual(order.shift(), 3)
+ })
+ 
++test('onClose supports an AsyncDisposable resource', { skip: !('asyncDispose' in Symbol) }, async t => {
++  t.plan(2)
++  const fastify = Fastify()
++  const order = []
++
++  // registered first, so avvio runs it last: `disposed` landing first proves
++  // that `Symbol.asyncDispose` was awaited before the next hook
++  fastify.addHook('onClose', () => {
++    order.push('next hook')
++  })
++
++  fastify.addHook('onClose', {
++    name: 'database',
++    async [Symbol.asyncDispose] () {
++      t.assert.strictEqual(this.name, 'database')
++      await sleep(20)
++      order.push('disposed')
++    }
++  })
++
++  await fastify.ready()
++  await fastify.close()
++
++  t.assert.deepStrictEqual(order, ['disposed', 'next hook'])
++})
++
++test('onClose supports a Disposable resource', { skip: !('dispose' in Symbol) }, async t => {
++  t.plan(2)
++  const fastify = Fastify()
++  const calls = []
++
++  const resource = {
++    name: 'cache',
++    [Symbol.dispose] () {
++      t.assert.strictEqual(this.name, 'cache')
++      calls.push('disposed')
++    }
++  }
++
++  fastify.addHook('onClose', resource)
++  await fastify.close()
++
++  t.assert.deepStrictEqual(calls, ['disposed'])
++})
++
++test('onClose prefers Symbol.asyncDispose over Symbol.dispose', { skip: !('asyncDispose' in Symbol) }, async t => {
++  t.plan(1)
++  const fastify = Fastify()
++  const calls = []
++
++  fastify.addHook('onClose', {
++    [Symbol.asyncDispose] () {
++      calls.push('asyncDispose')
++    },
++    [Symbol.dispose] () {
++      calls.push('dispose')
++    }
++  })
++
++  await fastify.close()
++
++  t.assert.deepStrictEqual(calls, ['asyncDispose'])
++})
++
++test('onClose disposable hooks follow the plugin close order', { skip: !('asyncDispose' in Symbol) }, async t => {
++  t.plan(1)
++  const fastify = Fastify()
++  const order = []
++
++  fastify.register(function (f, opts, done) {
++    f.addHook('onClose', {
++      async [Symbol.asyncDispose] () {
++        order.push('child')
++      }
++    })
++
++    done()
++  })
++
++  fastify.addHook('onClose', {
++    async [Symbol.asyncDispose] () {
++      order.push('parent')
++    }
++  })
++
++  await fastify.ready()
++  await fastify.close()
++
++  t.assert.deepStrictEqual(order, ['child', 'parent'])
++})
++
++test('onClose reports a failing Symbol.asyncDispose through close()', { skip: !('asyncDispose' in Symbol) }, async t => {
++  t.plan(2)
++  const fastify = Fastify()
++  const error = new Error('dispose failed')
++
++  fastify.addHook('onClose', {
++    async [Symbol.asyncDispose] () {
++      throw error
++    }
++  })
++
++  await t.assert.rejects(fastify.close(), error)
++  t.assert.ok('close rejected')
++})
++
++test('onClose rejects values that are neither a function nor a disposable', (t, done) => {
++  t.plan(7)
++  const fastify = Fastify()
++
++  t.assert.throws(() => fastify.addHook('onClose', {}), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER',
++    message: 'onClose hook should be a function, instead got [object Object]'
++  })
++
++  t.assert.throws(() => fastify.addHook('onClose', 42), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER',
++    message: 'onClose hook should be a function, instead got [object Number]'
++  })
++
++  // a `dispose` method is not the well-known symbol: it is not a disposable
++  t.assert.throws(() => fastify.addHook('onClose', { dispose () {} }), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER'
++  })
++
++  // neither is an object whose well-known symbol is not a function
++  t.assert.throws(() => fastify.addHook('onClose', { [Symbol.asyncDispose]: 'nope' }), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER'
++  })
++
++  t.assert.throws(() => fastify.addHook('onClose', null), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER',
++    message: 'onClose hook should be a function, instead got null'
++  })
++
++  t.assert.throws(() => fastify.addHook('onClose'), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER',
++    message: 'onClose hook should be a function, instead got undefined'
++  })
++
++  fastify.close((err) => {
++    t.assert.ifError(err)
++    done()
++  })
++})
++
+ test('should not throw an error if the server is not listening', (t, done) => {
+   t.plan(2)
+   const fastify = Fastify()
+diff --git a/test/hooks.test.js b/test/hooks.test.js
+index da4c0270..a16b6d3f 100644
+--- a/test/hooks.test.js
++++ b/test/hooks.test.js
+@@ -3674,3 +3674,29 @@ test('socket._meta and timeout listener are cleared on reply.hijack() when onTim
+   )
+   t.assert.strictEqual(hasFastifyTimeoutListenerAfterHijack, false, 'Fastify timeout listener must be removed after reply.hijack()')
+ })
++
++test('only the onClose hook accepts a disposable resource', { skip: !('asyncDispose' in Symbol) }, async t => {
++  t.plan(3)
++  const resource = {
++    async [Symbol.asyncDispose] () {}
++  }
++
++  // route level hooks keep rejecting anything that is not a function
++  const fastify = Fastify()
++  t.assert.throws(() => fastify.get('/', { onRequest: resource }, () => {}), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER'
++  })
++
++  // and so do the other application hooks
++  const app = Fastify()
++  t.assert.throws(() => app.addHook('preClose', resource), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER'
++  })
++
++  // lifecycle hooks are validated once the plugin they belong to is loaded
++  const lifecycleApp = Fastify()
++  lifecycleApp.addHook('onRequest', resource)
++  await t.assert.rejects(lifecycleApp.ready(), {
++    code: 'FST_ERR_HOOK_INVALID_HANDLER'
++  })
++})
+diff --git a/test/types/hooks.tst.ts b/test/types/hooks.tst.ts
+index 35ea6e06..aa2c4b33 100644
+--- a/test/types/hooks.tst.ts
++++ b/test/types/hooks.tst.ts
+@@ -240,6 +240,18 @@ server.addHook('onClose', async function (instance) {
+   expect(instance).type.toBe<FastifyInstance>()
+ })
+ 
++// `onClose` also accepts resources that dispose themselves, following the
++// ECMAScript Explicit Resource Management protocol
++server.addHook('onClose', { [Symbol.dispose] () {} })
++server.addHook('onClose', { async [Symbol.asyncDispose] () {} })
++server.addHook('onClose', { [Symbol.dispose] () {}, async [Symbol.asyncDispose] () {} })
++
++const disposable: Disposable = { [Symbol.dispose] () {} }
++server.addHook('onClose', disposable)
++
++const asyncDisposable: AsyncDisposable = { async [Symbol.asyncDispose] () {} }
++server.addHook('onClose', asyncDisposable)
++
+ // Use case to monitor any regression on issue #3620
+ // ref.: https://github.com/fastify/fastify/issues/3620
+ const customTypedHook: preHandlerAsyncHookHandler<
+@@ -553,6 +565,10 @@ server.addHook('preClose', preCloseAsyncHandler)
+ // @ts-expect-error  No overload matches this call.
+ server.addHook('onClose', async function (instance, done) {})
+ // @ts-expect-error  No overload matches this call.
++server.addHook('onClose', { dispose () {} })
++// @ts-expect-error  No overload matches this call.
++server.addHook('onClose', {})
++// @ts-expect-error  No overload matches this call.
+ server.addHook('onError', async function (request, reply, error, done) {})
+ // @ts-expect-error  No overload matches this call.
+ server.addHook('onReady', async function (done) {})
+diff --git a/types/hooks.d.ts b/types/hooks.d.ts
+index ce31ab8f..b93dd510 100644
+--- a/types/hooks.d.ts
++++ b/types/hooks.d.ts
+@@ -862,6 +862,24 @@ export interface onCloseAsyncHookHandler<
+   ): Promise<unknown>;
+ }
+ 
++/**
++ * A resource that releases itself, following the ECMAScript Explicit Resource
++ * Management protocol. Such a resource can be registered directly as an
++ * `onClose` hook instead of a function:
++ *
++ * ```js
++ * fastify.addHook('onClose', dbClient)
++ * ```
++ *
++ * `Symbol.asyncDispose` is awaited during the shutdown and takes precedence
++ * over `Symbol.dispose`, which is invoked synchronously.
++ */
++export type onCloseDisposableHookHandler =
++  // @ts-ignore - `Symbol.asyncDispose` is only available with lib esnext.disposable
++  { [Symbol.asyncDispose](): PromiseLike<void> } |
++  // @ts-ignore - `Symbol.dispose` is only available with lib esnext.disposable
++  { [Symbol.dispose](): void }
++
+ /**
+  * Triggered when fastify.close() is invoked to stop the server. It is useful when plugins need to cancel some state to allow the server to close successfully.
+  */
+diff --git a/types/instance.d.ts b/types/instance.d.ts
+index b0b31f7f..9cefebea 100644
+--- a/types/instance.d.ts
++++ b/types/instance.d.ts
+@@ -5,7 +5,7 @@ import * as http from 'node:http'
+ import { AddressInfo } from 'node:net'
+ import { FastifyRouterOptions } from '../fastify'
+ import { AddContentTypeParser, ConstructorAction, FastifyBodyParser, ProtoAction, getDefaultJsonParser, hasContentTypeParser, removeAllContentTypeParsers, removeContentTypeParser } from './content-type-parser'
+-import { ApplicationHook, HookAsyncLookup, HookLookup, LifecycleHook, onCloseAsyncHookHandler, onCloseHookHandler, onErrorAsyncHookHandler, onErrorHookHandler, onListenAsyncHookHandler, onListenHookHandler, onReadyAsyncHookHandler, onReadyHookHandler, onRegisterHookHandler, onRequestAbortAsyncHookHandler, onRequestAbortHookHandler, onRequestAsyncHookHandler, onRequestHookHandler, onResponseAsyncHookHandler, onResponseHookHandler, onRouteHookHandler, onSendAsyncHookHandler, onSendHookHandler, onTimeoutAsyncHookHandler, onTimeoutHookHandler, preCloseAsyncHookHandler, preCloseHookHandler, preHandlerAsyncHookHandler, preHandlerHookHandler, preParsingAsyncHookHandler, preParsingHookHandler, preSerializationAsyncHookHandler, preSerializationHookHandler, preValidationAsyncHookHandler, preValidationHookHandler } from './hooks'
++import { ApplicationHook, HookAsyncLookup, HookLookup, LifecycleHook, onCloseAsyncHookHandler, onCloseDisposableHookHandler, onCloseHookHandler, onErrorAsyncHookHandler, onErrorHookHandler, onListenAsyncHookHandler, onListenHookHandler, onReadyAsyncHookHandler, onReadyHookHandler, onRegisterHookHandler, onRequestAbortAsyncHookHandler, onRequestAbortHookHandler, onRequestAsyncHookHandler, onRequestHookHandler, onResponseAsyncHookHandler, onResponseHookHandler, onRouteHookHandler, onSendAsyncHookHandler, onSendHookHandler, onTimeoutAsyncHookHandler, onTimeoutHookHandler, preCloseAsyncHookHandler, preCloseHookHandler, preHandlerAsyncHookHandler, preHandlerHookHandler, preParsingAsyncHookHandler, preParsingHookHandler, preSerializationAsyncHookHandler, preSerializationHookHandler, preValidationAsyncHookHandler, preValidationHookHandler } from './hooks'
+ import { FastifyBaseLogger, FastifyChildLoggerFactory } from './logger'
+ import { FastifyRegister } from './register'
+ import { FastifyReply } from './reply'
+@@ -484,12 +484,17 @@ export interface FastifyInstance<
+ 
+   /**
+   * Triggered when fastify.close() is invoked to stop the server. It is useful when plugins need a "shutdown" event, for example to close an open connection to a database.
++  * Besides a function, it also accepts a `Disposable` or `AsyncDisposable` resource that is released during the shutdown.
+   */
+   addHook<
+-    Fn extends onCloseHookHandler | onCloseAsyncHookHandler = onCloseHookHandler
++    Fn extends onCloseHookHandler | onCloseAsyncHookHandler | onCloseDisposableHookHandler = onCloseHookHandler
+   >(
+     name: 'onClose',
+-    hook: Fn extends unknown ? Fn extends AsyncFunction ? onCloseAsyncHookHandler : onCloseHookHandler : Fn,
++    hook: Fn extends unknown
++      ? Fn extends AsyncFunction
++        ? onCloseAsyncHookHandler
++        : Fn extends onCloseDisposableHookHandler ? Fn : onCloseHookHandler
++      : Fn,
+   ): FastifyInstance<RawServer, RawRequest, RawReply, Logger, TypeProvider>;
+ 
+   /**
