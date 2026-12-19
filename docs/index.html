@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compressly: it reads your whole codebase at once</title>
+<meta name="description" content="Compressly gives SubQ Savant your whole project in one request, code and documents together. Ask questions, find security holes, and remove code you don't need.">
+<meta name="theme-color" content="#2b4bff">
+<meta property="og:title" content="Compressly">
+<meta property="og:description" content="It reads your whole codebase at once, and shows you what's wrong with it.">
+<meta property="og:image" content="https://koryei.github.io/Compressly/app.png">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add("js")</script>
+</head>
+<body>
+
+<nav>
+  <a class="brand" href="#top"><img src="mark.svg" alt="" width="26" height="26">Compressly</a>
+  <a href="#demo">Demo</a>
+  <a href="#found">Results</a>
+  <a href="#jobs">Three jobs</a>
+  <a href="#start">Install</a>
+  <a class="button" href="https://github.com/koryei/Compressly">GitHub</a>
+</nav>
+
+<main id="top">
+<section class="hero">
+  <h1>Compressly</h1>
+  <div class="text">
+    <p>It reads your whole codebase at once, and shows you what's wrong with it.</p>
+    <div class="actions">
+      <a class="button" href="#start">Install it</a>
+      <a class="button quiet" href="#demo">Watch it work</a>
+    </div>
+  </div>
+  <canvas id="pixels" width="24" height="24" role="img" aria-label="A field of square pixels, like the map of a project's code"></canvas>
+</section>
+
+<section class="demo" id="demo">
+  <h2 class="rise">Change a line, ask again, and it answers in seconds.</h2>
+  <video class="rise" controls preload="metadata" poster="poster.jpg" playsinline>
+    <source src="demo.mp4" type="video/mp4">
+  </video>
+  <p class="caption">A real run on Fastify, recorded as it happened. We changed a default in the code, and Compressly noticed that the documents no longer agreed: 13 seconds, 99.9% of the project read from memory, one cent. Only the first wait is sped up.</p>
+</section>
+
+<section class="figures" id="found">
+  <h2 class="rise">What it found in a well-known project.</h2>
+  <div class="row">
+    <div class="field rise"><span class="big">45</span><p>real mistakes between Fastify's documents and its code</p></div>
+    <div class="field rise" style="--delay:80ms"><span class="big">$0.47</span><p>for the whole read, at list price</p></div>
+    <div class="field rise" style="--delay:160ms"><span class="big">913K</span><p>tokens in one request, with no chunking and no search step</p></div>
+  </div>
+  <p class="after rise">We asked <em>where do the documents and the code disagree?</em> It also made 34 minor points, and 2 that were wrong. <a href="https://github.com/koryei/Compressly/tree/main/examples/fastify">See all 81 and check them yourself.</a></p>
+</section>
+
+<section class="jobs" id="jobs">
+  <h2 class="rise">Three jobs, and nothing else.</h2>
+  <div class="job rise"><h3>Ask</h3><p>Answers questions about your code and documents together, and shows where each answer comes from. Every claim quotes the line it rests on, and Compressly checks the quote is really in your files.</p></div>
+  <div class="job rise"><h3>Protect</h3><p>Looks for security holes and leaked keys. Each problem points to the exact line, and you choose what to fix.</p></div>
+  <div class="job rise"><h3>Shrink</h3><p>Removes repeated, unused and slow code. Each change is tested with your project's own check, such as <code>npm test</code>, and undone if the check fails.</p></div>
+</section>
+
+<section class="memory">
+  <h2 class="rise">It remembers your project between questions.</h2>
+  <p class="lead rise">Compressly keeps the project as it was at one commit and puts what changed after it, so SubQ keeps its memory when you edit. Measured on Fastify, 913,579 tokens, list prices:</p>
+  <div class="scroll rise">
+    <table>
+      <thead><tr><th>Step</th><th>Read from memory</th><th>Time</th><th>Cost</th></tr></thead>
+      <tbody>
+        <tr><td>First question</td><td>0%</td><td>29 s</td><td>$0.086</td></tr>
+        <tr><td>Second question</td><td>99.9%</td><td>11 s</td><td>$0.009</td></tr>
+        <tr><td>One line edited</td><td>99.9%</td><td>15 s</td><td>$0.009</td></tr>
+        <tr><td>Six files edited</td><td>99.8%</td><td>15 s</td><td>$0.009</td></tr>
+        <tr><td>Edits committed</td><td>99.9%</td><td>58 s</td><td>$0.010</td></tr>
+        <tr><td>After 10 minutes idle</td><td>99.9%</td><td>14 s</td><td>$0.009</td></tr>
+        <tr><td>After 30 minutes idle</td><td>99.9%</td><td>17 s</td><td>$0.009</td></tr>
+        <tr><td>After 55 minutes idle</td><td>99.9%</td><td>30 s</td><td>$0.009</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">We did not test a longer silence than 55 minutes. Times depend on how busy Savant is.</p>
+</section>
+
+<section class="limit">
+  <h2 class="rise">What it did not do.</h2>
+  <div class="rise">
+    <p>Coding agents can use Compressly over MCP, but it did not make them better at changing code. On five real Fastify changes, an agent solved 5 of 10 runs with Compressly and 5 of 10 without, and was much slower with it.</p>
+    <p>Use it for questions where you don't know where to look. We publish the test, including what went wrong: <a href="https://github.com/koryei/Compressly/blob/main/bench/agent/README.md">read the agent test</a>.</p>
+  </div>
+</section>
+
+<section class="start" id="start">
+  <h2 class="rise">Two lines to start.</h2>
+  <div class="cols">
+    <pre class="rise"><code>npm install -g github:koryei/Compressly
+compressly</code></pre>
+    <div class="rise" style="--delay:80ms">
+      <p class="need">You need Node 22 or newer, git, and a SubQ key. There is nothing else to install.</p>
+      <p class="need">It opens in its own window and asks which project to open. With no project at hand, it offers a copy of Fastify to try. Your folder is never edited: kept changes go on their own branch.</p>
+      <div class="actions">
+        <a class="button" href="https://github.com/koryei/Compressly">Open on GitHub</a>
+        <a class="button quiet" href="https://github.com/koryei/Compressly#in-a-terminal">Use it in a terminal</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="name" aria-hidden="true">Compressly</div>
+  <div class="links">
+    <a href="https://github.com/koryei/Compressly">GitHub</a>
+    <a href="https://github.com/koryei/Compressly/blob/main/bench/README.md">The Vite test</a>
+    <a href="https://github.com/koryei/Compressly/blob/main/LICENSE">MIT licence</a>
+    <span>Built with SubQ Savant for the Contextmaxxing contest.</span>
+  </div>
+</footer>
+
+<script>
+// Draws the pixel field in the hero: the same square pixels as the app's code map.
+// A fixed seed means it looks the same on every visit.
+(function () {
+  var canvas = document.getElementById("pixels");
+  var ctx = canvas.getContext("2d");
+  var size = canvas.width, seed = 7;
+  function random() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+  var tones = ["#6e86ff", "#8da0ff", "#b3c0ff", "#dfe4ff", "#ffffff"];
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      // Pixels are more likely near the middle, so the field has a shape.
+      var dx = (x - size / 2) / (size / 2), dy = (y - size / 2) / (size / 2);
+      var chance = Math.max(0, 0.55 - 0.5 * (dx * dx + dy * dy));
+      if (random() < chance) { ctx.fillStyle = tones[Math.floor(random() * random() * tones.length)]; ctx.fillRect(x, y, 1, 1); }
+    }
+  }
+})();
+
+// Each part of a section rises once as it comes into view.
+(function () {
+  var items = document.querySelectorAll(".rise");
+  if (!("IntersectionObserver" in window)) { items.forEach(function (el) { el.classList.add("in"); }); return; }
+  var watcher = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) { if (entry.isIntersecting) { entry.target.classList.add("in"); watcher.unobserve(entry.target); } });
+  }, { rootMargin: "0px 0px -8% 0px" });
+  items.forEach(function (el) { watcher.observe(el); });
+})();
+</script>
+</body>
+</html>
