@@ -17,6 +17,7 @@ A local IDE that gives an AI model a whole repository at once to shrink it, find
 - `examples/` real results that were checked one by one.
 - `src/server.js` local server and button actions; `src/jobs.js` the three jobs; `src/workshop.js` the separate copy; `src/guard.js` safety limits; `src/prompts.js` what the model is told; `src/model.js` talks to the provider; `src/repo.js` reads a project; `src/config.js` settings in `~/.compressly`.
 - `web/` the screen. `pixels.js` draws the star, the numbers and the code map.
+- `docs/` the website (one page, GitHub Pages from `main` /docs, live at https://koryei.github.io/Compressly/). Plain HTML and CSS; every number is copied from the README, so update both together.
 - `brand/` the poster and the README banner. Same star, blue, typefaces and square pixels everywhere.
 
 ## Look
