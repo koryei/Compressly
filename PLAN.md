@@ -17,7 +17,7 @@ A small IDE for when an app is finished. Pick a project folder, press one of thr
 | 1 | Project frozen at a commit, changes added at the end (`src/base.js`) | Done and measured: 99.8% to 99.9% from memory after real edits, and after 55 minutes idle |
 | 1 | Show tokens in, tokens out and share from memory | Done |
 | 2 | `compressly mcp` | Done; answers within 40 seconds and continues in the background |
-| 2 | Coding agent on 5 real tasks, with and without Compressly | Running; rules in `bench/agent/README.md` |
+| 2 | Coding agent on 5 real tasks, with and without Compressly | Done, and it did not help: 5 of 10 runs solved both ways; median 40 minutes with Compressly against 7. Published in `bench/agent/README.md` |
 | 3 | Copy finder, unused-code scan, Snap check for Ask, traces on the map | Done |
 | 3 | Fresh Shrink run on a large project | Not done. The Adyen project and its saved runs were lost when the Mac slept; the Dec 15 numbers stand |
 | 4 | Demo video, final README, post and form drafts | Video and README done (`brand/demo.mp4`); drafts go to the owner. Frozen Fri Dec 18, 10 PM EST |
@@ -94,3 +94,12 @@ Percentages are of code outside tests. Well kept libraries barely shrink, so the
 ## Later
 - Measure Shrink again now that requests stay under SubQ's limits, and Protect on a project with planted holes.
 - Coding agents can connect with `compressly mcp`. Measure what they save before claiming anything.
+
+Coding agent on five real Fastify changes (Dec 18, 20 runs, DeepSeek Flash through Vibe, graded by Fastify's own tests):
+
+| | Solved | Median time | Compressly cost |
+|---|---|---|---|
+| Agent alone | 5 of 10 | 7 min | none |
+| Agent with Compressly | 5 of 10 | 40 min (6 runs stopped by the limit) | 261M tokens, $5.02 |
+
+The goal's claim that Compressly makes an agent last longer did not hold for tasks that say what to change. What does hold: whole-project questions where the answer is spread across files (Fastify's 45 real mistakes in one full read), and the memory that survives edits. Details and everything that went wrong are in `bench/agent/README.md`.
