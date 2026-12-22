@@ -177,7 +177,7 @@ function planParts(files) {
  * Splits Shrink into several looks at the same project. Every look still sees every file; only its focus differs.
  * The first look loads the project, and the others reuse what was already read.
  */
-export function planLooks(files, job, deep = false) {
+export function planLooks(files, job, deep = false, hot = []) {
   if (job === 'ask' && deep) return planParts(files);
   if (job === 'ask') return [{ name: 'your question', focus: '' }];
   if (job === 'protect') return RISKS.map((look) => ({ ...look }));
@@ -193,6 +193,15 @@ export function planLooks(files, job, deep = false) {
   const alike = findClones(files).filter((group) => group.extra >= 20 && !group.names.some((name) => known.has(name)));
   const repeats = [...named, ...alike].sort((a, b) => b.extra - a.extra).slice(0, MAX_REPEATS);
   for (let i = repeats.length; i > 0; i -= REPEATS_PER_LOOK) looks.unshift(repeatLook(repeats.slice(Math.max(0, i - REPEATS_PER_LOOK), i)));
+  const shrinkable = new Set(files.filter((file) => file.code && !file.test && !file.rules).map((file) => file.path));
+  const frequent = hot.filter((item) => shrinkable.has(item.path)).slice(0, 10);
+  if (frequent.length) {
+    const list = frequent.map((item) => `- ${item.path} (${item.reads} read${item.reads === 1 ? '' : 's'}, about ${item.tokens.toLocaleString('en-US')} tokens)`).join('\n');
+    looks.unshift({
+      name: 'files your AI reads most',
+      focus: `Changes of any kind in these files first, using what you know about the rest of the project. Claude Code read them most recently, so making them shorter pays off every time they are read:\n${list}`,
+    });
+  }
   const code = files.filter((file) => file.code && !file.test);
   const size = Math.max(ZONE_LINES, code.reduce((sum, file) => sum + file.lines, 0) / MAX_ZONES);
   let zone = [];

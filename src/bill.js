@@ -29,6 +29,20 @@ export async function makeBill({ days = 30, now = Date.now(), env = process.env 
   return { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report, before, others, skipped: { files: missingFiles, lines: unreadable } };
 }
 
+/** Most-read files in one project over the last `days` days, dearest first. Never throws when logs are missing. */
+export async function hotFilesForProject(projectRoot, { days = 30, now = Date.now(), env = process.env } = {}) {
+  if (!projectRoot) return [];
+  try {
+    const folders = logFolders(env);
+    if (!folders.length) return [];
+    const since = now - days * DAY;
+    const { requests } = await readLogs({ folders, since, until: now, projectRoot });
+    return requests.length ? analyse(requests, { since }).files : [];
+  } catch {
+    return [];
+  }
+}
+
 const WIDTH = 78;
 const PARTS = [
   ['read', 'Reading the conversation again'],
@@ -49,6 +63,15 @@ const day = (at) => new Date(at).toLocaleDateString('en-US', { month: 'short', d
 const name = (text) => {
   const flat = String(text).replace(/\s+/g, ' ').trim() || '(unknown)';
   return flat.length > 48 ? `${flat.slice(0, 47)}…` : flat;
+};
+
+/** Keeps the filename intact when a path is long, trimming from the middle instead. */
+const filePath = (text) => {
+  const flat = String(text).replace(/\s+/g, ' ').trim() || '(unknown)';
+  if (flat.length <= 48) return flat;
+  const slash = flat.lastIndexOf('/');
+  const tail = slash > 0 && flat.length - slash <= 38 ? flat.slice(slash) : flat.slice(-29);
+  return `${flat.slice(0, 47 - tail.length)}…${tail}`;
 };
 
 /** Breaks a sentence into lines that fit the screen. */
@@ -103,6 +126,17 @@ export function describeBill(bill, paint) {
   for (const [title, list, key] of [['Top projects', bill.projects, 'project'], ['Top models', bill.models, 'model']]) {
     if (!list.length) continue;
     rows.push(...heading(title), ...list.slice(0, 5).map((item) => amountRow(name(item[key]), item.dollars)));
+  }
+
+  if (bill.files?.length) {
+    const manyProjects = new Set(bill.files.map((item) => item.project)).size > 1;
+    rows.push(...heading('Most-read files (rough upper limits)'));
+    for (const item of bill.files.slice(0, 8)) {
+      const shown = manyProjects && item.project ? `${item.project}/${item.path}` : item.path;
+      const amount = item.dollars > 0 || !bill.unpriced.requests ? amountRow(filePath(shown), item.dollars) : `  ${filePath(shown).padEnd(50)} ${'no price'.padStart(11)}`;
+      rows.push(amount, ...wrap(`${count(item.reads, 'read')}, ~${count(item.tokens, 'token')}.`, '    ').map(paint.quiet));
+    }
+    rows.push(...wrap('Based on Read calls and single-file shell reads inside each project. Each amount is a rough upper limit (saving the file, then reading it again until a compaction), not a promised saving. Run compressly shrink in a project to tighten its most-read code files first.', '  '));
   }
 
   rows.push(...heading('Compared with the period before'));

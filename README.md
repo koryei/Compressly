@@ -73,7 +73,9 @@ compressly shrink --guard on     shorten idle conversations, warn before a costl
 compressly shrink --trial        compare models on your own past work
 ```
 
-**The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools and folders, never the text of your conversations, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
+**The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools, folders and project-relative files read inside each project, never the text of your conversations or files outside the project, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
+
+**Most-read files.** The bill also lists the project files Claude Code read most, from `Read` calls and simple single-file shell reads (`cat`, `head`, `tail`, `sed`, `nl`, `bat`), with a rough upper limit for each file's share of cache writes and later re-reads. When you run `compressly shrink` on a project (or click **Shrink these files first** in the window), Compressly starts with its most-read code files first.
 
 Two real examples, from two computers of the same person. **They are not an average**, and they show how much bills differ:
 

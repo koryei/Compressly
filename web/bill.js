@@ -27,6 +27,7 @@ function percent(share) {
 
 const day = (at) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const times = (n) => `${n.toLocaleString('en-US')} request${n === 1 ? '' : 's'}`;
+const reads = (n) => `${n.toLocaleString('en-US')} read${n === 1 ? '' : 's'}`;
 
 function chooser({ days, reading }, label) {
   const choice = (value) => `<label><input type="radio" name="billdays" value="${value}" data-keep="days-${value}" ${days === value ? 'checked' : ''}>Last ${value} days</label>`;
@@ -107,13 +108,35 @@ function footnotes(bill, esc) {
     <p>Prices were read on ${esc(bill.pricesReadOn)}.</p></footer>`;
 }
 
+function mostRead(bill, project, esc) {
+  if (!bill.files?.length) return '';
+  const manyProjects = new Set(bill.files.map((item) => item.project)).size > 1;
+  const openFiles = new Set((project?.files || []).map((file) => file.path));
+  const openCode = new Set((project?.files || []).filter((file) => file.code && !file.test).map((file) => file.path));
+  const matching = project ? bill.files.filter((item) => item.project === project.name && openCode.has(item.path)).slice(0, 10) : [];
+  const rows = bill.files.slice(0, 8).map((item) => {
+    const shown = manyProjects && item.project ? `${item.project}/${item.path}` : item.path;
+    const label = project && item.project === project.name && openFiles.has(item.path)
+      ? `<button class="filelink" data-act="file" data-path="${esc(item.path)}"><code>${esc(shown)}</code></button>`
+      : `<code>${esc(shown)}</code>`;
+    const amount = item.dollars > 0 || !bill.unpriced.requests ? `<small>up to</small> ${money(item.dollars)}` : 'no price';
+    return `<li><span>${label}<small>${reads(item.reads)}, ~${item.tokens.toLocaleString('en-US')} tokens</small></span><data>${amount}</data></li>`;
+  });
+  const rest = bill.files.length - rows.length;
+  const action = matching.length
+    ? `<div class="row"><button class="second" data-act="shrinkhot" data-keep="shrinkhot">Shrink these files first</button><span class="cost">Focuses Shrink on ${matching.length} most-read code file${matching.length === 1 ? '' : 's'} in ${esc(project.name)}.</span></div>`
+    : '';
+  return `<section><h2>Most-read files</h2><ul class="hotfiles">${rows.join('')}</ul>${rest > 0 ? `<p class="note">And ${rest} more.</p>` : ''}${action}
+    <p class="note">Based on Read calls and single-file shell reads inside each project. Each amount is a rough upper limit (saving the file, then reading it again until a compaction), not a promised saving. Shrink starts with a project's most-read code files automatically.</p></section>`;
+}
+
 function receipt(view, esc) {
   const { bill } = view;
   const again = `${chooser(view, 'Read again')}${view.error ? `<p class="warnline">${esc(view.error)}</p>` : ''}`;
   return `<h1 class="sr">AI bill</h1>${total(bill)}${again}
     ${bill.dollars ? split(bill) + waste(bill, esc) : ''}
     <div class="pair">${top('Projects', bill.projects, (entry) => entry.project, esc)}${top('Models', bill.models, (entry) => entry.model, esc)}</div>
-    ${otherTools(bill, esc)}${change(bill, esc)}${footnotes(bill, esc)}`;
+    ${mostRead(bill, view.project, esc)}${otherTools(bill, esc)}${change(bill, esc)}${footnotes(bill, esc)}`;
 }
 
 /** The tab's content. `view` holds days, reading, error and bill (null until it has been read). */

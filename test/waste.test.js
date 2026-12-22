@@ -284,8 +284,43 @@ test('days are counted by the local calendar', () => {
 test('no requests gives an empty report with no NaN', () => {
   assert.deepEqual(analyse([]), {
     requests: 0, sessions: 0, activeDays: 0, from: null, to: null, dollars: 0, unpriced: { requests: 0, models: [] },
-    parts: { read: 0, write: 0, output: 0, input: 0, unlisted: 0 }, models: [], projects: [], waste: [], redone: 0, redoneShare: 0,
+    parts: { read: 0, write: 0, output: 0, input: 0, unlisted: 0 }, models: [], projects: [], files: [], waste: [], redone: 0, redoneShare: 0,
   });
+});
+
+test('most-read files price saving and re-reading until compaction, capped proportionally to real tokens', () => {
+  const report = analyse([
+    request({ at: minutes(0), write1h: 10_000, added: [{ tool: 'Read', tokens: 6000, file: 'src/a.js' }, { tool: 'Bash', tokens: 4000, file: 'src/b.js' }] }),
+    request({ at: minutes(1), read: 100_000 }),
+    request({ at: minutes(2), compacted: true, read: 50_000 }),
+    request({ at: minutes(3), read: 50_000 }),
+  ]);
+  assert.deepEqual(report.files.map((item) => [item.project, item.path, item.reads, item.tokens]), [
+    ['app', 'src/a.js', 1, 6000],
+    ['app', 'src/b.js', 1, 4000],
+  ]);
+  near(report.files[0].dollars, 0.0492); // 6,000 x $8 + 6,000 x $0.20
+  near(report.files[1].dollars, 0.0328); // 4,000 x $8 + 4,000 x $0.20
+
+  // Oversized file estimates are scaled together so they never exceed what the request actually saved or read.
+  const capped = analyse([
+    request({ at: minutes(0), write1h: 10_000, added: [{ tool: 'Read', tokens: 60_000, file: 'src/a.js' }, { tool: 'Read', tokens: 40_000, file: 'src/b.js' }] }),
+    request({ at: minutes(1), read: 10_000 }),
+  ]);
+  near(capped.files[0].dollars, 0.0492);
+  near(capped.files[1].dollars, 0.0328);
+});
+
+test('files with the same name in different projects stay apart, and pre-period reads stay out', () => {
+  const report = analyse([
+    request({ session: 'a', project: 'one', at: minutes(0), write1h: 10_000, added: [{ tool: 'Read', tokens: 5000, file: 'README.md' }] }),
+    request({ session: 'a', project: 'one', at: minutes(10), write1h: 10_000, added: [{ tool: 'Read', tokens: 2000, file: 'README.md' }] }),
+    request({ session: 'b', project: 'two', at: minutes(11), write1h: 10_000, added: [{ tool: 'Read', tokens: 4000, file: 'README.md' }] }),
+  ], { since: minutes(5) });
+  assert.deepEqual(report.files.map((item) => [item.project, item.path, item.reads, item.tokens]), [
+    ['two', 'README.md', 1, 4000],
+    ['one', 'README.md', 1, 2000],
+  ]);
 });
 
 test('two periods are compared only when both have 3 days of work', () => {

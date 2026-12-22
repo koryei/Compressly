@@ -13,7 +13,7 @@ import { git, runCheck } from './shell.js';
 import { testProvider } from './model.js';
 import { redact } from './guard.js';
 import { Run, JOBS } from './jobs.js';
-import { makeBill } from './bill.js';
+import { makeBill, hotFilesForProject } from './bill.js';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
 // The published version. Compressly installs from GitHub, so that is where it looks for a newer one.
@@ -145,7 +145,8 @@ export async function startServer({ port = 0, version, readBill = makeBill }) {
         await app.run?.close();
         app.run = null;
         app.project = await openProject(app.project.root); // read the files as they are now
-        app.run = new Run({ project: app.project, provider: app.config.provider, job, wish, check: command(), deep: Boolean(deep), earlier, onChange: changed });
+        const hot = job === 'shrink' ? await hotFilesForProject(app.project.root) : [];
+        app.run = new Run({ project: app.project, provider: app.config.provider, job, wish, check: command(), deep: Boolean(deep), earlier, hot, onChange: changed });
       });
       app.run.start();
     },
