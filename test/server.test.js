@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
@@ -8,7 +8,7 @@ import { startServer } from '../src/server.js';
 import { parseRemote } from '../src/repo.js';
 import { makeProvider, saveConfig, loadConfig } from '../src/config.js';
 import { pack } from '../src/prompts.js';
-import { makeProject } from './helpers.js';
+import { lines, makeProject } from './helpers.js';
 
 const home = mkdtempSync(join(tmpdir(), 'compressly-home-'));
 process.env.COMPRESSLY_HOME = home;
@@ -80,4 +80,54 @@ test('leaves out documents before code, and says so when nothing more can go', (
   const packed = pack([file('a.js', 5000, true), file('b.md', 50000, false)], 20_000);
   assert.deepEqual(packed.leftOut, ['b.md']);
   assert.throws(() => pack([file('a.js', 100_000, true)], 20_000), /can read 20K/);
+});
+
+/** A started app with its page key, and a way to ask it for the bill. */
+async function billApp(options) {
+  const app = await startServer({ version: '0.1.0', ...options });
+  const key = /content="([0-9a-f]{48})"/.exec(await (await fetch(app.url)).text())[1];
+  const ask = async (body, headers = { 'x-compressly': key }) => {
+    const response = await fetch(`${app.url}api/bill`, { method: 'POST', headers, body: JSON.stringify(body) });
+    return { status: response.status, ...(await response.json()) };
+  };
+  return { app, ask };
+}
+
+test('the AI bill reads the logs with no project and no model, for this page only', async () => {
+  // Made-up logs in a temporary folder. The real ones are never read.
+  const config = mkdtempSync(join(tmpdir(), 'compressly-claude-'));
+  mkdirSync(join(config, 'projects', 'shop'), { recursive: true });
+  writeFileSync(join(config, 'projects', 'shop', 'one.jsonl'), lines({
+    type: 'assistant', timestamp: new Date(Date.now() - 60_000).toISOString(), cwd: '/home/someone/shop',
+    message: { id: 'a', model: 'claude-opus-5-6', content: [], usage: { input_tokens: 1_000_000, output_tokens: 0 } },
+  }));
+  const before = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  await saveConfig({ commands: {} });
+  const { app, ask } = await billApp();
+  try {
+    assert.equal((await ask({ days: 7 }, {})).status, 403);
+    const bill = await ask({ days: 7 });
+    assert.equal(bill.status, 'done');
+    assert.equal(bill.dollars, 4);
+    assert.deepEqual(bill.projects, [{ project: 'shop', dollars: 4 }]);
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before;
+    await app.close();
+  }
+});
+
+test('two clicks share one read of the logs, and a number of days that makes no sense is refused', async () => {
+  let reads = 0;
+  const readBill = async ({ days }) => { reads++; await new Promise((resolve) => setTimeout(resolve, 100)); return { days }; };
+  const { app, ask } = await billApp({ readBill });
+  try {
+    const both = await Promise.all([ask({ days: 30 }), ask({ days: 30 })]);
+    assert.deepEqual(both.map((answer) => answer.days), [30, 30]);
+    assert.equal(reads, 1);
+    for (const days of [0, 366, 1.5, 'all']) assert.match((await ask({ days })).error, /from 1 to 365/);
+    assert.equal(reads, 1);
+  } finally {
+    await app.close();
+  }
 });

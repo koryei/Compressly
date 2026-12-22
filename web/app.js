@@ -1,5 +1,6 @@
 import { star, number, press, CodeMap } from './pixels.js';
 import { askBrief, findingBrief, changeBrief, kindName, severityName } from './brief.js';
+import { billScreen, billStatus, dressBill } from './bill.js';
 
 const key = document.querySelector('meta[name=compressly-key]').content;
 const app = document.querySelector('#app');
@@ -19,6 +20,9 @@ let opened = null;    // the file open in the viewer
 let diffs = {};
 let map = null;
 let point = -1;       // which part of the answer is traced on the map
+let keyless = false;  // the person asked for the AI bill before connecting a model
+let tab = 'code';     // which half of Shrink is showing: 'code' or 'bill'
+const bill = { days: 30, bill: null, reading: false, error: '' };
 
 const JOBS = {
   ask: { name: 'Ask', line: 'Ask about the code and the documents together. Answers point to the exact line.', go: 'Ask' },
@@ -93,8 +97,9 @@ function paint(target, html) {
 function welcomeStep() {
   if (step) return step;
   if (!state.name) return 'name';
-  if (!state.provider) return 'connect';
-  if (!state.project && !later) return 'folder';
+  // The bill needs no model, so it can come first. Going anywhere else brings the question back.
+  if (!state.provider && !(keyless && view === 'shrink' && tab === 'bill')) return 'connect';
+  if (!state.project && !later && !keyless) return 'folder';
   return '';
 }
 
@@ -131,7 +136,7 @@ function found(project) {
 function drawWelcome(now) {
   const screens = {
     name: () => `<h1>What should I call you?</h1><form data-form="name">${field('name', 'Name', 'maxlength="40"')}<button class="main">Continue</button></form>`,
-    connect: () => `<h1>Hi ${esc(state.name)}. Connect Savant.</h1><p>It reads your whole project in one go, so it sees what no single file shows.</p>${connectForm('Connect')}`,
+    connect: () => `<h1>Hi ${esc(state.name)}. Connect Savant.</h1><p>It reads your whole project in one go, so it sees what no single file shows.</p>${connectForm('Connect')}<button class="link" data-act="billfirst">See my AI bill first. It needs no key.</button>`,
     folder: () => `<h1>Where's your project?</h1><p>Pick the folder of a git repository. I won't edit it: I work in a separate copy.</p><div class="row"><button class="main" data-act="pick">${icon('folder')}Choose folder</button><button class="link" data-act="later">Do this later</button></div>${sampleLink}<form data-form="open" class="thin">${field('path', 'Or paste its path', 'placeholder="/Users/you/project"')}<button class="second">Open</button></form>`,
     found: () => `<h1>I found ${esc(state.project.name)}.</h1><ul class="facts">${found(state.project).map(([tone, title, text]) => `<li class="${tone}"><strong>${esc(title)}</strong><span>${esc(text)}</span></li>`).join('')}</ul><div class="row"><button class="main" data-act="enter">Looks right</button><button class="link" data-act="pick">Choose another folder</button></div>`,
   };
@@ -199,7 +204,7 @@ function homeScreen() {
     <header><canvas class="star" data-star="4"></canvas><h1>${hello}, ${esc(state.name)}.</h1><p>${p ? 'This is your whole project. What should I do with it?' : 'Choose a project folder and I\'ll draw it here.'}</p></header>
     ${p ? `<div class="total"><canvas data-number></canvas><span>lines of code</span><output id="hover">Each square is ${unitText()}</output></div>` : ''}
     ${p ? '<div class="map"><canvas data-map aria-label="Map of the code. The same files are listed in the sidebar."></canvas></div>' : `<button class="drop" data-act="pick">${icon('folder')}<strong>Choose a project folder</strong><span>Any git repository with at least one commit</span></button><p class="quiet">${sampleLink}</p>`}
-    <div class="jobs">${Object.entries(JOBS).map(([id, job]) => `<button data-act="go" data-view="${id}" ${p ? '' : 'disabled'}>${icon(id)}<strong>${job.name}</strong><span>${job.line}</span></button>`).join('')}</div>
+    <div class="jobs">${Object.entries(JOBS).map(([id, job]) => `<button data-act="go" data-view="${id}" ${p || id === 'shrink' ? '' : 'disabled'}>${icon(id)}<strong>${job.name}</strong><span>${job.line}</span></button>`).join('')}</div>
   </section>`;
 }
 const unitText = () => { const unit = Math.max(1, Math.ceil(codeFiles().reduce((sum, file) => sum + file.lines, 0) / 5200)); return unit === 1 ? 'one line' : `about ${unit} lines`; };
@@ -228,7 +233,7 @@ function startScreen(job) {
       ${job === 'ask' ? `<div class="ideas">${IDEAS.map((idea) => `<button type="button" class="second" data-act="idea">${esc(idea.text)}</button>`).join('')}</div>` : ''}
       ${job === 'ask' ? '<label class="tick"><input type="checkbox" name="deep"><span>Go through every part<small>A separate look at each part, so it finds much more. It can take most of an hour on a big project. Without it, you get one quick look.</small></span></label>' : ''}
       ${need ? '<p class="warnline">Shrink needs a command that proves your project works. Type one next to "Check with" at the top, then press Enter.</p>' : ''}
-      <div class="row"><button class="main" ${need ? 'disabled' : ''}>${JOBS[job].go}</button><span class="cost">Sends about ${size(p.tokens)} tokens to ${esc(state.provider.label)}${state.provider.id === 'savant' ? `, $${Math.max(0.01, p.tokens * 1e-7).toFixed(2)} or less to read` : ''}</span></div>
+      <div class="row"><button class="main" ${need ? 'disabled' : ''}>${JOBS[job].go}</button><span class="cost">Sends about ${size(p.tokens)} tokens to ${esc(state.provider?.label)}${state.provider?.id === 'savant' ? `, $${Math.max(0.01, p.tokens * 1e-7).toFixed(2)} or less to read` : ''}</span></div>
     </form></section>`;
 }
 
@@ -358,6 +363,42 @@ const brokenScreen = () => `<section class="start wide"><h1>${state.status.state
 const settingsScreen = () => `<section class="start"><h1>Settings</h1><form data-form="name" class="thin">${field('name', 'What should I call you?', `maxlength="40" value="${esc(state.name)}"`)}<button class="second">Save</button></form>
   <h2>Model</h2><p>Connected to <strong>${esc(state.provider.label)}</strong>, which reads up to ${size(state.provider.contextTokens)} tokens at once.</p>${connectForm('Change')}</section>`;
 
+const TABS = { code: 'Code', bill: 'AI bill' };
+
+/** Shrink has two halves. Both stay on the page, so a run keeps updating while the bill is open. */
+const shrinkScreen = (code) => `<section class="shrink"><div class="tabs" role="tablist" aria-label="What to shrink">${Object.entries(TABS).map(([id, name]) => `<button role="tab" id="tab-${id}" aria-controls="panel-${id}" data-act="tab" data-tab="${id}">${name}</button>`).join('')}</div>
+  <div id="panel-code" role="tabpanel" aria-labelledby="tab-code">${code}</div>
+  <div id="panel-bill" role="tabpanel" aria-labelledby="tab-bill"><div class="bill"></div><p class="sr" id="billstatus" role="status"></p></div></section>`;
+
+function drawShrink(main) {
+  for (const id of Object.keys(TABS)) {
+    const button = $(`#tab-${id}`, main);
+    button.setAttribute('aria-selected', String(tab === id));
+    button.tabIndex = tab === id ? 0 : -1;
+    $(`#panel-${id}`, main).hidden = tab !== id;
+  }
+  const box = $('.bill', main);
+  if (paint(box, billScreen(bill, esc))) dressBill(box, bill.bill);
+  const status = $('#billstatus', main);
+  const said = billStatus(bill);
+  if (status.textContent !== said) status.textContent = said;
+}
+
+async function readBill() {
+  if (bill.reading) return;
+  Object.assign(bill, { reading: true, error: '' });
+  draw();
+  try {
+    bill.bill = await call('bill', { days: bill.days });
+  } catch (error) {
+    bill.error = error.message;
+    throw error; // the notice says it too
+  } finally {
+    bill.reading = false;
+    draw();
+  }
+}
+
 /** Test results put the failures last, so start there. */
 const toEnd = (from) => from.querySelectorAll('[data-end]').forEach((box) => { box.scrollTop = box.scrollHeight; });
 
@@ -369,7 +410,8 @@ function drawMain() {
   if (main.dataset.mode !== mode) {
     main.dataset.mode = mode;
     map = null;
-    main.innerHTML = opened && !run ? `<section class="reader">${drawFile()}</section>` : view === 'home' ? homeScreen() : view === 'settings' ? settingsScreen() : view === 'broken' ? brokenScreen() : run ? runScreen(view) : startScreen(view);
+    const screen = opened && !run ? `<section class="reader">${drawFile()}</section>` : view === 'home' ? homeScreen() : view === 'settings' ? settingsScreen() : view === 'broken' ? brokenScreen() : run ? runScreen(view) : startScreen(view);
+    main.innerHTML = view === 'shrink' ? shrinkScreen(screen) : screen;
     if (written && $('#wish', main)) $('#wish', main).value = written;
     main.scrollTop = 0;
     const canvas = $('[data-map]', main);
@@ -380,6 +422,7 @@ function drawMain() {
     $('.code .here', main)?.scrollIntoView({ block: 'center' });
     toEnd(main);
   }
+  if (view === 'shrink') drawShrink(main);
   if (run) {
     const old = $('[data-number]', main)?.value;
     if (paint($('.runhead', main), runHead(run)) && old !== undefined) $('[data-number]', main).value = old;
@@ -431,6 +474,7 @@ async function showFile(path, line) {
   const { text } = await call('file', { path });
   opened = { path, text, line: Number(line) || 0 };
   if (view === 'settings') view = 'home';
+  tab = 'code'; // a file opened from the sidebar belongs to the code half
   draw();
 }
 
@@ -445,12 +489,15 @@ async function choose(id) {
 
 const actions = {
   hush: () => notice.classList.remove('on'),
+  billfirst: () => { keyless = true; view = 'shrink'; tab = 'bill'; draw(); },
   later: () => { later = true; step = ''; draw(); },
   enter: () => { step = ''; view = 'home'; draw(); },
   go: ({ view: next }) => { view = next; opened = null; draw(); },
   file: ({ path, line }) => showFile(path, line),
   why: () => { view = 'broken'; opened = null; draw(); },
   closefile: () => { opened = null; draw(); },
+  tab: ({ tab: next }) => { tab = next; draw(); },
+  readbill: () => readBill(),
   item: ({ id }) => choose(id),
   cite: ({ n }) => { const s = state.run.sources[n - 1]; point = state.run.answer.split('\n').findIndex((row) => row.includes(`[[${n}]]`)); return s && showFile(s.path, s.line); },
   sample: async () => { tell('Getting a copy of Fastify. This takes a few seconds.'); await call('sample'); await fresh(); entered(); },
@@ -527,6 +574,19 @@ document.addEventListener('submit', (event) => {
   during(form.querySelector('button:not([type=button])'), () => forms[form.dataset.form](Object.fromEntries(new FormData(form)), form));
 });
 document.addEventListener('input', (event) => { if (event.target.id === 'find') paint($('.files'), drawFiles()); });
+document.addEventListener('change', (event) => { if (event.target.name === 'billdays') { bill.days = Number(event.target.value); draw(); } });
+// Arrow keys move between the two Shrink tabs, as tabs do elsewhere.
+document.addEventListener('keydown', (event) => {
+  if (event.target.getAttribute?.('role') !== 'tab') return;
+  const ids = Object.keys(TABS);
+  const here = ids.indexOf(event.target.dataset.tab);
+  const next = { ArrowLeft: here - 1, ArrowRight: here + 1, Home: 0, End: ids.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  tab = ids.at(next % ids.length);
+  draw();
+  $(`#tab-${tab}`)?.focus(); // gone when the Code tab first asks to connect a model
+});
 // Clicking away from the check command saves it too, so it never quietly disappears.
 document.addEventListener('change', (event) => { if (event.target.id === 'command') event.target.form.requestSubmit(); });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && opened) { opened = null; draw(); } });
