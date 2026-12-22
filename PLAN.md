@@ -94,7 +94,6 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
 - `fresh` assumed the note is written before leaving. It now says so, and what asking on return would cost.
 - A skill the person typed as `/name` looked unused. Typed commands now count.
 - The first shortening rules blanked CRLF logs, dropped failing tests and called different records the same. They were rewritten around the rule above, with tests that rebuild what was left out.
-
 - A second attack on the rewritten rules found errors with unusual wording inside the cuts. The default was flipped: a one-off line now always stays. Fields holding ticks, strike-throughs or mentions in HTML are kept. Both cost some of the gain ($2.64 became $1.91 on the same three days), which is the right trade.
 - A second check of the numbers, with separately written code, matched every figure. The diet now says what its saving assumes.
 
@@ -102,7 +101,7 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
 - [x] `node --test` passes; planted secrets never appear in any output.
 - [x] Two reviewers who wrote none of it: one on the numbers, one on safety.
 - [x] The hook seen working in a real Claude Code session against a stand-in API.
-- [ ] Pull request open on top of #16, not merged.
+- [x] Pull request open on top of #16, not merged: #17.
 
 ---
 
