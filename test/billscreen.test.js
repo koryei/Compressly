@@ -24,6 +24,17 @@ test('upper limits say "up to", measured waste does not, and shares are right', 
   assert.match(page, /only as a total/);
 });
 
+test('other tools are shown apart from the total, with missing prices said out loud', () => {
+  assert.doesNotMatch(shown({ others: null }), /other AI tools/);
+  const tool = { tool: 'antigravity', dollars: 3, tokens: 5000, requests: 9, unpriced: 2, models: [] };
+  const page = shown({ others: { from: '2026-12-15', to: '2026-12-21', tools: [tool, { ...tool, tool: 'droid', dollars: 0, unpriced: 9 }] } });
+  assert.match(page, /antigravity, 9 requests, 5,000 tokens\. 2 requests had no price/);
+  assert.match(page, /\$3\.00/);
+  assert.match(page, /droid.*no price<\/data>/);
+  assert.match(page, /Dec 15, 2026 to Dec 21, 2026\. This is not part of the total/);
+  assert.match(page, /aria-label="\$40\.00"/);
+});
+
 test('names from files are escaped, and gaps in the bill are said out loud', () => {
   assert.doesNotMatch(shown(), /<img/);
   assert.doesNotMatch(shown(), /incomplete|no price here/);

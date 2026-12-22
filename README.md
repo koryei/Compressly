@@ -65,7 +65,7 @@ compressly shrink
 Your folder is never edited. Kept changes are saved on their own branch, and Compressly prints the command to merge it.
 
 ## Your AI bill
-Shrink also looks at what you spend on AI coding. For now it reads [Claude Code](https://claude.com/claude-code) only.
+Shrink also looks at what you spend on AI coding. It looks for waste in [Claude Code](https://claude.com/claude-code). If you use [T3 Code](https://t3.codes), it also lists what your other AI tools used there.
 
 ```
 compressly shrink --bill         what it cost and what was wasted
@@ -92,13 +92,18 @@ The laptop already did most of its work on Sonnet, so a cheaper model matters le
 
 We checked the home server's total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there. The laptop's total leaves out $6.65 that Claude Code had guessed for a model with no list price.
 
+**Other AI tools.** T3 Code keeps a usage summary for the tools it runs, such as Antigravity, OpenCode and Codex. The bill lists each one's requests, tokens and list price in its own section. Three limits:
+- It covers only the days you last looked at on T3 Code's Usage page. Open that page and choose a longer period to see more.
+- It is never added to the Claude Code total, because the days can differ.
+- It isn't checked for waste, and a tool that T3 Code can't count, such as Factory Droid, doesn't appear.
+
 How to read it:
 - **Dollars are API list prices.** On a Pro, Max or Ultra plan it is not what you paid.
 - **Measured** is money that paid for work you had already paid for once.
 - **Rough upper limits** show the most one habit is likely to have cost. They overlap, so you can't add them up, and they are not promised savings.
 - **Who it helps.** On a $20 plan, less waste means your limits last longer. It doesn't mean thousands of dollars. Heavy API users have the most to gain, in proportion to what they spend. We promise no amount.
 
-**The guard** warns you when you come back to a conversation of over 100,000 tokens that has been idle longer than Claude's cache (its cheap saved copy) lasts. Loading it again costs money. When you send a message in a terminal, it holds it once, and sending it again goes through. Otherwise it only shows a warning. To do this, `--guard on` adds two hooks (commands Claude Code runs by itself) to Claude Code's `settings.json` and saves a backup of that file beside it. `--guard off` removes them. Turn it off before you uninstall Compressly.
+**The guard** warns you when you come back to a conversation of over 100,000 tokens that has been idle longer than Claude's cache (its cheap saved copy) lasts. Loading it again costs money. When you send a message in a terminal, it holds it once, and sending it again goes through. Otherwise it only shows a warning. To do this, `--guard on` adds two hooks (commands Claude Code runs by itself) to Claude Code's `settings.json` and saves a backup of that file beside it. `--guard off` removes them. Turn it off before you uninstall Compressly. It works on the computer where you turn it on, and only for Claude Code. It never holds a message in an app that runs Claude Code for you, such as T3 Code.
 
 **The trial** redoes commits from your project's own history with each model, in throwaway copies. The models can read and edit files but have no shell (they can't run commands). Your check grades each try. It needs Claude Code installed and signed in, and doesn't work on Windows yet. **It costs money**, and on a plan it uses up your limits. Without `--yes` it only shows the plan, and runs your check to find usable commits. No new run starts if it could pass the budget, though a run's last request can go a little over its share. A few commits are a small sample, so read it as a hint. **We have not yet run it with paid models**, so we have no results to show.
 

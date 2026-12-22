@@ -38,7 +38,7 @@ function chooser({ days, reading }, label) {
 function intro(view, esc) {
   return `<h1>AI bill</h1>
     <p class="lead">See where your AI coding money went, and what you can change.</p>
-    <p class="lead">It reads only this computer's Claude Code logs, keeps numbers and never the text, and sends nothing anywhere.</p>
+    <p class="lead">It reads this computer's Claude Code logs, and T3 Code's usage summary if you have one. It keeps numbers and never the text, and sends nothing anywhere.</p>
     ${chooser(view, 'Read my bill')}
     ${view.error ? `<p class="warnline">${esc(view.error)}</p>` : ''}`;
 }
@@ -47,7 +47,7 @@ function total(bill) {
   const amount = !bill.dollars || bill.dollars < PIXELS_FROM
     ? `<p class="big">${money(bill.dollars)}</p>`
     : `<div class="big pixels" role="img" aria-label="${money(bill.dollars)}"><canvas data-sign></canvas><canvas data-total></canvas></div>`;
-  return `<header class="sum">${amount}<p>at API list prices, last ${bill.days} days</p>
+  return `<header class="sum">${amount}<p>for Claude Code at API list prices, last ${bill.days} days</p>
     <p class="note">${day(bill.from)} to ${day(bill.to)}</p>
     <p class="note">On a plan this isn't what you paid, but the same waste uses up your limits.</p></header>`;
 }
@@ -91,6 +91,15 @@ function change(bill, esc) {
   return `<section><h2>Compared with the ${bill.days} days before</h2>${body}</section>`;
 }
 
+/** Tools other than Claude Code. T3 Code counted these, over its own days, so they stay out of the total. */
+function otherTools({ others }, esc) {
+  if (!others?.tools.length) return '';
+  const rows = others.tools.map(({ tool, dollars, tokens, requests, unpriced }) => `<li><span>${esc(tool)}, ${times(requests)}, ${tokens.toLocaleString('en-US')} tokens${unpriced && unpriced < requests ? `. ${times(unpriced)} had no price, so the real cost is higher` : ''}</span><data>${unpriced === requests ? 'no price' : money(dollars)}</data></li>`);
+  const date = (text) => day(`${text}T12:00:00`);
+  return `<section><h2>Your other AI tools</h2><ul class="top5">${rows.join('')}</ul>
+    <p class="note">Counted by T3 Code, ${date(others.from)} to ${date(others.to)}. This is not part of the total above, and it isn't checked for waste. For more days, or newer numbers, open T3 Code's Usage page, choose the period, then read again.</p></section>`;
+}
+
 function footnotes(bill, esc) {
   const { requests, models } = bill.unpriced;
   return `<footer>${requests ? `<p>${times(requests)} had no price here. Some may be fast mode. Only Claude Code's own total, where there is one, may include them. Model${models.length === 1 ? '' : 's'}: ${models.map(esc).join(', ')}.</p>` : ''}
@@ -104,7 +113,7 @@ function receipt(view, esc) {
   return `<h1 class="sr">AI bill</h1>${total(bill)}${again}
     ${bill.dollars ? split(bill) + waste(bill, esc) : ''}
     <div class="pair">${top('Projects', bill.projects, (entry) => entry.project, esc)}${top('Models', bill.models, (entry) => entry.model, esc)}</div>
-    ${change(bill, esc)}${footnotes(bill, esc)}`;
+    ${otherTools(bill, esc)}${change(bill, esc)}${footnotes(bill, esc)}`;
 }
 
 /** The tab's content. `view` holds days, reading, error and bill (null until it has been read). */

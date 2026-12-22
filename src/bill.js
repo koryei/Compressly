@@ -1,6 +1,7 @@
 // The AI bill: what your Claude Code sessions cost at list prices, and where money went to waste.
 // It only reads logs on this computer. It needs no key and sends nothing anywhere.
 import { logFolders, readLogs } from './logs.js';
+import { readOthers } from './others.js';
 import { analyse, compare } from './waste.js';
 import { PRICES_READ_ON } from './prices.js';
 
@@ -24,7 +25,8 @@ export async function makeBill({ days = 30, now = Date.now(), env = process.env 
   let before = compare(report, earlier);
   // An empty earlier period often means the logs are gone, not that no work was done.
   if (!before.enough && earlier.activeDays < 3) before = { ...before, reason: `${before.reason} Claude Code deletes old logs after a while (30 days unless you change it).` };
-  return { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report, before, skipped: { files: missingFiles, lines: unreadable } };
+  const others = await readOthers({ since: start, until: now, env });
+  return { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report, before, others, skipped: { files: missingFiles, lines: unreadable } };
 }
 
 const WIDTH = 78;
@@ -40,6 +42,7 @@ const PARTS = [
 const money = (dollars) => (dollars > 0 && dollars < 0.01 ? '<$0.01' : `$${dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const percent = (share) => (share > 0 && share < 0.01 ? '<1%' : `${Math.round((share || 0) * 100)}%`);
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+const dayName = (text) => day(`${text}T12:00:00`);
 const day = (at) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** Folder and model names come from the logs, so they are kept to one line of a sensible length. */
@@ -73,7 +76,7 @@ export function describeBill(bill, paint) {
     ...wrap(`Fix: ${entry.fix}`, '    '),
   ];
   const rows = [
-    paint.star(`Your AI bill: ${money(bill.dollars)} at API list prices`),
+    paint.star(`Your Claude Code bill: ${money(bill.dollars)} at API list prices`),
     `Last ${bill.days === 1 ? 'day' : `${bill.days} days`}: ${count(bill.requests, 'request')} in ${count(bill.sessions, 'session')}, ${day(bill.from)} to ${day(bill.to)}.`,
     '',
     ...wrap("On a Pro, Max or Ultra plan this isn't what you paid, but the same waste uses up your limits."),
@@ -116,6 +119,15 @@ export function describeBill(bill, paint) {
     rows.push(...heading('Not priced'));
     rows.push(...wrap(`${count(bill.unpriced.requests, 'request')} had no list price I can use (fast mode, for one). Only Claude Code's own total, where there is one, may include ${bill.unpriced.requests === 1 ? 'it' : 'them'}.`, '  '));
     rows.push(...wrap(`Models involved: ${bill.unpriced.models.map(name).join(', ')}`, '  '));
+  }
+
+  if (bill.others?.tools.length) {
+    rows.push(...heading('Your other AI tools, as counted by T3 Code'));
+    for (const { tool, dollars, tokens, requests, unpriced } of bill.others.tools) {
+      rows.push(unpriced === requests ? `  ${name(tool).padEnd(50)} ${'no price'.padStart(11)}` : amountRow(name(tool), dollars));
+      rows.push(...wrap(`${count(requests, 'request')}, ${count(tokens, 'token')}.${unpriced && unpriced < requests ? ` ${count(unpriced, 'request')} had no price, so the real cost is higher.` : ''}`, '    ').map(paint.quiet));
+    }
+    rows.push(...wrap(`${dayName(bill.others.from)} to ${dayName(bill.others.to)}. This is not part of the total above, and I can't check it for waste. For more days, or newer numbers, open T3 Code's Usage page, choose the period, then run this again.`, '  '));
   }
 
   if (bill.skipped.files || bill.skipped.lines) rows.push('', ...wrap(`This bill is incomplete: ${count(bill.skipped.files, 'log file')} and ${count(bill.skipped.lines, 'line')} couldn't be read.`));

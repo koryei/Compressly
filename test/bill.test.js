@@ -32,7 +32,7 @@ async function cli(args, config, standIns) {
   const said = { out: '', err: '' };
   const pipe = (name) => ({ write: (text) => { said[name] += text; } });
   // No key and no connected model: the bill must not ask for either.
-  const code = await runCli(args, { out: pipe('out'), err: pipe('err'), env: { CLAUDE_CONFIG_DIR: config } }, standIns);
+  const code = await runCli(args, { out: pipe('out'), err: pipe('err'), env: { CLAUDE_CONFIG_DIR: config, T3CODE_HOME: config } }, standIns);
   return { code, ...said };
 }
 

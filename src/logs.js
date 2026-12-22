@@ -9,7 +9,7 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 // A model name is printed, so anything that doesn't look like one is not passed on. Other providers write names
 // such as "maker/model", so slashes inside are fine. One at the start would be a path on this computer.
 const MODEL_NAME = /^(?=.{1,100}$)[\w.:@[\]-]+(?:\/[\w.:@[\]-]+){0,3}$/;
-const nameOf = (model) => (MODEL_NAME.test(model) ? model : 'unknown model');
+export const nameOf = (model) => (MODEL_NAME.test(model) ? model : 'unknown model');
 
 /** The "projects" folders that exist: the ones CLAUDE_CONFIG_DIR names, otherwise the two usual places. */
 export function logFolders(env = process.env) {

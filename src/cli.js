@@ -13,10 +13,11 @@ export const HELP = `Compressly reads your whole codebase at once. It does three
   compressly protect            Find security holes and leaked keys
   compressly shrink             Remove repeated, unused and slow code
 
-Shrink also works on your AI bill, three ways. These read Claude Code, not your code.
+Shrink also works on your AI bill, three ways. These look at Claude Code, not your code.
 
   compressly shrink --bill      What your AI coding cost and wasted. Free, private,
                                 needs no key: it only reads logs on this computer.
+                                Also lists other AI tools that T3 Code has counted.
                                 --days <n> sets the period (30 if you leave it out).
   compressly shrink --guard on  Warn before an expensive resume in Claude Code.
                                 Also: off, status. Free, needs no key.

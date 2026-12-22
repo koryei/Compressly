@@ -15,7 +15,7 @@
 | Window: Shrink, "AI bill" tab | The Receipt on screen | No |
 
 ## Decisions
-- **Claude Code logs only, for now.** There is no other agent's log on this computer to test against, so nothing else is claimed.
+- **Waste is checked in Claude Code only.** Other tools are listed from T3 Code's own usage summary (`src/others.js`), because it already counts many tools and prices them. They stay out of the total (its days can differ) and get no waste advice. Its cache is not a public format, so one odd row means the section is left out. Factory Droid keeps token counts but no dates per request, and Mistral Vibe had no counts here, so neither is read.
 - **Privacy.** Logs hold private conversations. We keep counts, times, model names, tool names and folder names. Message text, tool inputs and tool results are measured for length and dropped. Nothing leaves the computer.
 - **Dollars are API list prices**, and every screen says so. On a plan it is not what the person paid. An unknown model, or fast mode, is counted as "not priced", never guessed.
 - **Measured and ceiling are different things.** `measured` is money that went to redoing work. `ceiling` is the most a habit could save. Ceilings overlap, so they are never added to each other or to measured waste, and never called savings.
