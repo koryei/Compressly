@@ -1,5 +1,116 @@
 # Compressly: plan
 
+# Part 2: Shrink the AI bill (started Dec 21 2026)
+
+**Goal.** Show people what their AI coding wastes, help them fix it, and check whether it worked. Shrink now covers two things: your code, and your AI bill. There are still exactly three jobs.
+
+**Why.** Compressly did not help a coding agent finish real changes (Part 1). Measured on the owner's own Claude Code logs (about two days, 1,027 requests, about $121 at API list prices, nearly all one session): re-reading the conversation 33%, new content saved to the cache 29%, output 21%, cache rebuilt after compaction 9%, cache rebuilt for other reasons 6%. Removing every byte of command output would save about 12%. The same tokens on Sonnet would cost 48% less. This is one computer and not an average, so it is never used as a promise.
+
+## What gets built
+| Command | What it does | Spends money? |
+|---|---|---|
+| `compressly shrink --bill [--days 30] [--json]` | **Receipt.** Reads local Claude Code logs, prices them, names each kind of waste with its fix, and compares with the period before | No. No key, no network |
+| `compressly shrink --guard on\|off\|status` | **Guard.** A Claude Code hook that speaks up before an expensive resume | No |
+| `compressly shrink --trial [--models a,b] [--tasks 3] [--budget 5] [--yes]` | **Model trial.** Redoes past commits with each model and grades them with the project's own tests | Yes. Without `--yes` it only shows the plan |
+| Window: Shrink, "AI bill" tab | The Receipt on screen | No |
+
+## Decisions
+- **Claude Code logs only, for now.** There is no other agent's log on this computer to test against, so nothing else is claimed.
+- **Privacy.** Logs hold private conversations. We keep counts, times, model names, tool names and folder names. Message text, tool inputs and tool results are measured for length and dropped. Nothing leaves the computer.
+- **Dollars are API list prices**, and every screen says so. On a plan it is not what the person paid. An unknown model, or fast mode, is counted as "not priced", never guessed.
+- **Measured and ceiling are different things.** `measured` is money that went to redoing work. `ceiling` is the most a habit could save. Ceilings overlap, so they are never added to each other or to measured waste, and never called savings.
+- **Before and after is described, not credited.** We say the share changed, never "Compressly saved you $X", because the work differs from week to week. Each period needs 3 active days.
+- **Trial agents get no shell.** They get file tools only, confined to a throwaway copy. Compressly runs the check itself. The limits live in `src/guard.js`.
+- **Trial tasks give the tests to the model.** Hidden tests punish a model for wording a commit message left out, as `eb087582` showed in Part 1. The model sees the commit's tests, and they are put back before grading.
+- **Trial results are small samples.** Always show solved out of tried, never a bare "best model".
+- Not doing: output trimming (crowded, and at most 12% here), account rotation (ban risk), a fourth job, MCP tools for any of this, trials in the window.
+
+## Contracts (fixed: change them here first)
+```js
+// src/logs.js
+export function logFolders(env = process.env)         // existing "projects" folders: each comma-separated CLAUDE_CONFIG_DIR, otherwise ~/.claude and ~/.config/claude
+export async function readLogs({ folders, since, until }) // times in ms -> { requests: Request[], files, unreadable }
+// Request, sorted by time inside each session:
+{ id, session, project, model, at,            // session = unique per log file; project = last part of cwd
+  input, write5m, write1h, read, output,      // tokens
+  side,                                       // true for a subagent
+  fast, geo,                                  // usage.speed === 'fast'; usage.inference_geo
+  compacted,                                  // true if a compaction came right before it
+  added: [{ tool, tokens }] }                 // tool results new in this request; tokens = characters / 4, an estimate
+// src/prices.js
+export const PRICES_READ_ON = '2026-12-21'
+export function priceOf(model, promptTokens)          // -> { input, write5m, write1h, read, output } per million tokens, or null
+export function costOfRequest(request)                // -> { input, write, read, output, total } dollars, or null when not priced
+// src/waste.js   (pure: no files, no clock)
+export function analyse(requests) // -> Report
+{ requests, sessions, activeDays, from, to, dollars, unpriced: { requests, models: [] },
+  parts: { read, write, output, input },      // dollars, adding up to dollars
+  models: [{ model, requests, dollars }],     // most expensive first
+  projects: [{ project, dollars }],
+  waste: [{ id, kind: 'measured'|'ceiling', dollars, share, count, title, why, fix }], // most expensive first; share is 0..1 of dollars
+  redone, redoneShare }                       // measured waste only
+export function compare(now, before) // -> { enough, reason } or { enough: true, dollarsPerActiveDay: [before, now], redoneShare: [before, now] }
+// src/bill.js
+export async function makeBill({ days = 30, now = Date.now(), env = process.env }) // -> { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn, ...Report, before: compare() result }
+export function describeBill(bill, paint)             // plain text for a person
+// src/sentry.js  (the Guard; guard.js already means safety limits)
+export async function setGuard(mode, { env })         // 'on'|'off'|'status' -> { on, file, changed }
+export async function runHook({ input, output, env, now }) // `compressly hook`, called by Claude Code
+// src/trial.js
+export class Trial { constructor({ project, check, models, tasks, budget, onChange, launch }); async plan(); async start(); stop(); async close(); state }
+export function trialResult(trial); export function describeTrial(result, paint)
+```
+Exit codes stay 0 finished, 1 could not finish, 2 wrong command.
+
+## Waste rules
+Follow each session in time order. `context = input + write5m + write1h + read`. A **rewrite** is a request that is not the first, not after a compaction, whose context is at least 60% of the one before, and whose written tokens exceed context growth + the previous output + 20,000. Redone tokens = written - max(0, growth) - previous output, never below 0. Their cost is redone x (write price - read price), using the request's own mix of 5-minute and 1-hour writes.
+
+| id | kind | What counts |
+|---|---|---|
+| `cold` | measured | A rewrite after a silence longer than the cache lives: 60 minutes if the request before wrote any 1-hour cache, otherwise 5 |
+| `switch` | measured | A rewrite where the model changed from the request before. Checked before `cold` |
+| `lost` | measured | Any other rewrite. Say plainly that the logs don't show why |
+| `compaction` | ceiling | Cache writes in the first request after a compaction |
+| `long` | ceiling | Read tokens above 150,000 of context, at the read price |
+| `output` | ceiling | Tool results over 5,000 tokens: written once, then read by each later request until a compaction. An estimate |
+| `model` | ceiling | Opus and Fable requests repriced at Sonnet 5.6. Points to `--trial` |
+
+## Trial rules
+1. Candidates: the newest non-merge commits (look at 60) that change both test and non-test files, at most 10 files and 300 changed lines, and no `PROTECTED` file.
+2. A candidate counts only if the check **fails** with the parent's code plus the commit's tests, and **passes** at the commit itself. Stop at `tasks` valid ones. Nothing here costs money.
+3. For each task and model: a new detached copy at the parent commit, the commit's tests added, then `claude -p` with the commit message and "make these tests pass".
+4. Put the commit's tests back, run the check once more, record solved, dollars and seconds. Delete the copy.
+5. Rotate the model order per task. Never start a run when dollars spent + the per-run cap would pass the budget. Per-run cap = budget / (tasks x models). A run cut off by its cap or by a fault is shown as that, not as "failed the task".
+6. `--yes` is needed to spend. The plan names the commits, the models and the most it can cost.
+
+## Work, agents and file ownership
+All in one checkout on `feat/ai-bill`. Agents edit only their own files and never commit. The lead commits, integrates and reviews.
+
+| # | Task | Effort | Owns | Needs |
+|---|---|---|---|---|
+| A | Log reader | high | `src/logs.js`, `test/logs.test.js` | contracts |
+| B | Prices and waste rules | high | `src/prices.js`, `src/waste.js`, `test/waste.test.js` | contracts |
+| C | Guard hook | high | `src/sentry.js`, `test/sentry.test.js` | contracts |
+| D | Model trial | high | `src/trial.js`, `test/trial.test.js`, additions to `src/guard.js` and `src/workshop.js` | contracts |
+| E | Bill and terminal | medium | `src/bill.js`, `src/cli.js`, `bin/compressly.js`, `test/bill.test.js` | A to D |
+| F | Window | medium | `src/server.js`, `web/*`, `test/server.test.js` | A, B, E's contract |
+| G | README and website | medium | `README.md`, `docs/index.html`, `docs/style.css` | A to D |
+| R1 | Review: are the numbers right? | high | nothing | all |
+| R2 | Review: safety and privacy | high | nothing | all |
+
+## Done means
+- [ ] `node --test` passes, and each new test can fail for a reason someone cares about.
+- [ ] The Receipt's total on real logs matches a separately written script within 1%.
+- [ ] No message text, tool input or result in any output, checked with planted markers.
+- [ ] Guard on, then off, leaves a settings file as it was; a broken settings file is never touched. Tested only on temporary files.
+- [ ] Trial tested with a stand-in for `claude`, leaving no worktree behind. A real paid trial is the owner's call.
+- [ ] The window looked at in a browser.
+- [ ] Pull request opened, not merged.
+
+---
+
+# Part 1: the contest
+
 **Contest deadline:** Sat Dec 19 2026, 2:59 AM EST. Needs a public repository, a demo, a post on X and the entry form.
 
 ## What it is
