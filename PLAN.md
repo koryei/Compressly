@@ -33,12 +33,15 @@ export const FULL_COPY                                  // a placeholder string 
 export function fullText({ tool, response })            // the complete text to save, or '' when there is none
 export function shortenLogged({ tool, input, text })    // the same rules for a result as logged (plain text) -> characters afterwards, or null
 // src/logs.js   readLogs({ folders, since, until, projectRoot, replay = false }) also returns
+  charsPerToken                                         // measured from these logs, see Rules. Every text size below uses it
   skills                                                // Map name -> times used (Skill calls, and reads of skills/<name>/SKILL.md)
 // Request also has:
   start: { tokens, parts: [{ kind, name, tokens, count? }] } // count = how many skills the list named. The same object for every request of a session (and side): the first answer's context
          // less the person's first message. kind: 'skills'|'rules'|'mcp'|'tools'|'agents'|'system'. name: '' or a server or rules-file name (no folder).
          // parts hold only what the logs itemise. null when the first answer isn't in the logs
-  wrote: { replies, thinking, calls }                   // output, in estimated tokens
+  wrote: { replies, thinking, calls }                   // output tokens. thinking is Claude Code's own count (usage.output_tokens_details.thinking_tokens);
+         // the rest is shared between replies and calls by length. Without that count all three are estimated by length
+  summary                                               // with compacted: the summary's size in tokens, when the logs hold it
   added: [{ tool, tokens, file?, pictures?, short? }]   // tool = 'Bash', 'fizzy (MCP)', 'Pasted picture'...; tokens includes pictures;
          // pictures = [[w, h]]; short = tokens after shorten(), only with replay: true
 // src/waste.js   also exports
@@ -51,7 +54,7 @@ export function frontCost(request, tokens)              // dollars this request 
   outputs: { replies, thinking, calls, other }          // dollars, adding up to parts.output
   // waste gains the ceiling id 'pictures'
 // src/simulate.js
-export function simulate(requests, { since })           // pure -> { dollars, scenarios: [{ id, title, what, catch, changes, dollars, after, difference, share }] }
+export function simulate(requests, { since })           // pure -> { dollars, unpriced, scenarios: [{ id, title, what, catch, changes, dollars, after, difference, share }] }
          // difference = dollars - after: positive costs less, negative costs MORE and is shown as such
 export async function makeSimulation({ days, now, env })// -> { job:'shrink', kind:'simulate', status:'done', days, pricesReadOn, from, to, requests, dollars, scenarios, skipped }
 // src/settings.js  (one safe way to change Claude Code's settings.json; used by guard, compress and diet)
@@ -69,6 +72,7 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
 ```
 
 ## Rules
+- **Text sizes are measured, not guessed.** Four characters per token is far too low for current models. For each request that mostly added tool results, characters added are divided by how much the conversation really grew. The median of those is the person's own ratio (about 2.3 on the home server). With fewer than 20 such requests it stays 4, and the screens say sizes are likely low.
 - **Cost of the start.** For each request the first `start.tokens` tokens are charged as read, then as saved, then as plain input, never more than the request had. That covers first requests, returns and compactions with one rule.
 - **Simulator.** One change at a time against the same logs. Removed old tokens come off what was read first, then off what was saved. Removed new tokens come off what was saved. A real compaction resets what was removed. The assumption behind each result is printed with it, and a change that would have cost more says so.
   | id | Change |
@@ -76,11 +80,18 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
   | `start` | Each main conversation starts with at most 25,000 tokens |
   | `pictures` | Pictures at most 1,000 px on the long edge |
   | `compress` | The hook's own rules, run on each result while reading the log |
-  | `fresh` | A new conversation after every pause over an hour, with a 2,000-token note to carry on |
+  | `lean` | No skills list, MCP instructions or MCP tool names: the most a diet could take off |
+  | `fresh` | A new conversation after every pause over an hour, with a 2,000-token note asked for before leaving |
   | `compact-150`, `compact-200`, `compact-300` | Compact at that size, at the person's own median size after a compaction, paying for each summary |
 - **Hook.** Nothing under 12,000 characters. Never file reading, never a failed or unknown shape, never a result Claude Code already saved elsewhere, never text that isn't JSON from an MCP server. The full copy goes in the conversation's own `tool-results` folder, which Claude may read and Claude Code tidies. If that copy can't be written, nothing is shortened. Any surprise means silence.
 - **Settings.** The three features can go on and off in any order. When none is left and the settings mean the same as before the first one, the original file goes back byte for byte.
 - **Diet.** Hides only skills the logs never show in use, and never one the person already set. Rules files and MCP servers are listed, never touched.
+
+## What the reviews changed
+- 4 characters per token was wrong, so "upper limits" weren't. Now measured (above).
+- Half the output was shown as "not itemised" though the logs count thinking exactly. Now used.
+- `fresh` assumed the note is written before leaving. It now says so, and what asking on return would cost.
+- A skill the person typed as `/name` looked unused. Typed commands now count.
 
 ## Done means
 - [ ] `node --test` passes; planted secrets never appear in any output.
