@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
@@ -30,11 +30,12 @@ async function logs(requests, { project = 'shop', said = SECRET } = {}) {
   return config;
 }
 
-async function cli(args, config, standIns) {
+async function cli(args, config, standIns, home = mkdtempSync(join(tmpdir(), 'compressly-home-'))) {
   const said = { out: '', err: '' };
   const pipe = (name) => ({ write: (text) => { said[name] += text; } });
-  // No key and no connected model: the bill must not ask for either.
-  const code = await runCli(args, { out: pipe('out'), err: pipe('err'), env: { CLAUDE_CONFIG_DIR: config, T3CODE_HOME: config } }, standIns);
+  // No key and no connected model: these commands must not ask for either. HOME is a throwaway folder, so a
+  // bug can't reach the real one.
+  const code = await runCli(args, { out: pipe('out'), err: pipe('err'), env: { CLAUDE_CONFIG_DIR: config, T3CODE_HOME: config, HOME: home } }, standIns);
   return { code, ...said };
 }
 
@@ -156,7 +157,25 @@ test('options that do not belong together are a wrong command', async () => {
     ['shrink', '--bill', '--trial'], ['shrink', '--bill', '--guard', 'on'], ['protect', '--bill'], ['shrink', '--days', '3'],
     ['shrink', '--bill', '--yes'], ['shrink', '--models', 'x'], ['shrink', '--bill', '--days', '0'], ['shrink', '--guard', 'maybe'],
     ['shrink', '--bill', '--in', '.'], ['shrink', '--trial', '--budget', 'lots'],
+    // The commands that look at all of Claude Code's work, and how they combine.
+    ['shrink', '--bill', '--simulate'], ['shrink', '--simulate', '--diet'], ['shrink', '--compress', 'on', '--bill'],
+    ['shrink', '--apply'], ['shrink', '--undo'], ['shrink', '--keep', 'a'], ['shrink', '--diet', '--apply', '--undo'],
+    ['shrink', '--diet', '--undo', '--keep', 'a,b'], ['shrink', '--simulate', '--in', '.'], ['shrink', '--diet', '--check', 'x'],
+    ['shrink', '--diet', 'words'], ['protect', '--diet'], ['shrink', '--compress', 'maybe'], ['shrink', '--diet', '--days', '0'],
   ]) assert.equal((await cli(args, config)).code, 2, args.join(' '));
+
+  // A wrong command says what would have been right, not just that something was wrong.
+  for (const [args, reason] of [
+    [['shrink', '--apply'], /--apply only works with --diet/],
+    [['shrink', '--diet', '--apply', '--undo'], /Use --apply or --undo, not both/],
+    [['shrink', '--diet', '--undo', '--keep', 'a'], /--undo takes no --keep/],
+    [['shrink', '--simulate', '--in', '.'], /takes no folder, --in, --check or --focus/],
+    [['shrink', '--compress', 'maybe'], /--compress takes on, off or status/],
+  ]) {
+    const said = await cli(args, config);
+    assert.equal(said.code, 2, args.join(' '));
+    assert.match(said.err, reason, args.join(' '));
+  }
 });
 
 // Adding was broken, then fixed together with a test: a commit a trial can redo.
@@ -193,4 +212,131 @@ test('a trial only spends with --yes, and says how to say yes', async () => {
   assert.equal(launches, 1);
   assert.deepEqual([answer.kind, answer.status, answer.spent, answer.models[0].solved], ['trial', 'done', 0.25, 1]);
   assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
+});
+
+// A whole temporary machine: Claude Code's logs, its settings and skills, and Compressly's own folder. Every
+// private thing a log can hold carries the same marker, so one match anywhere in any output is a leak.
+const PLANTED = 'PLANTED-PRIVATE-WORDS';
+
+/** Everything under a folder, with the size of each file, so "nothing changed" can be checked as a whole. */
+async function listing(folder) {
+  const rows = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    rows.push(entry.isDirectory() ? `${entry.name}/` : `${entry.name} ${(await stat(path)).size}`);
+    if (entry.isDirectory()) rows.push(...await listing(path));
+  }
+  return rows.sort().join('\n');
+}
+
+async function machine() {
+  const config = mkdtempSync(join(tmpdir(), 'compressly-claude-'));
+  const home = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+  await mkdir(join(config, 'projects', 'p'), { recursive: true });
+  await mkdir(join(config, 'skills', 'deploy-notes'), { recursive: true });
+  await writeFile(join(config, 'skills', 'deploy-notes', 'SKILL.md'), `---\nname: deploy-notes\ndescription: ${PLANTED} how to deploy\n---\n\n${PLANTED}\n`);
+  await writeFile(join(config, 'settings.json'), '{}\n');
+  // A marker in a middle folder: the project's own name is shown, the folders above it never are.
+  const cwd = `/work/${PLANTED}-middle/shop`;
+  const time = (daysAgo, minutes) => new Date(Date.now() - daysAgo * 24 * HOUR - minutes * 60_000).toISOString();
+  const usage = { input_tokens: 1000, cache_creation_input_tokens: 30_000, cache_read_input_tokens: 100_000, output_tokens: 5000 };
+  const name = (id) => ({ id, model: 'claude-opus-5-6', usage, content: [{ type: 'text', text: PLANTED }] });
+  // Everything a conversation can start with, all of it before the first answer, so it counts as the start.
+  const start = [
+    { type: 'attachment', attachment: { type: 'skill_listing', content: `${PLANTED} skills` } },
+    { type: 'attachment', attachment: { type: 'instructions', files: [{ path: `${cwd}/CLAUDE.md`, content: `${PLANTED} rules` }] } },
+    { type: 'attachment', attachment: { type: 'mcp_instructions_delta', addedNames: ['fizzy'], addedBlocks: [`${PLANTED} instructions`] } },
+    { type: 'attachment', attachment: { type: 'deferred_tools_delta', addedNames: ['mcp__fizzy__search'], addedLines: [`${PLANTED} tool`] } },
+    { type: 'attachment', attachment: { type: 'agent_listing_delta', addedLines: [`${PLANTED} agents`] } },
+    { type: 'attachment', attachment: { type: 'prompt_snapshot', systemPrompt: [`${PLANTED} system`] } },
+  ].map((entry) => ({ ...entry, timestamp: time(4, 50), cwd }));
+  const entries = [
+    { type: 'user', timestamp: time(4, 50), cwd, message: { content: [{ type: 'text', text: `${PLANTED} question` }] } },
+    ...start,
+    { type: 'assistant', timestamp: time(4, 49), cwd, message: { ...name('a1'), content: [{ type: 'text', text: PLANTED }, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: PLANTED } }] } },
+    { type: 'user', timestamp: time(4, 48), cwd, message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: `${PLANTED} result` }] } },
+    { type: 'assistant', timestamp: time(4, 47), cwd, message: name('a2') },
+    { type: 'assistant', timestamp: time(2, 30), cwd, message: name('a3') },
+    { type: 'assistant', timestamp: time(1, 20), cwd, message: name('a4') },
+  ];
+  await writeFile(join(config, 'projects', 'p', 'session.jsonl'), lines(...entries));
+  return { config, home };
+}
+
+test('--bill, --simulate and --diet print numbers and never a planted word', async () => {
+  const { config, home } = await machine();
+  const shapes = {};
+  for (const flag of ['--bill', '--simulate', '--diet']) {
+    for (const extra of [[], ['--json']]) {
+      const said = await cli(['shrink', flag, ...extra], config, undefined, home);
+      assert.equal(said.code, 0, `${flag} ${extra.join('')}: ${said.err}`);
+      assert.doesNotMatch(said.out + said.err, /PLANTED|PLANTED-PRIVATE-WORDS/, `${flag} ${extra.join('')}`);
+      assert.ok(!/[\u001b\u0007]/.test(said.out + said.err), 'no control codes');
+      if (extra.length) shapes[flag] = JSON.parse(said.out);
+    }
+  }
+
+  // The JSON is a promise to other programs: these fields are how they tell the three apart.
+  const bill = shapes['--bill'];
+  assert.deepEqual([bill.job, bill.kind, bill.status], ['shrink', 'bill', 'done']);
+  for (const field of ['start', 'tools', 'pictures', 'outputs']) assert.ok(field in bill, field);
+  assert.equal(bill.start.sessions, 1);
+  assert.ok(bill.start.parts.some((part) => part.kind === 'skills'));
+
+  const simulation = shapes['--simulate'];
+  assert.deepEqual([simulation.job, simulation.kind, simulation.status], ['shrink', 'simulate', 'done']);
+  assert.ok(simulation.dollars > 0);
+  assert.ok(Array.isArray(simulation.scenarios) && simulation.scenarios.length > 0);
+
+  const diet = shapes['--diet'];
+  assert.deepEqual([diet.job, diet.kind, diet.status, diet.mode], ['shrink', 'diet', 'done', 'plan']);
+  assert.deepEqual(diet.skills.unused.map((row) => row.name), ['deploy-notes']);
+  assert.deepEqual(diet.rules.map((row) => row.name), ['CLAUDE.md']);
+  assert.deepEqual(diet.servers.map((row) => row.name), ['fizzy']);
+});
+
+test('the screens show the new sections, and --diet alone changes no file', async () => {
+  const { config, home } = await machine();
+  const before = await listing(config);
+
+  const bill = await cli(['shrink', '--bill'], config, undefined, home);
+  assert.equal(bill.code, 0, bill.err);
+  for (const heading of ['What every conversation starts with', 'What fills the conversation (rough upper limits)', 'What the AI wrote']) assert.ok(bill.out.includes(heading), heading);
+  assert.match(bill.out, /Rules file: CLAUDE\.md/);
+  assert.match(bill.out, /MCP server: fizzy/);
+  for (const line of bill.out.split('\n')) assert.ok(line.length <= 80, line);
+
+  const simulation = await cli(['shrink', '--simulate'], config, undefined, home);
+  assert.equal(simulation.code, 0, simulation.err);
+  assert.match(simulation.out, /Would have cost \$[\d.,]+ instead of \$[\d.,]+: \$[\d.,]+ (less|MORE)/);
+  assert.match(simulation.out, /don't add them up/);
+
+  const diet = await cli(['shrink', '--diet'], config, undefined, home);
+  assert.equal(diet.code, 0, diet.err);
+  assert.match(diet.out, /compressly shrink --diet --apply/);
+  assert.match(diet.out, /Nothing has changed/);
+  assert.ok(diet.out.includes('deploy-notes'));
+
+  // Looking is free: not one file, not even Compressly's own notes, has been written.
+  assert.equal(await listing(config), before);
+});
+
+test('--compress says what it does, which setting it changes, and when it applies', async () => {
+  const { config, home } = await machine();
+  const status = JSON.parse((await cli(['shrink', '--compress', 'status', '--json'], config, undefined, home)).out);
+  assert.deepEqual([status.job, status.kind, status.status, status.on, status.changed], ['shrink', 'compress', 'done', false, false]);
+
+  const on = await cli(['shrink', '--compress', 'on'], config, undefined, home);
+  assert.equal(on.code, 0, on.err);
+  assert.match(on.out, /Shortening very large results is now on\./);
+  assert.match(on.out, /over 12,000 characters/);
+  assert.match(on.out, /keeps the full copy in a folder beside the conversation/);
+  assert.match(on.out, /Reading files is never shortened/);
+  assert.match(on.out, /applies to conversations Claude Code starts from now on/);
+  assert.ok(on.out.includes(`Settings file: ${join(config, 'settings.json')}`), on.out);
+  assert.doesNotMatch(on.out, /savings|saved you|you saved|change model/i);
+
+  const off = await cli(['shrink', '--compress', 'off', '--json'], config, undefined, home);
+  assert.equal(JSON.parse(off.out).on, false);
+  assert.match((await cli(['shrink', '--compress', 'off'], config, undefined, home)).out, /is already off\./);
 });

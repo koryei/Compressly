@@ -68,3 +68,48 @@ test('most-read files escape names, link open-project files, and offer Shrink on
   assert.match(open, /data-act="shrinkhot"/);
   assert.match(open, /1 most-read code file in app/);
 });
+
+const BAD = '<img onerror=x>';
+const start = {
+  sessions: 3, tokens: 32_000, smallest: 30_000, largest: 40_000, dollars: 6, share: 0.15, other: 1000,
+  parts: [
+    { kind: 'rules', name: `rules ${BAD}`, tokens: 4000 },
+    { kind: 'mcp', name: `server ${BAD}`, tokens: 3000 },
+    { kind: 'tools', name: `server ${BAD}`, tokens: 2000 },
+  ],
+};
+const replay = (difference) => ({
+  id: 'start', title: `title ${BAD}`, what: `what ${BAD}`, catch: `catch ${BAD}`, changes: 1, dollars: 40, after: 40 - difference, difference, share: difference / 40,
+});
+const simulated = (...differences) => billScreen({
+  days: 30, reading: false, error: '', project: null, bill: bill(), simulating: false, simError: '',
+  sim: { days: 30, dollars: 40, scenarios: differences.map(replay), skipped: { files: 0, lines: 0 } },
+}, esc);
+
+test('every name and sentence that came from the logs is escaped', () => {
+  const tools = [{ tool: `tool ${BAD}`, results: 2, tokens: 5000, dollars: 1 }];
+  const pages = [shown({ start, tools }), simulated(1), billScreen({ days: 30, bill: bill(), simError: BAD }, esc)];
+  for (const page of pages) assert.doesNotMatch(page, /<img/);
+  // A server's instructions and its tool names are one item, and the rest of the start is said to be unknown.
+  assert.match(pages[0], /server &#60;img onerror=x&#62;, MCP server<\/span><data>~5,000 tokens/);
+  assert.match(pages[0], /Not itemised in the logs<\/span><data>~1,000<\/data><data>10%/);
+  assert.match(pages[0], /\$6\.00, 15% of the bill/);
+});
+
+test('a report without the newer parts still draws', () => {
+  const page = shown();
+  const newer = /<h2>What (every conversation|fills|the AI)/;
+  assert.doesNotMatch(page, newer);
+  assert.match(page, /Try changes on my logs/);
+  assert.doesNotMatch(shown({ start: null, tools: [], pictures: { count: 0 }, outputs: { replies: 0 } }), newer);
+  assert.doesNotMatch(shown({ start: { ...start, parts: [], other: 0 } }), /class="stack" aria-hidden="true"><\/div>|NaN|undefined/);
+});
+
+test('a change that costs more reads and looks like more, not like a saving', () => {
+  const [, dearer, cheaper] = simulated(-0.02, 10).split('<li class=');
+  assert.match(dearer, /^"dearer">[\s\S]*\$0\.02 more[\s\S]*class="extra"[\s\S]*\$40\.02 instead of \$40\.00/);
+  assert.doesNotMatch(dearer, /less|class="gone"/);
+  assert.match(cheaper, /^"less">[\s\S]*\$10\.00 less[\s\S]*class="gone"/);
+  assert.doesNotMatch(cheaper, /class="extra"/);
+  assert.match(simulated(1), /don't add them up/);
+});

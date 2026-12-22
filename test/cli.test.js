@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runCli, pickProvider } from '../src/cli.js';
+import { runCli, pickProvider, HELP } from '../src/cli.js';
 import { makeProject, fakeModel, lines, SAMPLE } from './helpers.js';
 
 process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
@@ -69,4 +69,16 @@ test("a failing check can't write control codes to the terminal", async () => {
   assert.ok(!err.includes('\u001b'), 'no escape codes');
   assert.ok(!err.includes('\r'), 'no carriage returns');
   assert.match(err, /even before any change/);
+});
+
+test('the help lists every AI-bill command and says what each one costs to run', () => {
+  for (const flag of ['--bill', '--simulate', '--compress on', '--diet', '--guard on', '--trial']) assert.ok(HELP.includes(flag), flag);
+  assert.match(HELP, /--days <n> sets the period for --bill, --simulate and --diet/);
+  // Free and private, or it changes a setting, or it spends money: never a surprise afterwards.
+  assert.match(HELP, /Free and private: it only reads logs here\./);
+  assert.match(HELP, /Free and private: nothing is sent\./);
+  assert.match(HELP, /Free: it changes\s+nothing until you add --apply, which changes a setting\./);
+  assert.match(HELP, /THIS COSTS MONEY/);
+  assert.match(HELP, /One of these at a time, and only with shrink/);
+  assert.doesNotMatch(HELP, /saved you|you saved|savings|change model/i);
 });

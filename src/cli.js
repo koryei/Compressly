@@ -5,7 +5,8 @@ import { resolve } from 'node:path';
 import { loadConfig, makeProvider } from './config.js';
 import { openProject, estimateTokens } from './repo.js';
 import { Run, JOBS } from './jobs.js';
-import { makeBill, describeBill, hotFilesForProject } from './bill.js';
+import { makeBill, hotFilesForProject } from './bill.js';
+import { describeBill, describeDiet, describeSimulation } from './describe.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
 
@@ -13,19 +14,33 @@ export const HELP = `Compressly reads your whole codebase at once. It does three
   compressly protect            Find security holes and leaked keys
   compressly shrink             Remove repeated, unused and slow code
 
-Shrink also works on your AI bill, three ways. These look at Claude Code, not your code.
+Shrink also works on your AI bill, six ways. These look at Claude Code, not your code.
 
-  compressly shrink --bill      What your AI coding cost and wasted. Free, private,
-                                needs no key: it only reads logs on this computer.
+  compressly shrink --bill      What your AI coding cost and wasted, what every
+                                conversation starts with, what fills it, and what the AI
+                                wrote. Free and private: it only reads logs here.
                                 Also lists other AI tools that T3 Code has counted.
-                                --days <n> sets the period (30 if you leave it out).
+  compressly shrink --simulate  Try one change at a time on your own logs: a smaller
+                                start, smaller pictures, shortened results, earlier
+                                summaries. Free and private: nothing is sent.
+  compressly shrink --diet      Which skills, rules files and MCP servers fill the start,
+                                and which skills the logs never use. Free: it changes
+                                nothing until you add --apply, which changes a setting.
+                                Also: --undo, --keep a,b
+  compressly shrink --compress on
+                                Shorten very large results as they join a conversation,
+                                keeping the full copy. Free: it changes a setting.
+                                Also: off, status
   compressly shrink --guard on  Have Claude Code shorten long conversations left idle,
-                                and warn before an expensive return.
+                                and warn before an expensive return. Changes a setting.
                                 Also: off, status. Needs no key.
   compressly shrink --trial     Redo your past commits with several models and test
                                 each one. THIS COSTS MONEY. It only shows the plan
                                 until you add --yes.
                                 --models <a,b>  --tasks <n>  --budget <dollars>
+
+  --days <n> sets the period for --bill, --simulate and --diet (30 if you leave it out).
+  One of these at a time, and only with shrink. None but --trial takes a folder.
 
   compressly [folder]           Open the window instead
   compressly mcp                Let a coding agent use all three, over MCP
@@ -53,7 +68,11 @@ const OPTIONS = {
   fix: { type: 'boolean' }, deep: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   bill: { type: 'boolean' }, days: { type: 'string' }, guard: { type: 'string' }, trial: { type: 'boolean' },
   models: { type: 'string' }, tasks: { type: 'string' }, budget: { type: 'string' }, yes: { type: 'boolean' },
+  simulate: { type: 'boolean' }, compress: { type: 'string' }, diet: { type: 'boolean' },
+  apply: { type: 'boolean' }, undo: { type: 'boolean' }, keep: { type: 'string' },
 };
+// The commands that look at all of Claude Code's work instead of one project. One at a time.
+const USES = ['bill', 'guard', 'trial', 'simulate', 'compress', 'diet'];
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 const LABEL = { kept: 'Kept', undone: 'Undone', rejected: 'Blocked' };
 
@@ -116,21 +135,27 @@ function describe(raw, paint) {
 /** The same cleaning for every piece of text inside a result. */
 const clean = (result) => JSON.parse(JSON.stringify(result), (_, value) => (typeof value === 'string' ? safe(value) : value));
 
-/** What is wrong with the way --bill, --guard and --trial were asked for, or nothing. */
+/** What is wrong with the way --bill, --guard and the rest of the AI-bill commands were asked for, or nothing. */
 function misuse(job, values, words) {
-  const uses = ['bill', 'guard', 'trial'].filter((use) => values[use] !== undefined);
+  const uses = USES.filter((use) => values[use] !== undefined);
   if (uses.length > 1) return `Use one of --${uses.join(' and --')} at a time.`;
   if (uses.length && job !== 'shrink') return `--${uses[0]} only works with shrink.`;
-  if (values.days !== undefined && !values.bill) return '--days only works with --bill.';
+  if (values.days !== undefined && !['bill', 'simulate', 'diet'].some((use) => values[use] !== undefined)) return '--days works with --bill, --simulate and --diet.';
   const extra = ['models', 'tasks', 'budget', 'yes'].find((option) => values[option] !== undefined);
   if (extra && !values.trial) return `--${extra} only works with --trial.`;
   // Saying nothing would let someone believe the answer was about the folder or words they gave.
-  if (values.bill || values.guard !== undefined) {
+  if (uses.length && uses[0] !== 'trial') {
     if (words.length || values.in || values.check || values.focus) return `--${uses[0]} is about all your Claude Code work, so it takes no folder, --in, --check or --focus.`;
   }
   if (values.trial && values.focus) return "--trial doesn't use --focus.";
+  const changing = ['apply', 'undo', 'keep'].find((option) => values[option] !== undefined);
+  if (changing && !values.diet) return `--${changing} only works with --diet.`;
+  if (values.apply && values.undo) return 'Use --apply or --undo, not both.';
+  if (values.undo && values.keep !== undefined) return '--undo takes no --keep: it puts back everything this command hid.';
   if (values.guard !== undefined && !['on', 'off', 'status'].includes(values.guard)) return '--guard takes on, off or status.';
+  if (values.compress !== undefined && !['on', 'off', 'status'].includes(values.compress)) return '--compress takes on, off or status.';
   if (values.days !== undefined && !(/^\d+$/.test(values.days) && values.days >= 1 && values.days <= 365)) return '--days takes a whole number from 1 to 365.';
+  if (values.keep !== undefined && !listOf(values.keep).length) return '--keep takes skill names separated by commas, such as --keep deploy,review.';
   if (values.tasks !== undefined && !(/^\d+$/.test(values.tasks) && values.tasks >= 1)) return '--tasks takes a whole number, 1 or more.';
   if (values.budget !== undefined && !(Number(values.budget) > 0 && Number.isFinite(Number(values.budget)))) return '--budget takes an amount in dollars, such as 5.';
   if (values.models !== undefined && !listOf(values.models).length) return '--models takes model names separated by commas.';
@@ -139,9 +164,51 @@ function misuse(job, values, words) {
 
 const listOf = (text) => text.split(',').map((item) => item.trim()).filter(Boolean);
 
+/** The period the AI-bill commands look at. */
+const daysOf = (values) => (values.days === undefined ? 30 : Number(values.days));
+
 async function billCommand(values, { env, paint, print }) {
-  const bill = clean(await makeBill({ days: values.days === undefined ? 30 : Number(values.days), env }));
+  const bill = clean(await makeBill({ days: daysOf(values), env }));
   print(bill, () => describeBill(bill, paint));
+  return 0;
+}
+
+/** Replays the person's own logs with one change at a time. Reads no project and needs no key. */
+async function simulateCommand(values, { env, paint, print }) {
+  const { makeSimulation } = await import('./simulate.js');
+  const simulation = clean(await makeSimulation({ days: daysOf(values), env }));
+  print(simulation, () => describeSimulation(simulation, paint));
+  return 0;
+}
+
+/** What the compressor does, in words someone can act on. Never claims anything was saved. */
+function compressText(state, asked) {
+  const said = `Shortening very large results is ${state.changed ? 'now ' : asked === 'status' ? '' : 'already '}${state.on ? 'on' : 'off'}.`;
+  const rows = [said];
+  if (state.on) {
+    rows.push(
+      'A Claude Code hook shortens any result over 12,000 characters before it joins the conversation, and keeps the full copy in a folder beside the conversation.',
+      'Reading files is never shortened, and neither is anything shorter than that.',
+      'It applies to conversations Claude Code starts from now on.',
+    );
+  } else rows.push('To turn it on: compressly shrink --compress on');
+  return [...rows, `Settings file: ${state.file}`].join('\n');
+}
+
+/** Adds or removes the compressor's hook in Claude Code's settings. Needs no key. */
+async function compressCommand(values, { env, print }) {
+  const { setCompress } = await import('./compress.js');
+  const state = clean({ job: 'shrink', kind: 'compress', status: 'done', ...await setCompress(values.compress, { env }) });
+  print(state, () => compressText(state, values.compress));
+  return 0;
+}
+
+/** What fills a conversation's start, and the one command that would change it. Needs no key. */
+async function dietCommand(values, { env, paint, print }) {
+  const { makeDiet, applyDiet, undoDiet } = await import('./diet.js');
+  const ask = { env, days: daysOf(values), keep: values.keep };
+  const diet = clean(values.apply ? await applyDiet(ask) : values.undo ? await undoDiet({ env }) : await makeDiet(ask));
+  print(diet, () => describeDiet(diet, paint));
   return 0;
 }
 
@@ -233,14 +300,18 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   const colour = err.isTTY && !env.NO_COLOR;
   const paint = { star: (text) => (colour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text), quiet: (text) => (out.isTTY && !env.NO_COLOR ? `\x1b[2m${text}\x1b[0m` : text) };
   const note = (text) => err.write(`${paint.star('✦')} ${safe(text)}\n`);
-  const kind = values.bill ? 'bill' : values.trial ? 'trial' : values.guard !== undefined ? 'guard' : undefined;
+  const kind = values.bill ? 'bill' : values.trial ? 'trial' : values.guard !== undefined ? 'guard'
+    : values.simulate ? 'simulate' : values.compress !== undefined ? 'compress' : values.diet ? 'diet' : undefined;
   const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, kind, status: 'failed', error: safe(message) }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
 
   let run;
   try {
-    // The bill and the guard need no model or project, so they come before both.
+    // The AI-bill commands need no model or project, so they come before both.
     const print = (object, text) => out.write(`${values.json ? JSON.stringify(object, null, 2) : text()}\n`);
     if (values.bill) return await billCommand(values, { env, paint, print });
+    if (values.simulate) return await simulateCommand(values, { env, paint, print });
+    if (values.diet) return await dietCommand(values, { env, paint, print });
+    if (values.compress !== undefined) return await compressCommand(values, { env, print });
     if (values.guard !== undefined) return await guardCommand(values, { env, print });
     if (values.trial) return await trialCommand(argv, values, words, { env, paint, note, print, onRun, standIns });
 

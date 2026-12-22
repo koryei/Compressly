@@ -22,7 +22,8 @@ let map = null;
 let point = -1;       // which part of the answer is traced on the map
 let keyless = false;  // the person asked for the AI bill before connecting a model
 let tab = 'code';     // which half of Shrink is showing: 'code' or 'bill'
-const bill = { days: 30, bill: null, reading: false, error: '' };
+const bill = { days: 30, bill: null, reading: false, error: '', sim: null, simulating: false, simError: '' };
+let replay = 0;       // which "What if?" replay is wanted. An older one that answers late is ignored
 
 const JOBS = {
   ask: { name: 'Ask', line: 'Ask about the code and the documents together. Answers point to the exact line.', go: 'Ask' },
@@ -384,8 +385,34 @@ function drawShrink(main) {
   if (status.textContent !== said) status.textContent = said;
 }
 
+/** A replay belongs to one period and one read of the logs, so it is dropped when either changes. */
+function forgetReplay() {
+  replay++;
+  Object.assign(bill, { sim: null, simulating: false, simError: '' });
+}
+
+async function simulate() {
+  if (bill.simulating) return;
+  forgetReplay();
+  const mine = replay;
+  bill.simulating = true;
+  draw();
+  try {
+    const sim = await call('simulate', { days: bill.days });
+    if (mine === replay) bill.sim = sim;
+  } catch (error) {
+    if (mine !== replay) return;
+    bill.simError = error.message;
+    throw error; // the notice says it too
+  } finally {
+    if (mine === replay) bill.simulating = false;
+    draw();
+  }
+}
+
 async function readBill() {
   if (bill.reading) return;
+  forgetReplay();
   Object.assign(bill, { reading: true, error: '' });
   draw();
   try {
@@ -498,6 +525,7 @@ const actions = {
   closefile: () => { opened = null; draw(); },
   tab: ({ tab: next }) => { tab = next; draw(); },
   readbill: () => readBill(),
+  simulate: () => simulate(),
   shrinkhot() {
     const project = state.project;
     const files = bill.bill?.files || [];
@@ -588,7 +616,7 @@ document.addEventListener('submit', (event) => {
   during(form.querySelector('button:not([type=button])'), () => forms[form.dataset.form](Object.fromEntries(new FormData(form)), form));
 });
 document.addEventListener('input', (event) => { if (event.target.id === 'find') paint($('.files'), drawFiles()); });
-document.addEventListener('change', (event) => { if (event.target.name === 'billdays') { bill.days = Number(event.target.value); draw(); } });
+document.addEventListener('change', (event) => { if (event.target.name === 'billdays') { bill.days = Number(event.target.value); forgetReplay(); draw(); } });
 // Arrow keys move between the two Shrink tabs, as tabs do elsewhere.
 document.addEventListener('keydown', (event) => {
   if (event.target.getAttribute?.('role') !== 'tab') return;
