@@ -33,7 +33,7 @@ export const FULL_COPY                                  // a placeholder string 
 export function fullText({ tool, response })            // the complete text to save, or '' when there is none
 export function shortenLogged({ tool, input, text })    // the same rules for a result as logged (plain text) -> characters afterwards, or null
 // src/logs.js   readLogs({ folders, since, until, projectRoot, replay = false }) also returns
-  charsPerToken                                         // measured from these logs, see Rules. Every text size below uses it
+  charsPerToken, ratioMeasured                          // measured from these logs, see Rules. Every text size below uses it; ratioMeasured is false for the guess of 4
   skills                                                // Map name -> times used (Skill calls, and reads of skills/<name>/SKILL.md)
 // Request also has:
   start: { tokens, parts: [{ kind, name, tokens, count? }] } // count = how many skills the list named. The same object for every request of a session (and side): the first answer's context
@@ -54,9 +54,9 @@ export function frontCost(request, tokens)              // dollars this request 
   outputs: { replies, thinking, calls, other }          // dollars, adding up to parts.output
   // waste gains the ceiling id 'pictures'
 // src/simulate.js
-export function simulate(requests, { since })           // pure -> { dollars, unpriced, scenarios: [{ id, title, what, catch, changes, dollars, after, difference, share }] }
+export function simulate(requests, { since, ratioMeasured }) // pure -> { dollars, unpriced, scenarios: [{ id, title, what, catch, changes, dollars, after, difference, share }] }
          // difference = dollars - after: positive costs less, negative costs MORE and is shown as such
-export async function makeSimulation({ days, now, env })// -> { job:'shrink', kind:'simulate', status:'done', days, pricesReadOn, from, to, requests, dollars, scenarios, skipped }
+export async function makeSimulation({ days, now, env })// -> { job:'shrink', kind:'simulate', status:'done', days, pricesReadOn, from, to, requests, dollars, unpriced, scenarios, skipped }
 // src/settings.js  (one safe way to change Claude Code's settings.json; used by guard, compress and diet)
 export async function readSettings(env)                 // -> { file, target, text, settings }
 export async function changeSettings({ env, owner, change }) // owner 'guard'|'compress'|'diet'; change(settings, note, file) edits both in place -> { file, changed, settings }
@@ -65,8 +65,8 @@ export async function changeSettings({ env, owner, change }) // owner 'guard'|'c
 export async function setCompress(mode, { env })        // 'on'|'off'|'status' -> { on, file, changed }
 export async function runCompressHook({ input, output, env }) // `compressly hook compress`
 // src/diet.js
-export async function makeDiet({ days, now, env, keep }) // -> { job:'shrink', kind:'diet', status:'done', mode:'plan', activeDays, days, start,
-         //  skills: { installed, listed, tokens, unused: [{ name, tokens }], used: [{ name, times }], saves: { tokens, dollars } }, rules: [{ name, scope, tokens }], servers: [{ name, tokens, calls }], applied }
+export async function makeDiet({ days, now, env, keep }) // -> { job:'shrink', kind:'diet', status:'done', mode:'plan', activeDays, days, ratioMeasured, start,
+         //  skills: { installed, listed, tokens, unused: [{ name, tokens }], tooNew, used: [{ name, times }], saves: { tokens, dollars } }, rules: [{ name, scope, tokens }], servers: [{ name, tokens, calls }], applied }
 export async function applyDiet({ env, keep, days, now }) ; export async function undoDiet({ env }) // -> { ...plan, mode, file, changed, hidden: [names] }
 // src/describe.js   every plain-text screen: describeBill, describeSimulation, describeDiet
 ```
@@ -85,7 +85,7 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
   | `compact-150`, `compact-200`, `compact-300` | Compact at that size, at the person's own median size after a compaction, paying for each summary |
 - **Hook.** Nothing under 12,000 characters. Never file reading, never a failed or unknown shape, never a result Claude Code already saved elsewhere, never text that isn't JSON from an MCP server. The full copy goes in the conversation's own `tool-results` folder, which Claude may read and Claude Code tidies. If that copy can't be written, nothing is shortened. Any surprise means silence.
 - **Settings.** The three features can go on and off in any order. When none is left and the settings mean the same as before the first one, the original file goes back byte for byte.
-- **Shortening.** In logs and pages every line of the original is there word for word or inside a mark with its line numbers. Every failure-looking line is kept; if they don't all fit, nothing is shortened. Only commands that surely build, test or install count as logs. Records are only called "same as above" when the originals are identical.
+- **Shortening.** In logs and pages every line of the original is there word for word or inside a mark with its line numbers. A log line may only go when its shape repeats at least 8 times and nothing in it looks like a failure or names a place in a file; if what stays doesn't fit, nothing is shortened. Only commands that surely build, test or install count as logs. Records are only called "same as above" when the originals are identical.
 - **Diet.** Hides only skills the logs never show in use, and never one the person already set. A skill needs 3 days of logged work since it arrived before it is judged. Rules files and MCP servers are listed, never touched.
 
 ## What the reviews changed
@@ -95,10 +95,13 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
 - A skill the person typed as `/name` looked unused. Typed commands now count.
 - The first shortening rules blanked CRLF logs, dropped failing tests and called different records the same. They were rewritten around the rule above, with tests that rebuild what was left out.
 
+- A second attack on the rewritten rules found errors with unusual wording inside the cuts. The default was flipped: a one-off line now always stays. Fields holding ticks, strike-throughs or mentions in HTML are kept. Both cost some of the gain ($2.64 became $1.91 on the same three days), which is the right trade.
+- A second check of the numbers, with separately written code, matched every figure. The diet now says what its saving assumes.
+
 ## Done means
-- [ ] `node --test` passes; planted secrets never appear in any output.
-- [ ] Two reviewers who wrote none of it: one on the numbers, one on safety.
-- [ ] The hook seen working in a real Claude Code session against a stand-in API.
+- [x] `node --test` passes; planted secrets never appear in any output.
+- [x] Two reviewers who wrote none of it: one on the numbers, one on safety.
+- [x] The hook seen working in a real Claude Code session against a stand-in API.
 - [ ] Pull request open on top of #16, not merged.
 
 ---

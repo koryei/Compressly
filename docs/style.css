@@ -107,6 +107,7 @@ nav .button { min-height: 44px; padding-inline: 20px; }
 .bill li + li { margin-top: 6px; }
 .bill li b { font-weight: 600; white-space: nowrap; }
 .bill .note { margin-top: 16px; color: var(--soft); font-size: 16px; }
+.bill .cols + .note { margin-top: clamp(24px, 3vw, 32px); max-width: 70ch; }
 
 /* ---- start ---- */
 .start { background: var(--blue); }

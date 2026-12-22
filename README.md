@@ -16,7 +16,7 @@ It also made 34 minor points, and 2 that were wrong. [See all 81, and check them
 ## The three jobs
 - **Ask** answers questions about your code and documents together, and shows where each answer comes from.
 - **Protect** looks for security holes and leaked keys. Each problem points to the exact line, and you choose what to fix.
-- **Shrink** removes repeated, unused and slow code. Each change is tested with your project's own check, such as `npm test`. If the check fails, the change is undone. On a big project it goes over the code again, up to three times, until a pass finds little. Shrink also works on your [AI bill](#your-ai-bill): what your AI coding cost, and what it wasted.
+- **Shrink** removes repeated, unused and slow code. Each change is tested with your project's own check, such as `npm test`. If the check fails, the change is undone. On a big project it goes over the code again, up to three times, until a pass finds little. Shrink also works on your [AI bill](#your-ai-bill): what your AI coding cost, what it wasted, and what every conversation starts with.
 
 Use it in its own window, or from a terminal. Coding agents can use it too.
 
@@ -25,7 +25,7 @@ Use it in its own window, or from a terminal. Coding agents can use it too.
 [Watch the 80-second demo](brand/demo.mp4): a real run on Fastify, recorded as it happened. Only the first wait is sped up, and the timer on screen is real.
 
 ## Start
-You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install. The [AI bill](#your-ai-bill) needs no key.
+You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install. The [AI bill](#your-ai-bill), the replay and the diet need no key, and neither does the compress hook.
 
 ```
 npm install -g github:koryei/Compressly
@@ -53,8 +53,14 @@ compressly shrink
 | `--deep` | Takes a separate look at every part of the project, then puts what matters first (ask). Each look sees the whole project and answers for a few of its files. Slower, and finds more: on Fastify one quick look listed 19 points and the full read 81 ([see them](examples/fastify)). |
 | `--fix` | Tries every fix that can be checked (protect) |
 | `--json` | Prints one JSON result |
-| `--bill` | Shows what your AI coding cost and wasted (shrink) |
-| `--days <n>` | Sets the period for `--bill`: 30 if you leave it out |
+| `--bill` | Shows what your AI coding cost, what was wasted, and what starts each conversation (shrink) |
+| `--simulate` | Replays your own logs with one change at a time (shrink) |
+| `--diet` | Shows which skills, rules files and MCP servers fill the start (shrink) |
+| `--apply` | With `--diet`: hides the skills your logs never show in use (shrink) |
+| `--undo` | With `--diet`: puts them back exactly (shrink) |
+| `--keep <a,b>` | With `--diet --apply`: leaves these skills alone (shrink) |
+| `--compress on`, `off` or `status` | Shortens very large results as they join a conversation (shrink) |
+| `--days <n>` | Sets the period for `--bill`, `--simulate` and `--diet`: 30 if you leave it out |
 | `--guard on`, `off` or `status` | Turns idle shortening and the warning before a costly return on or off (shrink) |
 | `--trial` | Tests models on your own past work. Costs money (shrink) |
 | `--models <a,b>` | Chooses the models for `--trial` |
@@ -62,22 +68,38 @@ compressly shrink
 | `--budget <dollars>` | Sets the spending limit for `--trial`: 5 if you leave it out |
 | `--yes` | Lets `--trial` spend money |
 
+Use one of `--bill`, `--simulate`, `--diet`, `--compress`, `--guard` and `--trial` at a time. None but `--trial` takes a folder, `--in`, `--check` or `--focus`.
+
 Your folder is never edited. Kept changes are saved on their own branch, and Compressly prints the command to merge it.
 
 ## Your AI bill
 Shrink also looks at what you spend on AI coding. It looks for waste in [Claude Code](https://claude.com/claude-code). If you use [T3 Code](https://t3.codes), it also lists what your other AI tools used there.
 
 ```
-compressly shrink --bill         what it cost and what was wasted
+compressly shrink --bill         what it cost, what was wasted, what starts each conversation
+compressly shrink --simulate     try one change at a time on your own logs
+compressly shrink --diet         which skills, rules files and MCP servers fill the start
+compressly shrink --compress on  shorten very large results before they are saved
 compressly shrink --guard on     shorten idle conversations, warn before a costly return
 compressly shrink --trial        compare models on your own past work
 ```
 
 **The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools, folders and project-relative files read inside each project, never the text of your conversations or files outside the project, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
 
+It also shows, for the same period:
+
+- **What every conversation starts with**: the skills list, your rules files, MCP servers and Claude Code's own instructions. That start goes with every request, so one conversation pays for it many times.
+- **What fills the conversation**: which tools and MCP servers did it, result by result.
+- **Pictures**, sized by Anthropic's own rule for images.
+- **What the model wrote**: answers, thinking, commands and edits.
+
+Text is measured from how your own conversations grew, not guessed: about 2.3 characters per token in the logs below, from 455 requests or more. With too few to measure, the screen says the sizes are likely low.
+
+Folders where a coding tool made a throwaway copy of a project are counted under the real project. A T3 Code scratch folder is named after your own first words, so it is shown as "T3 Code scratch".
+
 **Most-read files.** The bill also lists the project files Claude Code read most, from `Read` calls and simple single-file shell reads (`cat`, `head`, `tail`, `sed`, `nl`, `bat`), with a rough upper limit for each file's share of cache writes and later re-reads. When you run `compressly shrink` on a project (or click **Shrink these files first** in the window), Compressly starts with its most-read code files first.
 
-Two real examples, from two computers of the same person. **They are not an average**, and they show how much bills differ:
+Two real examples, from two computers of the same person, both run in December 2026. **They are not an average**, and they show how much bills differ:
 
 | | Laptop, 30 days | Home server, 2 days |
 |---|---|---|
@@ -92,6 +114,43 @@ Two real examples, from two computers of the same person. **They are not an aver
 The laptop's biggest measured waste was $38.28, from conversations that expired during a pause, 49 times.
 
 We checked the home server's total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there. The laptop's total leaves out $6.65 that Claude Code had guessed for a model with no list price.
+
+**What one computer showed.** One computer, about three days of work, Dec 20 to 22 2026: $184.65 at API list prices, 1,595 requests, 25 conversations. This is one computer, not an average, and not a promise about yours.
+
+- **A smaller start helped more than anything else we replayed that a person can really do.** A typical conversation started with about 55,600 tokens before anything was typed. That start cost about $23.28, 13% of the bill, and it goes with every request in the conversation.
+- **What the model wrote**, as a share of the output cost: commands and edits about 65%, thinking 29%, answers 6%.
+- **149 pictures** cost up to $4.17.
+
+Compacting early was not a saving on those logs. The replay below says what each change would have done to the same three days.
+
+**The replay** prices your own logs again with one change at a time. It is free, private and needs no key: no model is asked, nothing is sent, and every change is tried on the same logs, so each row shows what that change alone would have done. It tries a smaller start, smaller pictures, shortened results and earlier summaries, and only the changes that apply to your logs are shown. A change that would have cost more says so, in those words.
+
+The figures are against the $168.50 that the logs list request by request. The bill's total is higher, because Claude Code reports some calls only as a whole conversation, and those can't be replayed.
+
+| Change | What the same days would have cost |
+|---|---|
+| No skills list, MCP instructions or tool names | $9.92 less (6%) |
+| Smaller pictures | $2.50 less (1.5%) |
+| Very large results shortened | $1.91 less (1.1%) |
+| A new conversation after each long pause, with a note written before leaving | $4.95 less (3%) |
+| Asking for that note on return instead | $4.91 more |
+| Compacting at 150,000 tokens | $34.47 more |
+| Compacting at 200,000 tokens | $8.04 more |
+| Compacting at 300,000 tokens | $5.72 more |
+
+The shortening row's gain is gone if Claude reopens the full copy for about 30% of those results. The new-conversation row assumes the note was written before leaving; asking for it on return is the row that cost more. These are separate guesses on one computer's three days, they overlap, and you can't add them up.
+
+**The diet** shows what a conversation starts with, and which skills, rules files and MCP servers fill it. It changes nothing until you add `--apply`. `--apply` hides the skills your logs never show in use, through Claude Code's own `skillOverrides` setting: no skill is moved or edited, typing `/name` still works for every one of them, and `--undo` puts that setting back exactly. `--keep deploy,review` protects some. It needs at least 3 days of logs, and it won't judge a skill added more recently than that. Rules files and MCP servers are only listed, with the command that removes a server. None of them is touched.
+
+On those logs, 225 of the 238 installed skills Claude could pick from never showed up in use. Hiding them would take about 6,000 tokens off every request: up to $3.40 over the three days. That assumes the skills we can't see, such as Claude Code's own, have descriptions of the same length. If theirs are much longer, it takes off less, or nothing.
+
+**The compress hook** shortens a very large result before it joins the conversation, where it would be paid for again on every later request. It works on results over 12,000 characters: long web pages, long lists of records from MCP servers, and build, test and install logs. The full copy is saved beside the conversation first, and Claude is told where it is, so it can read the whole thing when that matters. What was left out is marked, with line numbers in logs and pages. In a log, only lines of a kind that repeats many times are left out: a line that looks like a failure, or one unlike the rest, stays.
+
+It never shortens file reading, a failed command, or a result it doesn't recognise, and if the full copy can't be saved, nothing is shortened. `--compress off` puts the settings back exactly. It is opt-in, it needs no key, and it applies to conversations Claude Code starts after you turn it on. We watched it work in a real Claude Code session on Linux, with a stand-in for Anthropic's servers: a long test log went in shortened, with its failing line kept, and Claude could open the full copy. That test covered command output and an MCP server's records, not web pages, and we haven't tried it on Windows.
+
+On those logs no Bash result qualified: nearly all the big ones were Claude reading files, which is left alone on purpose. What qualified was web pages and MCP results. The replay puts the idea at 1.1%, and that is gone if Claude reopens the full copy for about 30% of them.
+
+**Where the text goes.** The bill, the replay and the diet keep numbers and names: counts, times, sizes, prices, and the names of models, tools, projects, skills, rules files and MCP servers. None of the three keeps or prints the text of a conversation, a file or a result, and none sends anything anywhere. The compress hook is the one part that keeps text: the full copy of a result it shortened, saved next to the conversation, on the same computer, never anywhere else.
 
 **Other AI tools.** T3 Code keeps a usage summary for the tools it runs, such as Antigravity, OpenCode and Codex. The bill lists each one's requests, tokens and list price in its own section. Three limits:
 - It covers only the days you last looked at on T3 Code's Usage page. Open that page and choose a longer period to see more.
@@ -175,7 +234,7 @@ A document can be wrong about code that sits far away from it, and the same job 
 
 ## What it will and won't do
 - It never edits your folder while it works. Changes are made in a separate copy and saved on their own branch, one commit each.
-- The only settings file it edits that isn't its own is Claude Code's, and only when you turn the guard on or off.
+- The only settings file it edits that isn't its own is Claude Code's, and only when you turn the guard or the compress hook on or off, or hide skills with `--diet --apply`. A backup of that file is saved beside it, and turning all three off puts it back as it was.
 - It never uploads to GitHub or changes your main branch.
 - It can't edit your tests, your project rules, your build files or anything outside the project, even if a file in the project tricks the model. Those limits are in the code.
 - Files that hold secrets are not read, and text that looks like a key is hidden before anything is sent.
