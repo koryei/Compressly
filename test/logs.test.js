@@ -193,6 +193,11 @@ test('text in place of a model name is not passed on', async (t) => {
   odd.message.model = 'my key is hunter2 /home/someone/private';
   const { requests } = await read(t, { 'shop/one.jsonl': [odd] });
   assert.equal(requests[0].model, 'unknown model');
+  for (const [model, shown] of [['maker/model-7b:free', 'maker/model-7b:free'], ['/Users/someone/models/x', 'unknown model']]) {
+    const line = answer('a', 1);
+    line.message.model = model;
+    assert.equal((await read(t, { 'shop/one.jsonl': [line] })).requests[0].model, shown);
+  }
 });
 
 test('log folders come from CLAUDE_CONFIG_DIR, otherwise the usual places, and only if they exist', async (t) => {

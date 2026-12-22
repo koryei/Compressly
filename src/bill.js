@@ -23,7 +23,7 @@ export async function makeBill({ days = 30, now = Date.now(), env = process.env 
   });
   let before = compare(report, earlier);
   // An empty earlier period often means the logs are gone, not that no work was done.
-  if (!before.enough) before = { ...before, reason: `${before.reason} Claude Code deletes old logs after a while (30 days unless you change it).` };
+  if (!before.enough && earlier.activeDays < 3) before = { ...before, reason: `${before.reason} Claude Code deletes old logs after a while (30 days unless you change it).` };
   return { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report, before, skipped: { files: missingFiles, lines: unreadable } };
 }
 

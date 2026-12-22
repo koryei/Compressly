@@ -2,13 +2,14 @@
 //
 // Two kinds of finding, never mixed. "measured" is money that paid for work already paid for once. "ceiling" is the
 // most a habit could have saved. Ceilings overlap each other, so they are never added up.
-import { costOfRequest, plainModel, ratesOf } from './prices.js';
+import { costOfRequest, plainModel, priceOf, ratesOf } from './prices.js';
 
 const REWRITE_EXTRA = 20_000; // saving this much more than the conversation grew means old content was saved again
 const LONG_CONTEXT = 150_000;
 const LONG_RESULT = 5_000;
 const CHEAPER_MODEL = 'claude-sonnet-5-6';
 const DAYS_TO_COMPARE = 3;
+const UNPRICED_TO_COMPARE = 0.05; // with more than this share of requests unpriced, a comparison would mislead
 
 const WASTE = {
   cold: {
@@ -157,6 +158,8 @@ function unlisted(all, records, since) {
       ours.set(model, (ours.get(model) || 0) + (costOfRequest(request)?.total || 0));
     }
     for (const [model, dollars] of Object.entries(models)) {
+      // Claude Code also puts a guessed price on models it doesn't know, even ones running free on this computer.
+      if (!priceOf(model, 0)) continue;
       const extra = dollars - (ours.get(plainModel(model)) || 0);
       if (extra > 0.0001) found.push({ model, project: session[0].project, dollars: extra });
     }
@@ -228,8 +231,8 @@ export function compare(now, before) {
   if (now.activeDays < DAYS_TO_COMPARE || before.activeDays < DAYS_TO_COMPARE) {
     return { enough: false, reason: `Not enough to compare yet. Each period needs ${DAYS_TO_COMPARE} days of AI work. Days found: ${now.activeDays} in this period, ${before.activeDays} in the one before.` };
   }
-  if (now.unpriced.requests || before.unpriced.requests) {
-    return { enough: false, reason: 'Some requests in one of the periods have no price here, so comparing the two would mislead.' };
+  if ([now, before].some((period) => period.unpriced.requests > period.requests * UNPRICED_TO_COMPARE)) {
+    return { enough: false, reason: 'Too many requests in one of the periods have no price here, so comparing the two would mislead.' };
   }
   return {
     enough: true,

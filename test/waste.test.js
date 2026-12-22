@@ -271,6 +271,19 @@ test("what only Claude Code's own total knows is added once, and only for sessio
   near(analyse(chat, { since: START, records: [{ ...record, from: START - 1 }] }).parts.unlisted, 0);
 });
 
+test('a few unpriced requests do not stop a comparison', () => {
+  const period = (count) => ({ requests: 100, activeDays: 3, dollars: 9, redoneShare: 0, unpriced: { requests: count, models: [] } });
+  assert.equal(compare(period(5), period(0)).enough, true);
+  assert.equal(compare(period(0), period(6)).enough, false);
+});
+
+test("Claude Code's guessed price for a model we don't know is not used", () => {
+  const record = { conversation: 's', from: START, at: minutes(2), models: { 'claude-opus-5-6': 1, 'Local-35B': 6.65 } };
+  const report = analyse([first({ conversation: 's' })], { records: [record] });
+  near(report.dollars, 1);
+  assert.deepEqual(report.models.map((model) => model.model), ['claude-opus-5-6']);
+});
+
 test('days are counted by the local calendar', () => {
   const at = (day, hour, minute) => request({ at: new Date(2026, 11, day, hour, minute).getTime() });
   assert.equal(analyse([at(1, 0, 1), at(1, 23, 59)]).activeDays, 1);
@@ -286,8 +299,8 @@ test('no requests gives an empty report with no NaN', () => {
 
 test('two periods are compared only when both have 3 days of work', () => {
   const unpriced = { requests: 0, models: [] };
-  const now = { activeDays: 3, dollars: 9, redoneShare: 0.1, unpriced };
-  const before = { activeDays: 4, dollars: 20, redoneShare: 0.25, unpriced };
+  const now = { requests: 100, activeDays: 3, dollars: 9, redoneShare: 0.1, unpriced };
+  const before = { requests: 100, activeDays: 4, dollars: 20, redoneShare: 0.25, unpriced };
   assert.deepEqual(compare(now, before), { enough: true, dollarsPerActiveDay: [5, 3], redoneShare: [0.25, 0.1] });
   for (const [a, b] of [[{ ...now, activeDays: 2 }, before], [now, { ...before, activeDays: 2 }]]) {
     const result = compare(a, b);
