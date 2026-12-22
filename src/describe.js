@@ -141,6 +141,7 @@ export function describeBill(bill, paint) {
     rows.push(...wrap(`${started} with a median of ${count(bill.start.tokens, 'token')}:`, '  '));
     rows.push(...wrap(`from ${count(bill.start.smallest, 'token')} to ${count(bill.start.largest, 'token')}, which is ${money(bill.start.dollars)}, ${percent(bill.start.share)} of the bill.`, '  '));
     rows.push(...wrap('That start is sent again with every request, so it is paid for many times.', '  '));
+    rows.push(...wrap('What your newest conversation started with (sizes are estimates, and what the logs leave out varies a lot):', '  '));
     rows.push(...startRows(bill.start));
     rows.push(...wrap('See what can go with: compressly shrink --diet (it changes nothing by itself).', '  '));
   }
@@ -292,13 +293,13 @@ export function describeDiet(diet, paint) {
   rows.push(...sizeLine(diet, paint));
 
   rows.push(...heading('Skills'));
-  rows.push(`  ${plain(skills.installed)} installed, ${plain(skills.listed)} in Claude's list, about ${count(skills.tokens, 'token')} of descriptions.`);
+  rows.push(...wrap(`${plain(skills.installed)} installed, ${plain(skills.listed)} of them for Claude to pick from. The whole list, with Claude Code's own skills, is about ${count(skills.tokens, 'token')}.`, '  '));
   if (unused.length) {
     rows.push(...wrap(`${count(unused.length, 'skill')} never appear in the logs. The biggest of those:`, '  '));
     for (const skill of unused.slice(0, 10)) rows.push(tokenRow(name(skill.name), skill.tokens));
     if (unused.length > 10) rows.push(`  and ${plain(unused.length - 10)} more`);
     rows.push(...wrap(saves.tokens > 0
-      ? `Hiding them would take about ${count(saves.tokens, 'token')} off every request${saves.dollars > 0 ? `, up to ${money(saves.dollars)} over the ${count(diet.activeDays, 'day')} of AI work in the logs` : ''}.`
+      ? `Hiding them would take about ${count(saves.tokens, 'token')} off every request${saves.dollars > 0 ? `, up to ${money(saves.dollars)} over the ${count(diet.activeDays, 'day')} of AI work in the logs` : ''}. That assumes the skills I can't see, such as Claude Code's own, have descriptions as long as yours. If theirs are much longer, it takes off less, or nothing.`
       : saves.unknown ? "I can't tell what hiding them would take off: these logs don't say how long Claude's list was."
         : "Hiding them would take nothing off: Claude Code caps this list at about 1% of its context window, so the skills used more fill the room with their own descriptions.", '  '));
     if (diet.activeDays < 14) rows.push(...wrap(`The logs hold only ${count(diet.activeDays, 'day')} of AI work, so a skill you use once a month would look unused. To leave some alone, add --keep name,name.`, '  '));

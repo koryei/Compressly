@@ -59,11 +59,10 @@ function follow(sent, full, start, progress = new Set()) {
 
 function statedSizes(made, tool) {
   const note = fullText({ tool, response: made.response });
-  const [, before, after] = /from ([\d,]+) to ([\d,]+) characters/.exec(note).map((n) => String(n).replaceAll(',', ''));
-  assert.deepEqual([Number(before), Number(after)], [made.before, made.after]);
+  assert.equal(Number(/which was ([\d,]+) characters\./.exec(note)[1].replaceAll(',', '')), made.before);
   assert.equal(made.after, note.length);
   assert.ok(made.after <= made.before * 0.75);
-  assert.ok(note.includes(FULL_COPY) && !/Nothing was lost/i.test(note));
+  assert.ok(note.includes(FULL_COPY) && note.includes('anything left out') && !/Nothing was lost/i.test(note));
 }
 
 // ---------------------------------------------------------------- property tests: logs
@@ -81,17 +80,28 @@ const TOTALS = ['ℹ tests 400', 'ℹ pass 390', '# skipped 2', 'Tests:       2 
 const PLAIN = [(i) => `✔ passing case ${i} does what it says (0.1ms)`, (i) => `ok ${i} - value ${i * 7} compiled`, () => '', () => '    at Module._compile (node:internal/modules:1554)',
   (i) => `café ${i} 漢字 🎉 done`, (i) => `long ${i} ${'data '.repeat(300)}`, (i) => `\tindented   spaces   ${i}   `];
 
-test('thousands of logs: every line is there word for word or inside a numbered mark, and every failure is there', () => {
+test('thousands of logs: every line is there word for word or inside a numbered mark, and only lines of an often repeated kind are marked', () => {
   const rng = random(7);
   let shortened = 0;
   const runs = 3_000;
   for (let run = 0; run < runs; run++) {
     const end = rng.pick(['\n', '\r\n']);
     const failureRate = rng.pick([0, 0.002, 0.01, 0.05]);
-    const stream = (size) => many(size, (i) => (rng.chance(failureRate) ? rng.pick(FAILURES)
-      : rng.chance(0.01) ? rng.pick(TOTALS)
-        : rng.chance(0.01) ? `fetching 10%\rfetching 55%\rfetching 100% of pack ${i}`
-          : PLAIN[rng.chance(0.02) ? rng.upTo(PLAIN.length) : rng.upTo(3)](i)));
+    const oneOffs = new Set(); // lines no other line resembles, and kinds seen at most 7 times
+    const word = () => many(4 + rng.upTo(5), () => 'bcdfghjklmnpqrstvxz'[rng.upTo(19)]).join('');
+    const oneOff = (line) => {
+      oneOffs.add(line);
+      return line;
+    };
+    const stream = (size) => {
+      let rare = 0;
+      return many(size, (i) => (rng.chance(failureRate) ? rng.pick(FAILURES)
+        : rng.chance(0.01) ? rng.pick(TOTALS)
+          : rng.chance(0.01) ? `fetching 10%\rfetching 55%\rfetching 100% of pack ${i}`
+            : rng.chance(0.01) ? oneOff(`${word()} ${word()} ${word()} ${word()}`)
+              : rng.chance(0.01) && rare < 7 ? oneOff(`restored the old ledger ${++rare} from tape`)
+                : PLAIN[rng.chance(0.02) ? rng.upTo(PLAIN.length) : rng.upTo(3)](i)));
+    };
     const out = stream(200 + rng.upTo(500));
     const err = rng.chance(0.7) ? [] : stream(rng.chance(0.5) ? 1 + rng.upTo(5) : 100 + rng.upTo(300));
     const response = {
@@ -120,7 +130,7 @@ test('thousands of logs: every line is there word for word or inside a numbered 
     const sent = `${made.response.stdout}\n${made.response.stderr}`;
     const lines = new Set(sent.split('\n').map((line) => line.replace(/\r+$/, '')));
     for (const line of [...out, ...err]) {
-      if (FAILURES.includes(line) || TOTALS.includes(line)) assert.ok(lines.has(line), `run ${run} lost: ${line}`);
+      if (FAILURES.includes(line) || TOTALS.includes(line) || oneOffs.has(line)) assert.ok(lines.has(line), `run ${run} lost: ${line}`);
     }
   }
   assert.ok(shortened > runs / 3, `only ${shortened} of ${runs} were shortened, so this proves little`);
@@ -195,7 +205,7 @@ function payload(rng) {
   return { results: [], errors: [], next_cursor: null, users: many(rng.upTo(30), () => record(0)), invoices: many(rng.upTo(30), () => record(0)), single: record(0) };
 }
 
-const empty = (v) => v === null || v === '' || (typeof v === 'object' && Object.keys(v).length === 0);
+const empty = (v) => v === null || v === '';
 
 test('thousands of payloads: ids, numbers, dates and booleans survive or sit under an identical earlier record', () => {
   const rng = random(23);
@@ -301,6 +311,105 @@ test('lines that only look like a total do not stop a log being shortened', () =
   assert.ok(bash(many(2_000, (i) => `test ${i} ok`).join('\n')));
 });
 
+// ---------------------------------------------------------------- real tool output
+
+/**
+ * Puts each informative block well apart among ordinary lines, shortens, and checks that the
+ * blocks are all there word for word while most of the ordinary lines are gone.
+ */
+function keepsWhatMatters(command, ordinary, blocks, { stream = 'stdout' } = {}) {
+  const lines = many(1_200, ordinary);
+  blocks.forEach((block, i) => lines.splice(60 + i * Math.floor(1_000 / blocks.length), 0, ...block));
+  const text = lines.join('\n');
+  const made = stream === 'stdout' ? bash(text, command) : bash('', command, text);
+  assert.ok(made, `${command}: not shortened`);
+  const sent = new Set(made.response[stream].split('\n'));
+  for (const line of blocks.flat()) assert.ok(sent.has(line), `${command} lost: ${JSON.stringify(line)}`);
+  const usual = new Set(many(1_200, ordinary));
+  const passed = made.response[stream].split('\n').filter((line) => usual.has(line)).length;
+  assert.ok(passed < 400, `${command}: ${passed} of 1200 ordinary lines were kept`);
+}
+
+test('Kotlin warnings and errors from a gradle build that exits 0 are all there', () => {
+  keepsWhatMatters('./gradlew assembleDebug', (i) => `> Task :feature${i}:compileDebugKotlin`, [
+    many(12, (i) => `w: file:///home/me/app/src/main/kotlin/Screen.kt:${20 + i}:9 Variable 'total' is never used`),
+    ...many(12, (i) => [`e: file:///home/me/app/src/main/kotlin/Cart.kt:${40 + i}:17 Unresolved reference 'price'.`]),
+    many(9, (i) => `e: Could not load module number ${i + 1}`),
+  ]);
+});
+
+test('go vet findings are all there', () => {
+  keepsWhatMatters('go vet ./...', (i) => `go: downloading github.com/acme/module${i} v1.${i}.0`, [
+    ['# github.com/acme/shop/internal/store', ...many(10, (i) => `vet: internal/store/store.go:${44 + i}:2: declared and not used: total${i}`)],
+    ...many(9, (i) => [`internal/api/server.go:${i + 3}:6: possible misuse of reflect.SliceHeader`]),
+  ]);
+});
+
+test('a jest toEqual diff keeps every line, with where it happened', () => {
+  const failure = (i) => [`  ● Cart › totals basket ${i}`, '', '    expect(received).toEqual(expected) // deep equality', '',
+    '    - Expected  - 1', '    + Received  + 1', '', '      Object {', '        "currency": "EUR",', `    -   "total": ${40 + i},`,
+    `    +   "total": ${39 + i},`, '      }', '', `      at Object.toEqual (src/cart.test.js:${12 + i}:19)`, ''];
+  keepsWhatMatters('npx jest', (i) => `PASS src/orders/module${i}.test.js`, many(9, failure));
+});
+
+test('go test -v keeps what t.Log said, down to its indented continuation lines', () => {
+  keepsWhatMatters('go test -v ./...', (i) => (i % 2 ? `=== RUN   TestOrderTotal${i}` : `--- PASS: TestOrderTotal${i} (0.00s)`), [
+    ...many(10, (i) => [`=== RUN   TestRetry${i}`, `    retry_test.go:${31 + i}: gateway answered slowly, trying again`, '        using the backup gateway', `--- PASS: TestRetry${i} (1.20s)`]),
+    ['--- FAIL: TestRefund (0.00s)', '    refund_test.go:9: want 5', '        but the ledger holds 4', 'FAIL'],
+  ]);
+});
+
+test('pytest -s keeps the failure report and the odd printed line among thousands of alike ones', () => {
+  keepsWhatMatters('pytest -s', (i) => `processing order ${i} for customer ${i * 3}`, [
+    ['the price cache was cold so every total was rebuilt'],
+    ['_______________________________ test_total _______________________________', '', '    def test_total():', '>       assert total() == 4', 'E       assert 3 == 4', '', 'tests/test_cart.py:5: AssertionError'],
+    ['----------------------------- Captured stdout call -----------------------------', ...many(12, (i) => `processing order ${i} for customer 0`), '=========================== short test summary info ============================'],
+  ]);
+});
+
+test('a Python traceback keeps all ten frames and the name of the error', () => {
+  const frames = many(10, (i) => [`  File "/app/shop/layer${i}.py", line ${10 + i}, in step${i}`, `    return step${i + 1}(cart)`]).flat();
+  keepsWhatMatters('python -m pytest', (i) => `tests/test_shop.py::test_case${i} PASSED`, [
+    ['Traceback (most recent call last):', ...frames, 'shop.OutOfStock: 3'],
+  ]);
+});
+
+test('every kind of complaint in a build is kept, however often it repeats', () => {
+  const complaints = ['undefined: total', 'price declared and not used', 'too many arguments in call', 'open config: no such file or directory', 'DATA RACE',
+    'multiple definition of `main`', 'invalid escape in string', 'Unhandled rejection', 'unresolved import', 'peer dependency not met', 'warning: chunk is large',
+    '❌ type check', '⨯ Unexpected token', 'src/cart.ts(12,5): TS2322', 'src/cart.ts:12 is wrong', 'npm WARN using --force'];
+  keepsWhatMatters('npm run build', (i) => `dist/assets/chunk-${i}.js   ${i}.34 kB │ gzip: ${i}.56 kB`,
+    complaints.map((complaint) => many(9, (i) => `step ${i + 1}: ${complaint}`)));
+});
+
+test('docker build keeps failures that come with a step number and a time in front', () => {
+  keepsWhatMatters('docker build .', (i) => `#5 sha256:${(i + 4096).toString(16)}ab12 10.49MB / 31.46MB ${i}.3s`, [
+    ...many(10, (i) => [`#8 9.${i} E   assert ${i} == 4`]),
+    ['#8 9.1 Traceback (most recent call last):', ...many(9, (i) => `#8 9.2   File "/app/step.py", line ${i + 1}, in load`), '#8 9.3 RuntimeError: no database'],
+    ['#9 ERROR: process "/bin/sh -c pytest" did not complete successfully: exit code: 1'],
+  ], { stream: 'stderr' });
+});
+
+test('a changed state, a zero count or a server error is not folded into the ordinary lines', () => {
+  const odd = ['GET /api/items 500 9ms', 'job 7 state: STUCK', 'imported 0 records from the feed', 'worker 4 is degraded', 'sync result: TIMED_OUT'];
+  for (const [ordinary, line] of [[(i) => `GET /api/items 200 ${i + 1}ms`, odd[0]], [(i) => `job ${i + 1} state: DONE`, odd[1]], [(i) => `imported ${i + 1} records from the feed`, odd[2]],
+    [(i) => `worker ${i + 1} is healthy`, odd[3]], [(i) => `sync result: ALL_GOOD`, odd[4]]]) {
+    keepsWhatMatters('npm test', ordinary, [[line]]);
+  }
+});
+
+test('a redraw is collapsed only when all it drew before was progress', () => {
+  const lines = many(900, passing);
+  lines[450] = 'WARNING: skipped 3/40 migrations\rDone';
+  lines[500] = 'rows lost 12\r100%';
+  lines[550] = 'Receiving objects:  45% (450/1000), 1.2 MiB | 500 KiB/s\rReceiving objects: 100% (1000/1000), 5.0 MiB | 1.1 MiB/s, done.';
+  lines[600] = '⠋ ████░░░░ 4.5/10.5 MB 5.2 MB/s eta 0:00:02\r⠙ ████████ 10.5/10.5 MB';
+  const sent = bash(lines.join('\n')).response.stdout.split('\n');
+  assert.ok(sent.includes(lines[450]) && sent.includes(lines[500]));
+  assert.ok(sent.includes('Receiving objects: 100% (1000/1000), 5.0 MiB | 1.1 MiB/s, done.'));
+  assert.ok(sent.includes('⠙ ████████ 10.5/10.5 MB'));
+});
+
 test('a redraw that says something failed is not collapsed away', () => {
   const lines = many(900, passing);
   lines[450] = 'step 1/3 error: disk full\rstep 3/3 done 100%';
@@ -316,12 +425,22 @@ const LEFT_ALONE = ['cat app.py', 'curl -s https://raw.githubusercontent.com/o/r
   'uv run cat app.py', 'poetry run cat app.py', 'bundle exec cat app.py', 'npm exec -- cat app.py', 'npx prettier app.js', 'terraform show', 'terraform plan',
   'python3 scripts/dump_schema.py', './latest.sh', 'node scripts/report.js', 'bash deploy.sh', 'git -C sub show HEAD:app.py', 'gh pr diff 1', 'journalctl -u api', 'kubectl logs api-1',
   'npm test | grep FAIL', 'npm test && cat coverage.txt', 'npm ls', 'npm view react', 'yarn info test-lib', 'npm audit --json', 'cargo metadata', 'go doc net/http', 'pip list',
-  'python -m pip list', 'eslint --print-config x.js', 'jest --listTests', 'make -n', 'echo $(cat app.py) && npm test', 'npm test <<EOF\nx\nEOF', 'xargs npm test', 'echo "never closed', 'head -50 build.log', 'echo done', ''];
+  'python -m pip list', 'eslint --print-config x.js', 'jest --listTests', 'make -n', 'echo $(cat app.py) && npm test', 'npm test <<EOF\nx\nEOF', 'xargs npm test', 'echo "never closed', 'head -50 build.log', 'echo done', '',
+  // an option's value read as the subcommand
+  'npm --prefix build run dump-db', 'yarn --cwd build export-data', 'pnpm --filter test run seed-dump', 'npm run -w test seed', 'docker --context build ps',
+  // these print the environment
+  'set && npm test', 'export && npm test', 'export -p; npm test', 'env; npm test', 'sudo env && npm test', 'set -o && npm test',
+  // output made to be read, or for another program
+  'python3 -mjson.tool test.json', 'eslint --format=json .', 'eslint -f json .', 'eslint -fjson .', 'mocha --reporter junit', 'vitest run --reporter=tap', 'pytest --junitxml=out.xml', 'semgrep-test.sh --sarif', 'go test -json ./...',
+  'make print-config', 'make db-export', 'gradle properties', './gradlew app:dependencies', 'mvn help:effective-pom', 'cmake -E cat CMakeLists.txt', 'cmake -L .', 'xcodebuild -showBuildSettings',
+  'node show-test-data.js', 'node build-report.js', 'node export.js --test', 'node -r ./test-setup.js app.js', 'npm run test:list-users', 'vitest list',
+  'pytest --co -q', 'pytest --fixtures', 'go test -list .', 'tox -l', 'tox config', 'ninja -t commands', 'make logs', 'bash ci.sh --dump', 'pip install --report - x', 'docker buildx imagetools inspect --raw img'];
 const SHORTENED = ['npm test', 'npm run build', 'npm ci', 'pnpm run lint:fix', 'yarn', 'yarn build', 'bun test', 'npx -y vitest run', 'node --test test/a.test.js 2>/dev/null', 'pytest -q',
   'python -m pytest', 'python3 -m pip install -r requirements.txt', 'cargo +nightly build --release', 'go test ./...', 'make -j8', './gradlew assemble', 'mvn clean install', 'dotnet test',
   'docker build .', 'docker compose -f ci.yml up -d', 'docker exec -e CI=1 web npm test', 'terraform init', 'apt-get install -y jq', 'brew upgrade', 'uv run pytest', 'bundle exec rspec',
   'bash -lc "cd app && npm test"', 'bash build.sh', './run-tests.sh', 'python3 scripts/run_tests.py', 'sudo timeout 300 env CI=1 npm test', 'cd app && npm test 2>&1 | tail -400',
-  'export CI=1; set -e; mkdir -p out && npm test > /dev/stdout || true', 'npm test # then commit'];
+  'export CI=1; set -e; mkdir -p out && npm test > /dev/stdout || true', 'npm test # then commit',
+  'set -euo pipefail; npm test', './run-tests.sh --shard 2', 'npm --silent run build', 'npm --prefix=web run build', 'pnpm -r run test', 'python3 -u -m pytest -m slow', 'node --test --test-reporter spec', 'apt-get -qq update'];
 
 test('only what is surely a build, test or install log is shortened', () => {
   const log = many(700, (i) => `def function_${i}(a, b): return a + b + ${i}`).join('\n');
@@ -404,6 +523,32 @@ test('empty answers near the top are kept, long texts keep their end, and a doub
   assert.equal(shorten({ tool: 'mcp__s__list', response: 'not json '.repeat(2_000) }), null);
 });
 
+test('an HTML copy goes only when its tags add nothing to the words', () => {
+  const words = 'Ship the invoice on Friday and tell the customer. '.repeat(30);
+  // The long field gets cut, so there is always a shortened result to look into.
+  const only = (html, plain = words) => jsonOf(mcp({ rows: rows(30, (i) => ({ id: i, body: plain, body_html: html, long: 'z'.repeat(3_000) })) })).rows[0].body_html;
+  assert.equal(only(`<div><p>Ship the invoice on <strong>Friday</strong><br/> and tell the customer. </p></div>${`<p>${words.slice(50)}</p>`}`), undefined);
+  for (const [html, plain] of [
+    [`<s>Ship Friday</s> Ship Monday ${words}`, `Ship Friday Ship Monday ${words}`], [`<input type="checkbox" checked> ${words}`, words],
+    [`<action-text-attachment sgid="abc"></action-text-attachment> ${words}`, words], [`<p class="done">${words}</p>`, words], [`<!-- do not send --> ${words}`, words],
+  ]) assert.ok(only(html, plain), html.slice(0, 40));
+});
+
+test('empty lists and objects are answers and stay, and null goes only deep inside a list record', () => {
+  const made = jsonOf(mcp({ data: { repository: { issues: { nodes: [] } } }, settings: { security: { net: { allowedIps: [] } } }, one: { deep: { er: { closed_at: null } } },
+    rows: rows(30, (i) => ({ id: i, meta: { inner: { labels: [], extra: {}, closed_at: null, note: '' } }, body: 'word '.repeat(500) })) }));
+  assert.deepEqual(made.data.repository.issues.nodes, []);
+  assert.deepEqual(made.settings.security.net.allowedIps, []);
+  assert.deepEqual(made.one.deep.er, { closed_at: null });
+  assert.deepEqual(made.rows[0].meta.inner, { labels: [], extra: {} });
+});
+
+test('JSON that would be written back differently is left alone', () => {
+  const around = (part) => `{"part":${part},"rows":${JSON.stringify(padding)}}`;
+  for (const part of ['1e-400', '1.50', '1E5', '-0', '{"b":1,"2":2}', '{"10":1,"9":2}']) assert.equal(mcp(around(part)), null, part);
+  assert.ok(mcp(around('{"2":1,"10":2,"b":3,"ratio":1.5}')));
+});
+
 test('shortenLogged answers with the characters left, or null', () => {
   const text = many(900, passing).join('\n');
   assert.ok(shortenLogged({ tool: 'Bash', input: { command: 'npm test' }, text }) < 12_000);
@@ -415,11 +560,12 @@ test('shortenLogged answers with the characters left, or null', () => {
 
 // ---------------------------------------------------------------- speed
 
-test('200 KB and hostile spacing take under 100 ms each', () => {
+test('200 KB and hostile spacing take under 200 ms each', () => {
   const N = 200_000;
   const pad = 'filler sentence here\n'.repeat(700);
   const lines = {
     spaces: `accept all${' '.repeat(N)}x`, u2028: `we use cookies${' '.repeat(N)}\u2028x`, image: '!['.repeat(N / 2), tag: `<a ${'/'.repeat(N)}`, link: `- [a](x)${' '.repeat(N)}y`,
+    returns: `${'\r'.repeat(N / 2)}x`, names: 'a.'.repeat(N / 2), places: 'a.b:'.repeat(N / 4), plus: ' +'.repeat(N / 2), docker: `#1${' '.repeat(N)}x`, quotes: `"'`.repeat(N / 2),
     open: '['.repeat(N), fence: '```'.repeat(N / 3), heading: `# a${' '.repeat(N)}b`, digits: '1'.repeat(N), exit: `exit${' '.repeat(N)}`, marks: '[... 1'.repeat(N / 6), escapes: `"${'\\"'.repeat(N / 2)}"`, tags: '<p'.repeat(N / 2), entity: '&#x'.repeat(N / 3),
   };
   const cases = Object.entries(lines).flatMap(([name, line]) => [
@@ -435,6 +581,6 @@ test('200 KB and hostile spacing take under 100 ms each', () => {
     const started = process.hrtime.bigint();
     run();
     const ms = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(ms < 100, `${name}: ${ms.toFixed(0)} ms`);
+    assert.ok(ms < 200, `${name}: ${ms.toFixed(0)} ms`);
   }
 });

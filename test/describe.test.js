@@ -198,7 +198,7 @@ test('the diet shows the biggest unused skills, the files, the servers and the n
   const text = describeDiet(aDiet(), paint);
   const said = flat(text);
   assert.match(said, /A conversation starts with about 24,000 tokens before you type anything/);
-  assert.match(said, /40 installed, 40 in Claude's list, about 7,000 tokens of descriptions\./);
+  assert.match(said, /40 installed, 40 of them for Claude to pick from\. The whole list, with Claude Code's own skills, is about 7,000 tokens\./);
   assert.match(said, /12 skills never appear in the logs\. The biggest of those:/);
   assert.ok(text.includes('skill-1') && text.includes('skill-10'), text);
   assert.ok(!text.includes('skill-11') && !text.includes('skill-12'), 'only the ten biggest are listed');

@@ -3,7 +3,8 @@
 //
 // The rule that matters: the reader must always be able to tell what is missing. In logs and pages
 // every line is either there word for word and in order, or inside a mark that gives its line
-// numbers. Whenever we can't promise that, the answer is null and the result is left as it was.
+// numbers. In a log only a line of an often repeated kind may go inside a mark. Whenever we can't
+// promise that, the answer is null and the result is left as it was.
 // Nothing here touches a file, a clock or the network, and every pattern runs in linear time.
 
 export const FULL_COPY = '{{compressly-full-copy}}';
@@ -70,18 +71,11 @@ const comma = (number) => String(number).replace(/\B(?=(\d{3})+$)/g, ',');
 
 const mark = (from, to, what = '') => `[... ${comma(to - from + 1)} ${from === to ? 'line' : 'lines'} ${what}left out: ${from}-${to} ...]`;
 
-/** Puts the note on a result. The note states the size of what it sits in, so we measure until the two agree. */
+/** Puts the note on a result. `after` counts the text with the placeholder; the real path replaces it later. */
 function noted(tool, before, leftOut, build) {
-  let after = 0;
-  let response;
-  for (let round = 0; round < 8; round++) {
-    response = build(`[Compressly shortened this result from ${comma(before)} to ${comma(after)} characters. ${leftOut} `
-      + `The full copy is at ${FULL_COPY}. Open it before relying on, or writing back, anything marked as left out.]`);
-    const size = fullText({ tool, response }).length;
-    if (size === after) break;
-    after = size;
-  }
-  return { response, after };
+  const response = build(`[Compressly shortened this result, which was ${comma(before)} characters. ${leftOut} `
+    + `The full copy is at ${FULL_COPY}. Open it before relying on, or writing back, anything left out.]`);
+  return { response, after: fullText({ tool, response }).length };
 }
 
 /** A text as numbered lines. The empty piece after a final new line is not a line of the file. */
@@ -89,44 +83,126 @@ function linesOf(text) {
   const lines = text.split('\n');
   const ended = lines.length > 1 && lines.at(-1) === '';
   if (ended) lines.pop();
-  return { lines: lines.map((line) => line.replace(/\r+$/, '')), end: ended ? '\n' : '' };
+  return { lines: lines.map(withoutReturns), end: ended ? '\n' : '' };
+}
+
+/** A line without the carriage returns at its end. A loop, because a pattern for this takes seconds on a long run of them. */
+function withoutReturns(line) {
+  let end = line.length;
+  while (line[end - 1] === '\r') end--;
+  return line.slice(0, end);
 }
 
 // ---------------------------------------------------------------- Bash: build, test and install logs
 
-// Deliberately broad. A false alarm costs a few characters; a missed failure misleads the reader.
+// What a reader must see. Deliberately broad: a false alarm costs a few characters; a missed
+// failure misleads the reader.
 const FAILURE = new RegExp([
   'error|err!|^ {0,8}ERR\\b|exception|fail|fatal|panic|traceback|abort|killed|segmentation fault|core dumped|undefined reference',
-  'denied|refused|time[ds]?[ -]?out|cannot|can\'t|could ?n[o\']t|unable|not found|missing|conflict|rejected|not ok',
-  'destroyed|replaced|deleted|[✖✗✘✕×●]',
+  'denied|refused|time[ds]?[ _-]?out|cannot|can\'t|could ?n[o\']t|unable|not[ _]found|missing|conflict|rejected|not ok',
+  'destroyed|replaced|deleted|[✖✗✘✕×●❌⨯]',
+  'warn|invalid|unhandled|unresolved|not met|undefined:|declared and not used|too many arguments|no such file|data race|multiple definition',
   'exit(?:ed)?(?: with)?(?: code| status)?[ :=]{0,3}-?[1-9]',
   '(?:expected|actual|got|want) ?:',
-  '\\d{1,9} {1,3}warnings?|warnings? ?[:=] ?[1-9]',
   '^E {3}', // pytest's explanation lines
+  '^[ \\t]{0,12}[ew]: ', // Kotlin's errors and warnings
 ].join('|'), 'i');
+// A place in a file, "path.ext:12" or "path.ext(12,5)": compilers and tests point at problems this way.
+const POSITION = /[\w-]\.[A-Za-z]\w{0,7}(?::\d|\(\d{1,9},\d{1,9}\))/;
+// Lines of a comparison: added, removed, or pointed at. Not the "---" that go test starts a result with.
+const COMPARED = /^[ \t]*(?:\+(?!\+\+)|-(?!--)|>(?: {3}| +\d+ \|))/;
 // How the run as a whole went: a label and its number alone (not "test 4 ok"), or "12 passed".
-const TOTALS = /^[ \t]{0,8}(?:[#ℹ] ?)?(?:tests?|test (?:suites|files)|suites|snapshots|pass(?:ed)?|skipped|todo|cancelled|total|duration(?:_ms)?|time)\b[ :]{0,8}\d[\d.,]{0,12} ?(?:ms|s)?[ \t]{0,8}$|\d{1,9} (?:passed|passing|skipped|pending|failing|tests?\b)|^[ \t]{0,8}Tests:/i;
-// What a redrawn progress line is made of: a percentage, a counter, a size, a bar or a spinner.
-const PROGRESS = /\d ?%|\d ?\/ ?\d|\d ?[KMG]i?B\b|[=#>.█▓▒░-]{3}|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
+const TOTALS = /^[ \t]{0,8}(?:[#ℹ] ?)?(?:tests?|test (?:suites|files)|suites|snapshots|pass(?:ed)?|skipped|todo|cancelled|total|duration(?:_ms)?|time)\b[ :]{0,8}\d[\d.,]{0,12} ?(?:ms|s)?[ \t]{0,8}$|(?<!\w)\d{1,9} (?:passed|passing|skipped|pending|failing|tests?\b)|^[ \t]{0,8}Tests:/i;
+// docker build puts its step number and the time in front of what a command printed.
+const DOCKER_STEP = /^#\d{1,4} +(?:\d{1,6}\.\d{1,4} )?/;
 
-/** A line redrawn with carriage returns shows only its last state, unless something earlier in it matters. */
+// ---- the kind of a line
+
+const REPEATS = 8; // a kind of line seen fewer times than this is never left out
+const LONG_LINE = 500; // nor is a line longer than this
+const WORD = /[^\s()[\]{},;:="'<>|]+/g;
+const WEB_REQUEST = /\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|HTTP|status)\b/i;
+
+/** One word of a line with what changes from line to line taken out. Plain words are what tell lines apart, so they stay. */
+function general(word) {
+  if (/[/\\]/.test(word)) return '\x01'; // a path
+  if (/^(?:0x[0-9a-f]+|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{6,})$/i.test(word)) return '\x02'; // a hex id
+  // A name from code: camelCase, snake_case, file.ext. Words all in capitals are usually states, so they stay.
+  if (/[a-z]/.test(word) && /[a-z][A-Z]|_[A-Za-z0-9]|[A-Za-z]\.[A-Za-z]/.test(word)) return '\x03';
+  return word.replace(/\d+(?:\.\d+)*/g, (number) => (number === '0' ? '0' : '9')); // "0 files" is not "7 files"
+}
+
+/** The kind of a line, or null when it has to be treated as one of a kind. */
+function kindOf(line) {
+  if (line.length > LONG_LINE) return null;
+  const shape = line.replace(WORD, general).replace(/\s+/g, ' ').trim();
+  // With no plain word left (a lone name, a row of dots) we can't say two lines are alike.
+  if (shape && !/[A-Za-z]{2}/.test(shape)) return null;
+  // In a request log the 404 or 500 is the point.
+  const failed = WEB_REQUEST.test(line) ? /(?<![\w.])[45]\d\d(?![\w.])/.exec(line)?.[0] : undefined;
+  return failed ? `${shape} ${failed}` : shape;
+}
+
+/**
+ * Which lines must stay whatever the room. A line may go only when its kind repeats often and there
+ * is nothing in it, or around it, to notice.
+ */
+function mustKeep(lines) {
+  const kinds = lines.map(kindOf);
+  const seen = new Map();
+  for (const kind of kinds) seen.set(kind, (seen.get(kind) ?? 0) + 1);
+  const keep = kinds.map((kind) => kind === null || seen.get(kind) < REPEATS);
+
+  let block = Infinity; // the indent of the line whose indented details we are inside
+  let captured = false; // inside what pytest saved from a failing test
+  lines.forEach((line, i) => {
+    const bare = line.replace(DOCKER_STEP, '');
+    const indent = bare.length - bare.trimStart().length;
+    captured = /^-{3,} Captured /.test(bare) || (captured && !/^(?:_{3}|={3})/.test(bare));
+    if (captured || TOTALS.test(bare) || COMPARED.test(bare)) keep[i] = true;
+    // Everything indented under a failure belongs to it (stack frames, a diff, a code excerpt), and
+    // so does the first line after, which is often the error's own name.
+    if (block !== Infinity) {
+      keep[i] = true;
+      if (bare.trim() && indent <= block) block = Infinity;
+    }
+    if (!FAILURE.test(bare) && !POSITION.test(bare)) return;
+    block = Math.min(block, indent);
+    for (let near = Math.max(0, i - 2); near <= Math.min(lines.length - 1, i + 2); near++) keep[near] = true;
+  });
+  return keep;
+}
+
+// ---- redrawn lines
+
+// What a progress display is made of: a percentage, a counter, a size, a bar or a spinner.
+const PROGRESS = /\d ?%|\d ?\/ ?\d|\d ?[KMG]i?B\b|[=#>.█▓▒░━-]{3}|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
+// Numbers with their units, and "eta": the parts of a progress display that are not its label.
+const AMOUNTS = /\d[\d.:]*(?: ?(?:[KMGT]i?B|B|ms|s|m|h|it)(?:\/s)?(?![A-Za-z]))?|(?<![A-Za-z])eta(?![A-Za-z])/gi;
+const wordsOf = (text) => text.replace(AMOUNTS, ' ').match(/\p{L}+/gu) ?? [];
+
+/** A line redrawn with carriage returns shows only its last state, when all it drew before was progress. */
 function lastRedraw(line) {
   if (!line.includes('\r')) return line;
   const pieces = line.split('\r');
   const last = pieces.pop();
-  return pieces.every((piece) => !piece.trim() || (PROGRESS.test(piece) && !FAILURE.test(piece))) ? last : line;
+  const label = new Set(wordsOf(last));
+  const onlyProgress = (piece) => {
+    if (!piece.trim()) return true;
+    const words = wordsOf(piece);
+    return PROGRESS.test(piece) && !FAILURE.test(piece) && words.length <= 4 && words.every((word) => label.has(word));
+  };
+  return pieces.every(onlyProgress) ? last : line;
 }
+
+// ---- cutting
 
 // The opening and the end of a log that are kept, from roomy to tight.
 const ROOM = [[30, 40], [15, 25], [5, 10]];
 
-/** Opening, end, totals, and every failure with two lines around it. Everything else becomes numbered marks. */
-function cutLog({ lines, end }, first, [head, tail]) {
-  const keep = lines.map((line, i) => i < head || i >= lines.length - tail || TOTALS.test(line));
-  lines.forEach((line, i) => {
-    if (!FAILURE.test(line)) return;
-    for (let near = Math.max(0, i - 2); near <= Math.min(lines.length - 1, i + 2); near++) keep[near] = true;
-  });
+/** The lines that must stay, plus the opening and the end. Everything else becomes numbered marks. */
+function cutLog({ lines, end, must }, first, [head, tail]) {
+  const keep = must.map((needed, i) => needed || i < head || i >= lines.length - tail);
   const out = [];
   let dropped = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -149,7 +225,8 @@ function shortenLog(input, response, text) {
 
   const prepare = (stream) => {
     const { lines, end } = linesOf(stream);
-    return { lines: lines.map(lastRedraw), end, redrawn: lines.some((line) => lastRedraw(line) !== line) };
+    const shown = lines.map(lastRedraw);
+    return { lines: shown, end, must: mustKeep(shown), redrawn: shown.some((line, i) => line !== lines[i]) };
   };
   const out = prepare(stdout);
   // A short error stream stays exactly as it is.
@@ -161,17 +238,19 @@ function shortenLog(input, response, text) {
     const errors = err && cutLog(err, errStart, room);
     const dropped = main.dropped + (errors?.dropped ?? 0);
     const redraws = out.redrawn || err?.redrawn ? ' Redrawn progress lines show their last state.' : '';
-    const made = noted('Bash', text.length, `${comma(dropped)} lines were left out; each mark gives their numbers in the full copy.${redraws}`,
+    const what = `${comma(dropped)} lines of kinds that repeat many times were left out, so an unusual line should still be here, `
+      + 'but open the copy if something seems missing; each mark gives their line numbers.';
+    const made = noted('Bash', text.length, `${what}${redraws}`,
       (note) => ({ ...response, stdout: `${note}\n${main.text}`, stderr: errors ? errors.text : stderr }));
     if (made.after <= SMALLEST) return made;
   }
-  return null; // the failures alone are too long to send: better all of it than some of it
+  return null; // what must stay is too long on its own: better all of it than some of it
 }
 
 // ---------------------------------------------------------------- Bash: is this surely a log?
 
-// Parts of a command that print nothing anyone would need back.
-const HARMLESS = new Set(['cd', 'echo', 'export', 'set', 'true', 'sleep', 'mkdir']);
+// Parts of a command that print nothing anyone would need back. `export` and `set` are judged by their words.
+const HARMLESS = new Set(['cd', 'echo', 'true', 'sleep', 'mkdir']);
 const WRAPPERS = new Set(['sudo', 'time', 'env', 'nohup', 'timeout']);
 // Programs that build, test or install. '*' means whatever they are asked; a list names the subcommands.
 const BUILDERS = {
@@ -181,13 +260,40 @@ const BUILDERS = {
   dotnet: ['build', 'test', 'restore'], swift: ['build', 'test'], pip: ['install'], pip3: ['install'], uv: ['sync'],
   poetry: ['install'], bundle: ['install'], composer: ['install'], rake: ['test'], terraform: ['init'],
   apt: ['install', 'update', 'upgrade'], 'apt-get': ['install', 'update', 'upgrade'], brew: ['install', 'update', 'upgrade'],
-  docker: ['build', 'pull', 'buildx'], 'docker-compose': ['build', 'pull', 'up'],
+  docker: ['build', 'pull'], 'docker-compose': ['build', 'pull', 'up'],
 };
+// Builders whose plain words name what to run, and a target can be anything.
+const TAKES_TARGETS = new Set(['make', 'gradle', 'gradlew', 'mvn', 'cmake', 'ninja', 'xcodebuild']);
 const NPX = new Set(['jest', 'vitest', 'tsc', 'eslint', 'playwright', 'mocha', 'cypress', 'next', 'vite']);
 // A script or script name that says what it is: "run-tests.sh", "build:prod". Not "latest".
 const NAMED = /(?:^|[-_.:])(?:tests?|build|lint|check|typecheck|compile|install|ci)(?:$|[-_.:])/i;
+// A target or script name with one of these hands you something to read, whatever else it says.
+const SHOWS = /print|show|dump|list|logs|export|report|config|propert|dependenc|tree|env|data|help|effective|tasks|projects/i;
 // Options that turn a builder into something that prints content to be read.
-const PRINTS = /^--(?:print|show|list|dry-run|help|collect|json|version)/i;
+const PRINTS = /^--?(?:print|show|list|dump|dry-run|help|collect|json|version|fixtures|markers|(?:co|report)(?:=|$))/i;
+// Options that stand alone. Any other option before a subcommand may be taking the next word as its value.
+const ALONE = /^(?:\+[\w.-]+|-[yqsvr]+|--(?:yes|quiet|silent|verbose|no-color|offline|prefer-offline|no-progress|recursive|workspaces|frozen-lockfile|immutable)|--[\w-]+=.*)$/;
+
+const runs = (name) => NAMED.test(name) && !SHOWS.test(name);
+
+/** The first word that isn't an option: '' when there is none, null when we can't tell which word it is. */
+function subcommand(args) {
+  for (const arg of args) {
+    if (!/^[-+]/.test(arg)) return arg;
+    if (!ALONE.test(arg)) return null;
+  }
+  return '';
+}
+
+/** True when an option asks for output meant for another program: a JSON, XML, JUnit, TAP or SARIF report. */
+function forPrograms(args) {
+  return args.some((arg, i) => {
+    if (/^--?[\w-]*(?:json|xml|junit|sarif)/i.test(arg)) return true;
+    if (!/^(?:-[foR]|--?[\w-]*(?:format|reporter|output))/i.test(arg)) return false;
+    const value = arg.includes('=') ? arg : /^-[foR]./.test(arg) ? arg.slice(2) : args[i + 1] ?? '';
+    return /json|xml|junit|tap|sarif/i.test(value);
+  });
+}
 
 /** 'log', 'harmless', or null when we can't be sure. Every part of the command has to pass. */
 function commandKind(command, depth = 0) {
@@ -254,53 +360,66 @@ function commandParts(command) {
 
 function partKind({ words, piped }, depth) {
   let at = 0;
+  let env = false;
   while (at < words.length) {
     if (/^[A-Za-z_]\w*=/.test(words[at])) at++;
     else if (WRAPPERS.has(words[at])) {
+      env ||= words[at] === 'env';
       at++;
       while (/^(-|\d)/.test(words[at] ?? '')) at++; // the wrapper's own options
     } else break;
   }
   const [program, ...args] = words.slice(at);
-  if (program === undefined) return 'harmless';
+  if (program === undefined) return env ? null : 'harmless'; // a bare `env` prints every variable
   if (HARMLESS.has(program)) return 'harmless';
+  // Bare `set` and `export` print the variables too. Setting one, or a shell option, prints nothing.
+  if (program === 'export') return args.length && args.every((arg) => /^[A-Za-z_]\w*=/.test(arg)) ? 'harmless' : null;
+  if (program === 'set') return /^[-+]/.test(args[0] ?? '') && !/^[-+]o?$/.test(args.join(' ')) ? 'harmless' : null;
   const name = program.slice(program.lastIndexOf('/') + 1);
   if (name === 'head' || name === 'tail') return piped ? 'harmless' : null;
+  if (depth > 2 || program.startsWith('-') || forPrograms(args) || args.some((arg) => PRINTS.test(arg))) return null;
 
-  const plain = args.filter((arg) => !/^[-+]/.test(arg));
-  const [sub = '', second = ''] = plain;
   const log = (yes) => (yes ? 'log' : null);
-  const script = (file) => log(NAMED.test(file.slice(file.lastIndexOf('/') + 1)));
+  const script = (file = '') => log(runs(file.slice(file.lastIndexOf('/') + 1)));
   const inner = (rest) => (rest.length ? partKind({ words: rest, piped }, depth + 1) : null);
   const after = (word) => args.slice(args.indexOf(word) + 1);
+  /** The arguments from the script's name on, past options known to take no value. */
+  const fromScript = (alone) => {
+    const found = args.findIndex((arg) => !alone.test(arg));
+    return found < 0 ? [] : args.slice(found);
+  };
 
-  if (depth > 2) return null;
   if (['bash', 'sh', 'zsh', 'dash'].includes(name)) {
     const c = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
-    return c >= 0 ? commandKind(args[c + 1], depth + 1) : script(sub);
+    return c >= 0 ? commandKind(args[c + 1], depth + 1) : script(fromScript(/^-[exuv]+$/)[0]);
   }
   if (name === 'python' || name === 'python3') {
-    if (args.some((arg) => /^-[a-zA-Z]*c/.test(arg))) return null;
-    const m = args.indexOf('-m');
-    if (m < 0) return script(sub);
-    const rest = args.slice(m + 2);
-    if (args[m + 1] === 'pip') return log(rest.find((arg) => !arg.startsWith('-')) === 'install');
-    return log(['pytest', 'unittest', 'build'].includes(args[m + 1]) && !rest.some((arg) => PRINTS.test(arg)));
+    const [first, module, ...rest] = fromScript(/^-[uBOIEsSqbdv]+$/);
+    if (first !== '-m') return first?.startsWith('-') ? null : script(first); // -c, -mjson.tool and the like
+    if (module === 'pip') return log(subcommand(rest) === 'install');
+    return log(['pytest', 'unittest', 'build'].includes(module));
   }
   if (name === 'node') {
-    if (args.some((arg) => /^(-[a-z]*[ep]|--eval|--print)/.test(arg))) return null;
-    return args.includes('--test') ? 'log' : script(sub);
+    const rest = fromScript(/^--(?:test(?:-[\w-]+)?|enable-source-maps|no-warnings|trace-warnings|expose-gc|experimental-[\w-]+|[\w-]+=.*)$/);
+    if (rest[0]?.startsWith('-')) return null; // -e, -p, or an option we don't know
+    // After the script's name, --test is the script's own business.
+    return args.slice(0, args.length - rest.length).includes('--test') ? 'log' : script(rest[0]);
   }
-  if (name === 'npx' || name === 'bunx') return log(NPX.has(sub) && !args.some((arg) => PRINTS.test(arg)));
-  if ((name === 'uv' || name === 'poetry') && sub === 'run') return inner(after('run'));
-  if (name === 'bundle' && sub === 'exec') return inner(after('exec'));
-  if (args.some((arg) => PRINTS.test(arg))) return null;
+  if (name === 'npx' || name === 'bunx') {
+    const tool = subcommand(args);
+    return log(NPX.has(tool) && !args.includes('list'));
+  }
+  if ((name === 'uv' || name === 'poetry') && subcommand(args) === 'run') return inner(after('run'));
+  if (name === 'bundle' && subcommand(args) === 'exec') return inner(after('exec'));
+
+  const sub = subcommand(args);
   if (['npm', 'pnpm', 'yarn', 'bun'].includes(name)) {
-    if (sub === 'run' || sub === 'run-script') return log(NAMED.test(second));
-    if (sub === 'exec' || sub === 'dlx' || sub === 'x') return log(NPX.has(second));
-    return log(sub === 'i' || sub === 't' || NAMED.test(sub) || (name === 'yarn' && !sub));
+    const next = sub ? subcommand(after(sub)) : '';
+    if (sub === 'run' || sub === 'run-script') return log(next && runs(next));
+    if (sub === 'exec' || sub === 'dlx' || sub === 'x') return log(NPX.has(next));
+    return log(sub === 'i' || sub === 't' || runs(sub) || (name === 'yarn' && sub === ''));
   }
-  if (name === 'uv' && sub === 'pip') return log(second === 'install');
+  if (name === 'uv' && sub === 'pip') return log(subcommand(after('pip')) === 'install');
   if (name === 'docker' && sub === 'exec') {
     let rest = after('exec');
     while (rest[0]?.startsWith('-')) rest = rest.slice(/^(-e|-w|-u|--env|--workdir|--user)$/.test(rest[0]) ? 2 : 1);
@@ -311,7 +430,14 @@ function partKind({ words, piped }, depth) {
     while (rest[0]?.startsWith('-')) rest = rest.slice(/^(-f|-p|--file|--project-name|--profile|--env-file)$/.test(rest[0]) ? 2 : 1);
     return log(['build', 'pull', 'up'].includes(rest[0]));
   }
+  if (name === 'docker' && sub === 'buildx') return log(['build', 'bake'].includes(subcommand(after('buildx'))));
   if (name === 'make' && args.some((arg) => /^-[a-z]*[np]/.test(arg))) return null;
+  if (name === 'ninja' && args.includes('-t')) return null; // ninja's own tools for looking things up
+  if (name === 'tox' && (args.includes('-l') || ['config', 'list', 'l', 'c'].includes(sub))) return null;
+  if (name === 'cmake' && args.some((arg) => /^-[ELN]|^--system-information/.test(arg))) return null;
+  if (name === 'xcodebuild' && args.some((arg) => /^-(?:show|list|version|usage|help|export)/.test(arg))) return null;
+  if (TAKES_TARGETS.has(name) && args.some((arg) => !arg.startsWith('-') && SHOWS.test(arg))) return null;
+  if ((name === 'jest' || name === 'vitest') && args.includes('list')) return null;
   if (Object.hasOwn(BUILDERS, name)) return log(BUILDERS[name] === '*' || BUILDERS[name].includes(sub));
   // A script of the person's own, run by its path, only when its name says what it does.
   return program.includes('/') || /\.(sh|py|js|mjs|ts|rb)$/.test(program) ? script(name) : null;
@@ -394,10 +520,10 @@ function outline(lines, code, from) {
 const KEEP_WHOLE = /read|artifact|doc|file|download|export|html|source|code/i;
 const LONG_TEXT = 1_500;
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isEmpty = (value) => value === null || value === ''
-  || (typeof value === 'object' && Object.keys(value).length === 0);
+// An empty list or object is an answer ("no issues"), so only these two count as nothing.
+const isEmpty = (value) => value === null || value === '';
 const LEFT_OUT = {
-  empties: 'empty fields (null, "", [] or {}) deep inside records',
+  empties: 'empty fields (null or "") deep inside list records',
   twins: 'HTML copies of plain text fields',
   repeats: 'identical repeats of a record (marked same_as_above)',
   cuts: 'the middle of long texts in lists',
@@ -428,25 +554,30 @@ function shortenData(tool, response, before) {
 }
 
 /**
- * False when reading and writing this JSON again would change it: a number with more digits than
- * a float holds (ids), a key written twice, or `__proto__`.
+ * False when reading and writing this JSON again would change it: a number that would be spelled
+ * differently (1.50, or an id with more digits than a float holds), a key written twice or one
+ * that would move, or `__proto__`.
  */
 function faithful(text) {
   if (text.includes('__proto__')) return false;
   const open = [];
   for (const [token, colon] of text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"([ \t\r\n]*:)?|[{}]|-?\d[\d.eE+-]*/g)) {
     if (token === '{') open.push(new Set());
-    else if (token === '}') open.pop();
-    else if (colon !== undefined) {
+    else if (token === '}') {
+      if (!sameOrder(open.pop())) return false;
+    } else if (colon !== undefined) {
       const key = JSON.parse(token.slice(0, -colon.length));
       if (open.at(-1).has(key)) return false;
       open.at(-1).add(key);
-    } else if (token[0] !== '"') {
-      const value = Number(token);
-      if (token.replace(/\D/g, '').length >= 16 || !Number.isFinite(value) || (value === 0 && token[0] === '-')) return false;
-    }
+    } else if (token[0] !== '"' && String(Number(token)) !== token) return false;
   }
   return true;
+}
+
+/** True when an object gives its keys back in the order written. Keys that look like whole numbers move to the front. */
+function sameOrder(keys) {
+  const written = [...keys];
+  return Object.keys(Object.fromEntries(written.map((key) => [key, 0]))).every((key, i) => key === written[i]);
 }
 
 /**
@@ -481,8 +612,8 @@ function slim(value, state, { depth, key, inList }) {
   }
   const out = {};
   for (const [name, held, made] of fields) {
-    // Near the top, "nothing here" is often the answer itself: results: [], next_cursor: null.
-    if (depth > 2 && isEmpty(held)) state.left.add('empties');
+    // Outside lists and near the top, "nothing here" is often the answer itself: next_cursor: null.
+    if (inList && depth > 2 && isEmpty(held)) state.left.add('empties');
     else if (inList && isHtmlTwin(value, name)) state.left.add('twins');
     else out[name] = made.value;
   }
@@ -500,16 +631,18 @@ function middleOut(text) {
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 const even = (text) => text.replace(/\s+/g, ' ').trim();
+// The only tags that say nothing a plain text doesn't, and only without attributes.
+const PLAIN_TAG = /<\/?(p|div|br|li|ul|ol|em|strong|b|i|span)[ \t\r\n]*\/?>/gi;
 
 /** True when an HTML field says exactly what a plain field beside it already says. */
 function isHtmlTwin(record, name) {
   const base = name === 'html' ? null : name.endsWith('_html') ? name.slice(0, -'_html'.length) : undefined;
   const html = record[name];
-  // Links and pictures carry addresses that the plain text does not have.
-  if (base === undefined || typeof html !== 'string' || /<(a|img|iframe|video)\b/i.test(html)) return false;
-  const text = even(html
-    .replace(/<\/?(?:p|div|br|li|ul|ol|h\d|tr|td|table|blockquote|pre)\b[^<>]*>/gi, ' ')
-    .replace(/<\/?[a-z][^<>]*>/gi, '')
+  if (base === undefined || typeof html !== 'string') return false;
+  const untagged = html.replace(PLAIN_TAG, (tag, kind) => (/^(?:em|strong|b|i|span)$/i.test(kind) ? '' : ' '));
+  // A link, a tick box, a struck-out word or an attachment says something the plain text may not.
+  if (/<[a-z!/?]/i.test(untagged)) return false;
+  const text = even(untagged
     .replace(/&(#x?[0-9a-f]{1,6}|[a-z]{2,6});/gi, (whole, code) => {
       if (code[0] !== '#') return ENTITIES[code.toLowerCase()] ?? whole;
       return String.fromCodePoint(Number(code[1].toLowerCase() === 'x' ? `0${code.slice(1)}` : code.slice(1)));
