@@ -2,6 +2,7 @@
 //
 // Two kinds of finding, never mixed. "measured" is money that paid for work already paid for once. "ceiling" is the
 // most a habit could have saved. Ceilings overlap each other, so they are never added up.
+import { pictureTokens } from './images.js';
 import { costOfRequest, plainModel, priceOf, ratesOf } from './prices.js';
 
 const REWRITE_EXTRA = 20_000; // saving this much more than the conversation grew means old content was saved again
@@ -39,13 +40,19 @@ const WASTE = {
     kind: 'ceiling',
     title: 'Very long conversations',
     why: 'Every request reads the conversation again. The amount shown is a rough upper limit: all the reading past 150,000 tokens.',
-    fix: 'Use /clear or a new session for a new topic, or run /compact at a natural stopping point.',
+    fix: 'Use /clear or a new session for a new topic, or run /compact at a natural stopping point. To try a change on your own logs first, run compressly shrink --simulate.',
   },
   output: {
     kind: 'ceiling',
     title: 'Very long command results and files',
     why: 'A result over 5,000 tokens stays in the conversation and is read again on each later request. This is a rough upper limit, based on an estimate of its size.',
-    fix: 'Ask for the end of a long output instead of all of it, or only the part of a file you need.',
+    fix: 'Ask for the end of a long output instead of all of it, or only the part of a file you need. To have very large logs, web pages and data shortened before they are saved, run compressly shrink --compress on.',
+  },
+  pictures: {
+    kind: 'ceiling',
+    title: 'Pictures kept in the conversation',
+    why: 'A picture stays in the conversation and is read again with every request. The amount shown is a rough upper limit: everything the pictures cost, not what smaller ones would save.',
+    fix: 'Take smaller screenshots (about 1,000 px on the long edge is enough for most layouts), and crop to the part that matters.',
   },
 };
 
@@ -56,6 +63,19 @@ const contextOf = (request) => request.input + written(request) + request.read;
 function savingRate(request, rates) {
   if (!written(request)) return rates.input; // nothing was saved to the cache, so new content was plain input
   return (request.write5m * rates.write5m + request.write1h * rates.write1h) / written(request);
+}
+
+/**
+ * Dollars this request paid for the first `tokens` tokens of its context. The start of a conversation sits at the
+ * front, so it is the part most likely to be read from the saved copy, then saved, and only then sent as plain input.
+ */
+export function frontCost(request, tokens) {
+  const rates = ratesOf(request);
+  if (!rates || !(tokens > 0)) return 0;
+  const read = Math.min(tokens, request.read);
+  const saved = Math.min(tokens - read, written(request));
+  const plain = Math.min(tokens - read - saved, request.input);
+  return (read * rates.read + saved * savingRate(request, rates) + plain * rates.input) / 1e6;
 }
 
 /** How many tokens this request saved a second time. Zero when it isn't a rewrite. */
@@ -77,23 +97,59 @@ function reasonFor(request, before, minutesKept) {
   return request.at - before.at > minutesKept * 60_000 ? 'cold' : 'lost';
 }
 
-/** Walks one session in order and reports each piece of waste to `spend` and each read file to `readFile`. */
-function followSession(requests, since, report, readFile) {
+const sumOf = (numbers) => numbers.reduce((sum, number) => sum + number, 0);
+const plus = (sizes, key, tokens) => sizes.set(key, (sizes.get(key) || 0) + tokens);
+
+/**
+ * Works out what results cost while they stay in one conversation: saved once, then read again on each later request.
+ * Files, tools and pictures all go through here, so their figures are always worked out the same way. Sizes are
+ * estimates, so together they are never allowed to exceed what a request really saved or read.
+ */
+function shelf(credit) {
+  let held = new Map(); // what it is -> estimated tokens sitting in this conversation
+  const charge = (request, sizes, limit, rate) => {
+    const total = sumOf([...sizes.values()]);
+    if (!total) return;
+    const scale = Math.min(1, limit / total);
+    for (const [key, tokens] of sizes) credit(key, tokens * scale * rate / 1e6, request);
+  };
+  return {
+    empty: () => { held = new Map(); },
+    add(request, added) {
+      const rates = ratesOf(request);
+      if (rates) {
+        charge(request, added, written(request) + request.input, savingRate(request, rates));
+        charge(request, held, request.read, rates.read);
+      }
+      for (const [key, tokens] of added) plus(held, key, tokens);
+    },
+  };
+}
+
+/** Walks one session in order. Each piece of waste goes to `report`; files, tools and pictures are counted in `count`. */
+function followSession(requests, since, report, count) {
   let before = null;
   let minutesKept = 5; // how long the cache lives, going by the last save. A request that only read says nothing about it
   let heldResults = 0; // tokens of long results still sitting in the conversation
   let uncounted = 0; // long results that haven't cost anything we can price yet
-  let heldFiles = new Map(); // file path -> estimated tokens sitting in this conversation from reads inside the period
+  const files = shelf((path, dollars, request) => count.file(request.project, path, { dollars }));
+  const tools = shelf((tool, dollars) => count.tool(tool, { dollars }));
+  // Pictures are weighed beside all other results, so they get the same share of each request as their tool does.
+  const pictures = shelf((kind, dollars) => { if (kind === 'picture') count.pictures.dollars += dollars; });
   for (const request of requests) {
     if (request.previous) { // this file carries on from another one
       before = request.previous;
       if (written(before)) minutesKept = before.write1h > 0 ? 60 : 5;
     }
-    if (request.compacted) { heldResults = 0; uncounted = 0; heldFiles = new Map(); }
+    if (request.compacted) { // the old results are gone, replaced by the summary
+      heldResults = 0;
+      uncounted = 0;
+      for (const held of [files, tools, pictures]) held.empty();
+    }
     const inPeriod = request.at >= since;
     const spend = inPeriod ? report : () => {}; // earlier requests are history, not part of this bill
     const longResults = request.added.filter((result) => result.tokens > LONG_RESULT);
-    const newResults = longResults.reduce((sum, result) => sum + result.tokens, 0);
+    const newResults = sumOf(longResults.map((result) => result.tokens));
     uncounted += longResults.length;
 
     const rates = ratesOf(request); // an unpriced request still counts as history, but never as money
@@ -112,31 +168,79 @@ function followSession(requests, since, report, readFile) {
       if (resultDollars > 0) uncounted = 0;
     }
     if (inPeriod) {
-      const addedFiles = new Map();
+      const newFiles = new Map();
+      const newTools = new Map();
+      const newKinds = new Map(); // how much of what arrived is pictures, and how much is text
       for (const item of request.added) {
+        const sizes = item.pictures ?? [];
+        const inPictures = Math.min(item.tokens, sumOf(sizes.map((size) => pictureTokens(size, request.model))));
+        plus(newTools, item.tool, item.tokens);
+        plus(newKinds, 'picture', inPictures);
+        plus(newKinds, 'text', item.tokens - inPictures);
+        count.tool(item.tool, { results: 1, tokens: item.tokens });
+        count.pictures.count += sizes.length;
+        count.pictures.tokens += inPictures;
         if (!item.file) continue;
-        readFile(request.project, item.file, { reads: 1, tokens: item.tokens, dollars: 0 });
-        addedFiles.set(item.file, (addedFiles.get(item.file) || 0) + item.tokens);
+        plus(newFiles, item.file, item.tokens);
+        count.file(request.project, item.file, { reads: 1, tokens: item.tokens });
       }
-      if (rates) {
-        const sumNew = [...addedFiles.values()].reduce((sum, tokens) => sum + tokens, 0);
-        if (sumNew > 0) {
-          const scale = Math.min(1, (written(request) + request.input) / sumNew);
-          const rate = savingRate(request, rates);
-          for (const [file, tokens] of addedFiles) readFile(request.project, file, { dollars: tokens * scale * rate / 1e6 });
-        }
-        const sumHeld = [...heldFiles.values()].reduce((sum, tokens) => sum + tokens, 0);
-        if (sumHeld > 0) {
-          const scale = Math.min(1, request.read / sumHeld);
-          for (const [file, tokens] of heldFiles) readFile(request.project, file, { dollars: tokens * scale * rates.read / 1e6 });
-        }
-      }
-      for (const [file, tokens] of addedFiles) heldFiles.set(file, (heldFiles.get(file) || 0) + tokens);
+      files.add(request, newFiles);
+      tools.add(request, newTools);
+      pictures.add(request, newKinds);
     }
     heldResults += newResults;
     if (written(request)) minutesKept = request.write1h > 0 ? 60 : 5;
     before = request;
   }
+}
+
+/**
+ * What main conversations carry from their first answer on, before much has been said: instructions, rules,
+ * skills and tools. Subagents are left out, because each starts with a set of its own.
+ */
+function startOf(conversations, since) {
+  const found = [];
+  let dollars = 0;
+  for (const session of conversations) {
+    if (session[0].side) continue;
+    const carrying = session.filter((request) => request.at >= since && request.start);
+    if (!carrying.length) continue;
+    // After a compaction the start is sent again with the summary, so those requests count like any other.
+    for (const request of carrying) dollars += frontCost(request, request.start.tokens);
+    found.push({ began: session[0].at, start: carrying[0].start });
+  }
+  if (!found.length) return null;
+  const sizes = found.map(({ start }) => start.tokens).sort((a, b) => a - b);
+  const median = Math.round((sizes[Math.floor((sizes.length - 1) / 2)] + sizes[Math.floor(sizes.length / 2)]) / 2);
+  // The list of parts shows the newest conversation, because that is closest to how things are set up now.
+  const newest = found.reduce((latest, entry) => (entry.began > latest.began ? entry : latest)).start;
+  return {
+    sessions: found.length, tokens: median, smallest: sizes[0], largest: sizes.at(-1), dollars,
+    parts: newest.parts.map(({ kind, name, tokens }) => ({ kind, name, tokens })).sort((a, b) => b.tokens - a.tokens),
+    other: Math.max(0, newest.tokens - sumOf(newest.parts.map((part) => part.tokens))),
+  };
+}
+
+/** Splits what one request's output cost into answers, thinking, tool calls and whatever the log doesn't show. */
+function addOutput(outputs, request, dollars) {
+  if (!request.output) return;
+  const wrote = request.wrote ?? { replies: 0, thinking: 0, calls: 0 };
+  // The three are estimates, so together they are never allowed to exceed what the request really wrote.
+  const scale = Math.min(1, request.output / (wrote.replies + wrote.thinking + wrote.calls || 1));
+  let left = request.output;
+  for (const kind of ['replies', 'thinking', 'calls']) {
+    const tokens = wrote[kind] * scale;
+    outputs[kind] += dollars * tokens / request.output;
+    left -= tokens;
+  }
+  outputs.other += dollars * Math.max(0, left) / request.output;
+}
+
+/** Adds the amounts to the row kept under `key`, starting from `blank` when there is no row yet. */
+function addTo(rows, key, blank, amounts) {
+  const row = rows.get(key) || blank;
+  for (const [name, amount] of Object.entries(amounts)) row[name] += amount;
+  rows.set(key, row);
 }
 
 /** Older logs keep a session's subagents in the same file. Each has its own cache, so they are followed apart. */
@@ -184,6 +288,7 @@ function unlisted(all, records, since) {
 export function analyse(all, { since = -Infinity, records = [] } = {}) {
   const requests = all.filter((request) => request.at >= since);
   const parts = { read: 0, write: 0, output: 0, input: 0, unlisted: 0 };
+  const outputs = { replies: 0, thinking: 0, calls: 0, other: 0 }; // parts.output, split by what was written
   const models = new Map();
   const projects = new Map();
   const days = new Set();
@@ -201,6 +306,7 @@ export function analyse(all, { since = -Infinity, records = [] } = {}) {
     if (!cost) { unpriced++; unpricedModels.add(request.model); continue; }
     for (const part of ['read', 'write', 'output', 'input']) parts[part] += cost[part];
     dollars += cost.total;
+    addOutput(outputs, request, cost.output);
     const model = models.get(request.model) || { model: request.model, requests: 0, dollars: 0 };
     models.set(request.model, { ...model, requests: model.requests + 1, dollars: model.dollars + cost.total });
     projects.set(request.project, (projects.get(request.project) || 0) + cost.total);
@@ -221,20 +327,22 @@ export function analyse(all, { since = -Infinity, records = [] } = {}) {
     found.get(id).count += count;
   };
   const files = new Map();
-  const readFile = (project, path, { reads = 0, tokens = 0, dollars: amount = 0 }) => {
-    const key = `${project}\0${path}`;
-    const entry = files.get(key) || { project, path, reads: 0, tokens: 0, dollars: 0 };
-    entry.reads += reads;
-    entry.tokens += tokens;
-    entry.dollars += amount;
-    files.set(key, entry);
+  const tools = new Map();
+  const pictures = { count: 0, tokens: 0, dollars: 0 };
+  const count = {
+    file: (project, path, amounts) => addTo(files, `${project}\0${path}`, { project, path, reads: 0, tokens: 0, dollars: 0 }, amounts),
+    tool: (tool, amounts) => addTo(tools, tool, { tool, results: 0, tokens: 0, dollars: 0 }, amounts),
+    pictures,
   };
-  const conversations = groupByConversation(all);
-  for (const session of conversations.values()) followSession(session, since, spend, readFile);
+  const conversations = [...groupByConversation(all).values()];
+  for (const session of conversations) followSession(session, since, spend, count);
+  spend('pictures', pictures.dollars, pictures.count);
+  const shareOf = (amount) => (dollars ? amount / dollars : 0);
+  const start = startOf(conversations, since);
 
   const waste = [...found].filter(([, total]) => total.dollars > 0).map(([id, total]) => {
     const { kind, title, why, fix } = WASTE[id];
-    return { id, kind, dollars: total.dollars, share: total.dollars / dollars, count: total.count, title, why, fix };
+    return { id, kind, dollars: total.dollars, share: shareOf(total.dollars), count: total.count, title, why, fix };
   }).sort(byDollars);
   const redone = waste.filter((entry) => entry.kind === 'measured').reduce((sum, entry) => sum + entry.dollars, 0);
 
@@ -245,7 +353,11 @@ export function analyse(all, { since = -Infinity, records = [] } = {}) {
     models: [...models.values()].sort(byDollars),
     projects: [...projects].map(([project, total]) => ({ project, dollars: total })).sort(byDollars),
     files: [...files.values()].sort((a, b) => b.dollars - a.dollars || b.tokens - a.tokens || b.reads - a.reads || (a.path < b.path ? -1 : 1)),
-    waste, redone, redoneShare: dollars ? redone / dollars : 0,
+    start: start && { ...start, share: shareOf(start.dollars) },
+    tools: [...tools.values()].sort((a, b) => b.dollars - a.dollars || b.tokens - a.tokens || (a.tool < b.tool ? -1 : 1)),
+    pictures,
+    outputs,
+    waste, redone, redoneShare: shareOf(redone),
   };
 }
 

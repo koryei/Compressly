@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { priceOf, costOfRequest } from '../src/prices.js';
-import { analyse, compare } from '../src/waste.js';
+import { analyse, compare, frontCost } from '../src/waste.js';
 
 const START = new Date(2026, 11, 1, 12, 0).getTime();
 const minutes = (count) => START + count * 60_000;
@@ -285,6 +285,7 @@ test('no requests gives an empty report with no NaN', () => {
   assert.deepEqual(analyse([]), {
     requests: 0, sessions: 0, activeDays: 0, from: null, to: null, dollars: 0, unpriced: { requests: 0, models: [] },
     parts: { read: 0, write: 0, output: 0, input: 0, unlisted: 0 }, models: [], projects: [], files: [], waste: [], redone: 0, redoneShare: 0,
+    start: null, tools: [], pictures: { count: 0, tokens: 0, dollars: 0 }, outputs: { replies: 0, thinking: 0, calls: 0, other: 0 },
   });
 });
 
@@ -333,4 +334,89 @@ test('two periods are compared only when both have 3 days of work', () => {
     assert.equal(result.enough, false);
     assert.match(result.reason, /3 days/);
   }
+});
+
+const begins = (tokens, parts = []) => ({ tokens, parts });
+
+test('the front of a request is charged as read first, then saved, then plain input', () => {
+  const mixed = request({ input: 5000, write5m: 10_000, write1h: 30_000, output: 9000 });
+  near(frontCost(mixed, 20_000), 0.145); // 20,000 x $7.25, this request's own mix of $5 and $8
+  near(frontCost({ ...mixed, read: 15_000 }, 20_000), 0.003 + 0.03625); // 15,000 read, 5,000 saved
+  near(frontCost(mixed, 1_000_000), costOfRequest(mixed).total - costOfRequest(mixed).output); // never more than was sent
+  assert.equal(frontCost({ ...mixed, model: 'claude-opus-5-9' }, 20_000), 0);
+});
+
+test('what a conversation starts with is paid on every request, after a compaction too, and not for subagents', () => {
+  const start = begins(20_000, [{ kind: 'skills', name: '', tokens: 7000 }, { kind: 'system', name: '', tokens: 9000 }]);
+  const report = analyse([
+    request({ start, input: 5000, write1h: 30_000 }), // 20,000 saved x $8 = $0.16
+    request({ start, at: minutes(1), read: 35_000, write1h: 1000 }), // 20,000 read x $0.20 = $0.004
+    request({ start, at: minutes(2), compacted: true, read: 12_000, write1h: 6000, input: 5000 }), // $0.0024 + $0.048 + $0.008
+    request({ start: begins(9000), side: true, write1h: 9000, at: minutes(3) }),
+  ]);
+  near(report.start.dollars, 0.2224);
+  near(report.start.share, 0.2224 / report.dollars);
+  assert.equal(report.start.sessions, 1);
+  assert.deepEqual([report.start.tokens, report.start.smallest, report.start.largest], [20_000, 20_000, 20_000]);
+  assert.deepEqual(report.start.parts.map((part) => [part.kind, part.tokens]), [['system', 9000], ['skills', 7000]]);
+  assert.equal(report.start.other, 4000);
+});
+
+test('the usual start is the middle conversation, and its parts come from the newest one', () => {
+  const chat = (session, at, tokens, changes) => request({ session, at: minutes(at), start: begins(tokens, [{ kind: 'rules', name: session, tokens: 500 }]), ...changes });
+  const three = [chat('a', 1, 30_000), chat('a', 9, 30_000), chat('b', 2, 10_000), chat('c', 3, 20_000, { model: 'claude-opus-5-9' })];
+  assert.equal(analyse(three).start.tokens, 20_000);
+  const four = analyse([...three, chat('d', 4, 31_001), chat('old', -60, 99_000), request({ session: 'bare', start: null })], { since: START }).start;
+  assert.deepEqual([four.sessions, four.tokens, four.smallest, four.largest], [4, 25_000, 10_000, 31_001]);
+  assert.deepEqual(four.parts, [{ kind: 'rules', name: 'd', tokens: 500 }]);
+  assert.equal(analyse([request()]).start, null);
+});
+
+test('tools are priced exactly like files, and together never cost more than what was really saved and read', () => {
+  const same = analyse([
+    request({ write1h: 10_000, added: [{ tool: 'Read', tokens: 6000, file: 'src/a.js' }, { tool: 'Read', tokens: 4000, file: 'src/b.js' }] }),
+    request({ at: minutes(1), read: 100_000 }),
+    request({ at: minutes(2), compacted: true, read: 50_000 }),
+  ]);
+  assert.deepEqual(same.tools.map((item) => [item.tool, item.results, item.tokens]), [['Read', 2, 10_000]]);
+  near(same.tools[0].dollars, 0.082);
+  near(same.files[0].dollars + same.files[1].dollars, 0.082);
+
+  const capped = analyse([
+    request({ at: minutes(-9), write1h: 10_000, added: [{ tool: 'Old', tokens: 9000 }] }),
+    request({ write1h: 10_000, added: [{ tool: 'fizzy (MCP)', tokens: 10_000 }, { tool: 'Bash', tokens: 30_000 }] }),
+    request({ at: minutes(1), read: 20_000 }),
+  ], { since: START });
+  assert.deepEqual(capped.tools.map((item) => item.tool), ['Bash', 'fizzy (MCP)']);
+  near(capped.tools[0].dollars, 0.063); // a quarter fitted the save (7,500 x $8), half fitted the read (15,000 x $0.20)
+  near(capped.tools[1].dollars, 0.021);
+});
+
+test('pictures get the same share of each request as the result that holds them', () => {
+  const report = analyse([
+    // 1120 x 560 is 40 by 20 patches: 800 tokens. Only half of the 2,000 new tokens fitted what was saved.
+    request({ write1h: 1000, added: [{ tool: 'Read', tokens: 1000, pictures: [[1120, 560]] }, { tool: 'Bash', tokens: 1000 }] }),
+    request({ at: minutes(1), read: 100_000 }),
+  ]);
+  assert.deepEqual([report.pictures.count, report.pictures.tokens], [1, 800]);
+  near(report.pictures.dollars, 0.00336); // 400 x $8 + 800 x $0.20
+  near(report.tools.find((item) => item.tool === 'Read').dollars, 0.0042);
+  const waste = entry(report, 'pictures');
+  assert.deepEqual([waste.kind, waste.count], ['ceiling', 1]);
+  near(waste.dollars, report.pictures.dollars);
+  assert.match(waste.why, /rough upper limit/);
+  // A picture never counts for more than the whole result it arrived in.
+  assert.equal(analyse([request({ added: [{ tool: 'Read', tokens: 500, pictures: [[1120, 560]] }] })]).pictures.tokens, 500);
+});
+
+test('what was written is split into parts that add up to the output cost', () => {
+  const report = analyse([
+    request({ output: 10_000, wrote: { replies: 1000, thinking: 2000, calls: 3000 } }),
+    request({ at: minutes(1), output: 1000 }), // no detail, so all of it is "other"
+    request({ at: minutes(2), output: 1000, wrote: { replies: 1000, thinking: 1000, calls: 0 } }), // too high, so scaled down
+    request({ at: minutes(3), output: 1000, model: 'claude-opus-5-9', wrote: { replies: 1000, thinking: 0, calls: 0 } }),
+  ]);
+  const { replies, thinking, calls, other } = report.outputs;
+  near(replies, 0.03); near(thinking, 0.05); near(calls, 0.06); near(other, 0.1);
+  near(replies + thinking + calls + other, report.parts.output);
 });

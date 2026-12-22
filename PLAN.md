@@ -35,7 +35,7 @@ export function shortenLogged({ tool, input, text })    // the same rules for a 
 // src/logs.js   readLogs({ folders, since, until, projectRoot, replay = false }) also returns
   skills                                                // Map name -> times used (Skill calls, and reads of skills/<name>/SKILL.md)
 // Request also has:
-  start: { tokens, parts: [{ kind, name, tokens }] }    // the same object for every request of a session (and side): the first answer's context
+  start: { tokens, parts: [{ kind, name, tokens, count? }] } // count = how many skills the list named. The same object for every request of a session (and side): the first answer's context
          // less the person's first message. kind: 'skills'|'rules'|'mcp'|'tools'|'agents'|'system'. name: '' or a server or rules-file name (no folder).
          // parts hold only what the logs itemise. null when the first answer isn't in the logs
   wrote: { replies, thinking, calls }                   // output, in estimated tokens

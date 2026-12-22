@@ -1,16 +1,32 @@
 // Reads Claude Code's local logs and keeps only the numbers the AI bill needs.
 // The logs hold private conversations, so text is measured for its length and then dropped:
 // nothing a person or a tool wrote is ever kept, returned or put into an error.
-import { createReadStream, realpathSync, statSync } from 'node:fs';
+import { createReadStream, readFileSync, realpathSync, statSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, posix, relative, resolve, sep, win32 } from 'node:path';
+import { pictureSize, pictureTokens } from './images.js';
 import { isSecretFile } from './repo.js';
+import { shortenLogged } from './shorten.js';
 
 // A model name is printed, so anything that doesn't look like one is not passed on. Other providers write names
 // such as "maker/model", so slashes inside are fine. One at the start would be a path on this computer.
 const MODEL_NAME = /^(?=.{1,100}$)[\w.:@[\]-]+(?:\/[\w.:@[\]-]+){0,3}$/;
 export const nameOf = (model) => (MODEL_NAME.test(model) ? model : 'unknown model');
+
+// Tool, server, rules-file and skill names are printed too, so only plain ones are passed on.
+const TOOL_NAME = /^[A-Za-z][\w-]{0,63}$/;
+const SERVER_NAME = /^[\w. -]{1,40}$/;
+const RULES_NAME = /^[\w. -]{1,60}$/;
+const SKILL_NAME = /^(?=.*\w)[\w.:-]{1,64}$/;
+const SKILL_FILE = /skills[\\/]+([\w.:-]{1,64})[\\/]+SKILL\.md/g;
+const serverName = (name) => (typeof name === 'string' && SERVER_NAME.test(name) ? name : 'MCP');
+
+/** The name a tool is listed under. All the tools of one MCP server are listed together. */
+function toolName(raw) {
+  if (raw.startsWith('mcp__')) return `${serverName(raw.split('__')[1])} (MCP)`;
+  return TOOL_NAME.test(raw) ? raw : 'unknown';
+}
 
 /** The "projects" folders that exist: the ones CLAUDE_CONFIG_DIR names, otherwise the two usual places. */
 export function logFolders(env = process.env) {
@@ -35,6 +51,38 @@ function canonical(path) {
   try { return realpathSync(path); } catch { return resolve(path); }
 }
 
+// Coding tools work in throwaway copies of a project, in folders named by the tool. The path says which project
+// a copy belongs to. A T3 Code scratch folder is named after the person's first words, so its name is never shown.
+function rolledUp(path) {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  const find = (first, second) => parts.findIndex((part, i) => part === first && parts[i + 1] === second);
+  if (find('.t3', 'scratch') !== -1) return 'T3 Code scratch';
+  const t3 = find('.t3', 'worktrees');
+  if (t3 !== -1 && parts[t3 + 2]) return parts[t3 + 2];
+  const claude = find('.claude', 'worktrees');
+  if (claude > 0 && parts[claude + 2]) return parts[claude - 1];
+  return '';
+}
+
+/** The folder of the project that a git worktree was made from, or '' when `root` is not one. */
+function mainRepo(root) {
+  try {
+    const dotGit = join(root, '.git');
+    if (!statSync(dotGit).isFile()) return '';
+    const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, 'utf8'))?.[1] ?? '';
+    const parts = resolve(root, gitdir).split(/[\\/]/);
+    const at = parts.findIndex((part, i) => part === '.git' && parts[i + 1] === 'worktrees');
+    return at > 0 ? parts.slice(0, at).join('/') : '';
+  } catch {
+    return ''; // no .git here, or the folder is gone
+  }
+}
+
+function projectName(root) {
+  const repo = rolledUp(root) ? root : mainRepo(root) || root;
+  return rolledUp(repo) || (repo.split(/[\\/]/).filter(Boolean).pop() ?? '');
+}
+
 /**
  * Turns a file path into a safe POSIX path relative to `root`, or '' when it points outside the project,
  * looks malformed, or names a file that holds secrets.
@@ -46,6 +94,7 @@ function projectFile(raw, cwd, root, prefix = '') {
   if (!rel || rel === '.' || rel.startsWith('..') || api.isAbsolute(rel)) return '';
   const clean = (prefix ? `${prefix}/${rel}` : rel).replaceAll('\\', '/').replace(/^\.\//, '');
   if (!clean || clean.length > 240 || BAD_PATH.test(clean) || clean.split('/').includes('..') || isSecretFile(clean)) return '';
+  if (/(^|\/)\.t3\/scratch\//i.test(clean)) return ''; // the folder name there is the person's own words
   return clean;
 }
 
@@ -182,23 +231,27 @@ function fileReadBy(part, cwd, root, prefix) {
   return '';
 }
 
-/** One row for every answer the model gave between `since` and `until`, counted once however often it was logged. */
-export async function readLogs({ folders, since = 0, until = Infinity, projectRoot = '' }) {
-  const wanted = projectRoot ? canonical(projectRoot) : '';
+/**
+ * One row for every answer the model gave between `since` and `until`, counted once however often it was logged,
+ * and how often each skill was used. With `replay`, each tool result also says how short Compressly's hook would make it.
+ */
+export async function readLogs({ folders, since = 0, until = Infinity, projectRoot = '', replay = false }) {
+  const wantedRoot = projectRoot ? canonical(projectRoot) : '';
   const logs = [];
   let unreadable = 0;
   let missingFiles = 0;
   for (const { path, side } of await findLogs(folders, since)) {
-    const log = await readLog(path, side, wanted);
+    const log = await readLog(path, side, { wantedRoot, replay });
     if (!log) { missingFiles++; continue; }
     if (log.skipped) continue;
     logs.push(log);
     unreadable += log.unreadable;
   }
   const requests = countOnce(logs).filter((request) => request.at >= since && request.at <= until);
+  const skills = countSkills(logs, since, until);
   // Claude Code also keeps a running total for each session. A fork's total may cover copied work, so it isn't used.
   const records = logs.filter((log) => log.record && !log.forked).map((log) => log.record);
-  return { requests: requests.sort((a, b) => a.at - b.at), files: logs.length, unreadable, missingFiles, records };
+  return { requests: requests.sort((a, b) => a.at - b.at), skills, files: logs.length, unreadable, missingFiles, records };
 }
 
 /** Every log file that was written to after `since`, in a fixed order. A folder that vanishes is passed over. */
@@ -237,14 +290,16 @@ async function* linesOf(path) {
 }
 
 /** What one file says, as numbers. Null if the file can't be read, so that the others still are. */
-async function readLog(path, inSubagentFolder, wantedRoot = '') {
-  const log = { path, project: '', answers: new Map(), forked: false, first: Infinity, last: -Infinity, unreadable: 0, record: null };
+async function readLog(path, inSubagentFolder, { wantedRoot, replay }) {
+  const log = { path, project: '', answers: new Map(), written: new Map(), starts: new Map(), skillUses: new Map(), forked: false, first: Infinity, last: -Infinity, unreadable: 0, record: null };
   let root = ''; // kept private inside this function so parent paths never leave the reader
   let cwd = '';
   let prefix = ''; // relative subdir when wantedRoot is an ancestor of root
-  const tools = new Map(); // tool_use id -> { tool, file }
-  // What has happened since the last answer. A subagent's lines are kept apart from the main conversation's.
-  const since = new Map([[false, { added: [], compacted: false }], [true, { added: [], compacted: false }]]);
+  const tools = new Map(); // tool_use id -> { tool, raw, file, input }
+  // What has happened since the last answer, and what came before the first one. A subagent's lines are kept
+  // apart from the main conversation's.
+  const newSide = () => ({ added: [], compacted: false, front: { parts: new Map(), prompt: null, compacted: false, answer: null } });
+  const sides = new Map([[false, newSide()], [true, newSide()]]);
   try {
     for await (const text of linesOf(path)) {
       if (!text.trim()) continue;
@@ -271,12 +326,13 @@ async function readLog(path, inSubagentFolder, wantedRoot = '') {
             if (actual !== wantedRoot && !actual.startsWith(wantedRoot + sep)) return { skipped: true };
             if (actual !== wantedRoot) prefix = relative(wantedRoot, actual).replaceAll('\\', '/');
           }
-          log.project = (wantedRoot || root).split(/[\\/]/).filter(Boolean).pop() ?? '';
+          // The person who names a project sees it under that name. Otherwise throwaway copies are rolled up.
+          log.project = wantedRoot ? wantedRoot.split(/[\\/]/).filter(Boolean).pop() ?? '' : projectName(root);
         }
         cwd = line.cwd;
       }
       const side = inSubagentFolder || line.isSidechain === true;
-      const waiting = since.get(side);
+      const state = sides.get(side);
       const content = Array.isArray(line.message?.content) ? line.message.content : [];
 
       if (line.type === 'cost-state' && !inSubagentFolder) {
@@ -284,59 +340,219 @@ async function readLog(path, inSubagentFolder, wantedRoot = '') {
         const models = Object.entries(line.modelUsage || {}).filter(([, use]) => use?.costUSD > 0);
         log.record = { conversation: basename(path, '.jsonl'), from: log.first, at: log.last, models: Object.fromEntries(models.map(([model, use]) => [nameOf(model), use.costUSD])) };
       } else if (line.type === 'system' && line.subtype === 'compact_boundary') {
-        waiting.compacted = true;
+        state.compacted = true;
+        if (!state.front.answer) state.front.compacted = true;
+      } else if (line.type === 'attachment') {
+        if (!state.front.answer) readFrontPart(state.front.parts, line.attachment);
       } else if (line.type === 'user') {
-        for (const part of content) {
-          if (part?.type !== 'tool_result') continue;
-          const info = tools.get(part.tool_use_id);
-          waiting.added.push({
-            useId: part.tool_use_id,
-            tool: info?.tool ?? 'unknown',
-            tokens: Math.round(lengthOf(part.content) / 4),
-            file: info?.file || '',
-          });
-        }
+        readUser(line, { state, tools, replay });
       } else if (line.type === 'assistant') {
         for (const part of content) {
           if (part?.type !== 'tool_use' || typeof part.name !== 'string') continue;
-          const tool = part.name.startsWith('mcp__') ? 'mcp' : part.name;
-          tools.set(part.id, { tool, file: fileReadBy(part, cwd, root, prefix) });
+          tools.set(part.id, { tool: toolName(part.name), raw: part.name, file: fileReadBy(part, cwd, root, prefix), input: replay ? part.input : undefined });
+          const names = skillsNamedBy(part);
+          if (names.length) log.skillUses.set(part.id, { names, at });
         }
-        readAnswer(log, line, { at, side, waiting });
+        const answer = readAnswer(log, line, { at, side, state });
+        if (answer) {
+          state.front.answer ??= answer;
+          countWritten(log.written, answer.id, line, content);
+        }
       }
     }
   } catch {
     return null;
   }
   if (wantedRoot && !root) return { skipped: true };
+  for (const answer of log.answers.values()) answer.wrote = wroteBy(log.written.get(answer.id), answer.output);
+  for (const [side, { front }] of sides) log.starts.set(side, startOf(front));
   return log;
+}
+
+/** What a user line adds to the next request: tool results and pasted pictures. Only sizes are kept. */
+function readUser(line, { state, tools, replay }) {
+  const raw = line.message?.content;
+  const content = Array.isArray(raw) ? raw : [];
+  const results = content.filter((part) => part?.type === 'tool_result');
+  for (const part of results) {
+    const info = tools.get(part.tool_use_id);
+    state.added.push({
+      useId: part.tool_use_id,
+      tool: info?.tool ?? 'unknown',
+      file: info?.file || '',
+      chars: lengthOf(part.content),
+      pictures: picturesIn(part.content),
+      // A failed command never reaches the hook, so it is not replayed either.
+      shortChars: replay && info && !part.is_error ? shortLength(info, part.content) : undefined,
+    });
+    // The input was only needed for this one question.
+    if (info) info.input = undefined;
+  }
+  // Lines Claude Code writes itself are not something a person typed or pasted.
+  if (results.length || line.isMeta) return;
+  if (line.isCompactSummary) {
+    if (!state.front.answer) state.front.compacted = true;
+    return;
+  }
+  const pictures = picturesIn(content);
+  if (!state.front.answer && !state.front.prompt) state.front.prompt = { chars: lengthOf(raw), pictures };
+  // A forked copy of this line gets a new id but remembers the old one, so both are known as the same paste.
+  const id = line.forkedFrom?.messageUuid ?? line.uuid;
+  if (pictures.length) state.added.push({ useId: id && `picture:${id}`, tool: 'Pasted picture', file: '', chars: 0, pictures });
+}
+
+/** The sizes of the pictures among `content`. One whose size can't be read is left out. */
+function picturesIn(content) {
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((part) => part?.type === 'image' && part.source?.type === 'base64')
+    .map((part) => pictureSize(part.source.data))
+    .filter(Boolean);
+}
+
+// What a picture costs depends on the model that reads it, which shrinks it to its own limit first.
+const pictureCost = (pictures, model) => pictures.reduce((sum, size) => sum + pictureTokens(size, model), 0);
+
+/** How many characters the hook would have left of a result, or undefined when it would leave it alone. */
+function shortLength({ raw, input }, content) {
+  const text = typeof content === 'string'
+    ? content
+    : (Array.isArray(content) ? content : []).filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n');
+  if (!text) return undefined;
+  return shortenLogged({ tool: raw, input, text }) ?? undefined;
+}
+
+/** Turns what was waiting into what the answering model was sent, in estimated tokens. */
+function sized({ useId, tool, file, chars, pictures, shortChars }, model) {
+  const seen = pictureCost(pictures, model);
+  const item = { useId, tool, file, tokens: Math.round(chars / 4) + seen };
+  if (pictures.length) item.pictures = pictures;
+  if (shortChars !== undefined) item.short = Math.round(shortChars / 4) + seen;
+  return item;
 }
 
 // One answer is written as several lines that share an id and repeat the usage. Only the first
 // of them takes what was waiting: tool results written between the lines belong to the next request.
-function readAnswer(log, line, { at, side, waiting }) {
+function readAnswer(log, line, { at, side, state }) {
   const { message } = line;
   const usage = message?.usage;
   if (!usage || typeof message.model !== 'string' || message.model === '<synthetic>') return;
   const id = message.id || line.requestId || line.uuid;
   if (!id || !Number.isFinite(at)) return;
   const known = log.answers.get(id);
-  if (known) {
-    Object.assign(known, tokensOf(usage)); // the last line wins
-    return;
-  }
-  log.answers.set(id, {
+  if (known) return Object.assign(known, tokensOf(usage)); // the last line wins
+  const model = nameOf(message.model);
+  const answer = {
     id,
-    model: nameOf(message.model),
+    model,
     conversation: typeof line.sessionId === 'string' ? line.sessionId : '',
     at,
     ...tokensOf(usage),
     side,
-    compacted: waiting.compacted,
-    added: waiting.added,
+    compacted: state.compacted,
+    added: state.added.map((item) => sized(item, model)),
+  };
+  log.answers.set(id, answer);
+  state.added = [];
+  state.compacted = false;
+  return answer;
+}
+
+/** Adds up the characters of what the model wrote, by kind. The lines of one answer hold one block each. */
+function countWritten(written, id, line, content) {
+  if (!written.has(id)) written.set(id, { seen: new Set(), replies: 0, thinking: 0, calls: 0 });
+  const total = written.get(id);
+  content.forEach((part, index) => {
+    // A tool call has an id of its own. Other blocks are known by their line, in case a line is logged twice.
+    const key = part?.id ?? (line.uuid ? `${line.uuid}/${index}` : part);
+    if (total.seen.has(key)) return;
+    total.seen.add(key);
+    if (part?.type === 'text' && typeof part.text === 'string') total.replies += part.text.length;
+    if (part?.type === 'thinking' && typeof part.thinking === 'string') total.thinking += part.thinking.length;
+    if (part?.type === 'tool_use' && typeof part.name === 'string') total.calls += part.name.length + JSON.stringify(part.input ?? {}).length;
   });
-  waiting.added = [];
-  waiting.compacted = false;
+}
+
+/** The output by kind, in estimated tokens. Together they never exceed what the model reports it wrote. */
+function wroteBy({ replies = 0, thinking = 0, calls = 0 } = {}, output) {
+  const estimate = (replies + thinking + calls) / 4;
+  const scale = estimate > output ? output / estimate : 1;
+  const tokens = (chars) => Math.floor((chars / 4) * scale);
+  return { replies: tokens(replies), thinking: tokens(thinking), calls: tokens(calls) };
+}
+
+// Claude Code notes some of what it puts in front of a conversation in "attachment" lines. Their shape is not
+// documented, so anything missing or unfamiliar is passed over. `parts` collects characters per kind and name.
+function readFrontPart(parts, attachment) {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const length = (value) => (typeof value === 'string' ? value.length : 0);
+  // Changes are reported piece by piece and add up. A whole copy that is sent again replaces the old one.
+  const add = (kind, name, chars) => parts.set(`${kind}:${name}`, { ...parts.get(`${kind}:${name}`), kind, name, chars: (parts.get(`${kind}:${name}`)?.chars ?? 0) + chars });
+
+  switch (attachment?.type) {
+    case 'skill_listing':
+      add('skills', '', length(attachment.content));
+      // How many skills were named says how full the list is. The names themselves are not kept.
+      parts.get('skills:').count = (parts.get('skills:').count ?? 0) + list(attachment.names).length;
+      break;
+    case 'instructions':
+      for (const file of list(attachment.files)) {
+        // Only the file's own name is kept. Its folders say who the person is and what they work on.
+        const path = typeof file?.path === 'string' ? file.path : '';
+        const name = path.split(/[\\/]/).pop();
+        // Kept under the whole path, which never leaves this function, so two files with one name stay two parts.
+        parts.set(`rules:${path}`, { kind: 'rules', name: RULES_NAME.test(name) ? name : '', chars: length(file?.content) });
+      }
+      break;
+    case 'mcp_instructions_delta':
+      list(attachment.addedNames).forEach((name, i) => add('mcp', serverName(name), length(list(attachment.addedBlocks)[i])));
+      break;
+    case 'deferred_tools_delta':
+      list(attachment.addedNames).forEach((name, i) => {
+        const server = typeof name === 'string' && name.startsWith('mcp__') ? serverName(name.split('__')[1]) : '';
+        add('tools', server, length(list(attachment.addedLines)[i]));
+      });
+      break;
+    case 'agent_listing_delta':
+      for (const text of list(attachment.addedLines)) add('agents', '', length(text));
+      break;
+    case 'prompt_snapshot':
+      parts.set('system:', { kind: 'system', name: '', chars: list(attachment.systemPrompt).reduce((sum, text) => sum + length(text), 0) });
+      break;
+  }
+}
+
+/**
+ * What a conversation started with: everything sent with the first answer except what the person wrote.
+ * Null when the logs don't show the start, for example when the first thing in them is a shortened history.
+ */
+function startOf({ answer, prompt, parts, compacted }) {
+  if (!answer || compacted) return null;
+  const context = answer.input + answer.write5m + answer.write1h + answer.read;
+  if (!context) return null;
+  const asked = prompt ? Math.round(prompt.chars / 4) + pictureCost(prompt.pictures, answer.model) : 0;
+  const itemised = [...parts.values()].map(({ kind, name, chars, count }) => ({ kind, name, tokens: Math.round(chars / 4), ...(count && { count }) }));
+  return { tokens: Math.max(0, context - asked), parts: itemised.filter((part) => part.tokens > 0) };
+}
+
+/** The skills a tool call used: named outright, or by reading the file that describes one. */
+function skillsNamedBy({ name, input }) {
+  if (name === 'Skill') return typeof input?.skill === 'string' && SKILL_NAME.test(input.skill) ? [input.skill] : [];
+  const text = name === 'Read' ? input?.file_path : name === 'Bash' ? input?.command : '';
+  if (typeof text !== 'string') return [];
+  const found = [...text.matchAll(SKILL_FILE)].map((match) => match[1]).filter((skill) => SKILL_NAME.test(skill));
+  return [...new Set(found)];
+}
+
+/** Skill name -> times used between `since` and `until`. A copied call keeps its id, so it counts once. */
+function countSkills(logs, since, until) {
+  const calls = new Map(logs.flatMap((log) => [...log.skillUses]));
+  const times = new Map();
+  for (const { names, at } of calls.values()) {
+    if (!(at >= since && at <= until)) continue;
+    for (const name of names) times.set(name, (times.get(name) ?? 0) + 1);
+  }
+  return times;
 }
 
 function tokensOf(usage) {
@@ -380,12 +596,13 @@ function countOnce(logs) {
       if (answers.has(answer.id)) { copied = answer; continue; }
       answers.add(answer.id);
       const fresh = [];
-      for (const { useId, tool, tokens, file } of added) {
+      for (const { useId, file, ...item } of added) {
         if (useId && results.has(useId)) continue;
         results.add(useId);
-        fresh.push(file ? { tool, tokens, file } : { tool, tokens });
+        fresh.push(file ? { ...item, file } : item);
       }
-      const row = { session, project: log.project, ...answer, added: fresh };
+      // Every row of one conversation shares the same start, taken from the file's own first answer.
+      const row = { session, project: log.project, ...answer, start: log.starts.get(answer.side), added: fresh };
       // A subagent has its own file, but belongs to the conversation that started it.
       row.conversation = answer.side && answer.conversation ? answer.conversation : name;
       if (copied) row.previous = copied;
