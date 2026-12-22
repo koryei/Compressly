@@ -7,7 +7,6 @@ import { costOfRequest, plainModel, priceOf, ratesOf } from './prices.js';
 const REWRITE_EXTRA = 20_000; // saving this much more than the conversation grew means old content was saved again
 const LONG_CONTEXT = 150_000;
 const LONG_RESULT = 5_000;
-const CHEAPER_MODEL = 'claude-sonnet-5-6';
 const DAYS_TO_COMPARE = 3;
 const UNPRICED_TO_COMPARE = 0.05; // with more than this share of requests unpriced, a comparison would mislead
 
@@ -47,12 +46,6 @@ const WASTE = {
     title: 'Very long command results and files',
     why: 'A result over 5,000 tokens stays in the conversation and is read again on each later request. This is a rough upper limit, based on an estimate of its size.',
     fix: 'Ask for the end of a long output instead of all of it, or only the part of a file you need.',
-  },
-  model: {
-    kind: 'ceiling',
-    title: 'A lower priced model for some of the work',
-    why: 'The same Opus and Fable tokens, priced as Sonnet 5.6. This is a rough upper limit: a cheaper model may need more tries, or not finish.',
-    fix: 'Test it on your own past work with compressly shrink --trial, then pick the model before you start.',
   },
 };
 
@@ -115,10 +108,6 @@ function followSession(requests, since, report) {
       const resultDollars = (savedNow + readAgain) / 1e6;
       spend('output', resultDollars, uncounted);
       if (resultDollars > 0) uncounted = 0;
-
-      if (/^claude-(opus|fable)-/.test(request.model)) {
-        spend('model', Math.max(0, cost.total - costOfRequest({ ...request, model: CHEAPER_MODEL }).total));
-      }
     }
     heldResults += newResults;
     if (written(request)) minutesKept = request.write1h > 0 ? 60 : 5;

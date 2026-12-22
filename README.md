@@ -70,7 +70,7 @@ Shrink also looks at what you spend on AI coding. It looks for waste in [Claude 
 ```
 compressly shrink --bill         what it cost and what was wasted
 compressly shrink --guard on     warn before a costly return
-compressly shrink --trial        test cheaper models on your own past work
+compressly shrink --trial        compare models on your own past work
 ```
 
 **The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools and folders, never the text of your conversations, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
@@ -86,9 +86,8 @@ Two real examples, from two computers of the same person. **They are not an aver
 | Calls Claude Code logs only as a total | 6% | 9% |
 | Spent redoing work (measured) | $52.43 (9%) | $7.09 (5%) |
 | Upper limit: very long conversations | $84.43 (14%) | about 10% |
-| Upper limit: Opus work at Sonnet prices | $65.84 (11%) | $62.23 (41%) |
 
-The laptop already did most of its work on Sonnet, so a cheaper model matters less there. Its biggest measured waste was $38.28, from conversations that expired during a pause, 49 times.
+The laptop's biggest measured waste was $38.28, from conversations that expired during a pause, 49 times.
 
 We checked the home server's total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there. The laptop's total leaves out $6.65 that Claude Code had guessed for a model with no list price.
 
