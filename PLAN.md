@@ -20,6 +20,13 @@
 - **Dollars are API list prices**, and every screen says so. On a plan it is not what the person paid. An unknown model, or fast mode, is counted as "not priced", never guessed.
 - **Measured and ceiling are different things.** `measured` is money that went to redoing work. `ceiling` is the most a habit could save. Ceilings overlap, so they are never added to each other or to measured waste, and never called savings.
 - **Before and after is described, not credited.** We say the share changed, never "Compressly saved you $X", because the work differs from week to week. Each period needs 3 active days.
+- **The bill never tells people to change model** (owner, Dec 21 2026). Compressly is there to shrink what is sent: the conversation, the cache and the project. The trial stays as a command, but the bill and the website no longer point to it.
+- **Four ideas for cutting input were measured on the home server's logs (Dec 21 2026) and not built.** Each result was counted once, because Claude Code often logs the same result twice; forgetting that made the first idea look 25 times better than it is.
+  - Leaving out lines Claude was already shown: 0.7% of what tool output cost. Hiding passing tests and stripping colour codes: under 0.5% together.
+  - A 5-minute cache in place of 1 hour: saving would have cost $81, not $64.
+  - Compacting earlier: it now happens near 350,000 tokens, and a simulation puts the cheapest point near 300,000, about 2% apart. At 150,000 it would cost about half as much again.
+  - Cutting long code listings to 8,000 characters: at most about $7 of $156, before the cost of Claude asking again for what was cut.
+  - What fills the conversations: code read through the shell 38%, commands and edits Claude writes 20%, MCP results 17%, web pages 11%.
 - **Trial agents get no shell.** They get file tools only, confined to a throwaway copy. Compressly runs the check itself. The limits live in `src/guard.js`.
 - **Trial tasks give the tests to the model.** Hidden tests punish a model for wording a commit message left out, as `eb087582` showed in Part 1. The model sees the commit's tests, and they are put back before grading.
 - **Trial results are small samples.** Always show solved out of tried, never a bare "best model".
@@ -74,7 +81,6 @@ Follow each session in time order. `context = input + write5m + write1h + read`.
 | `compaction` | ceiling | Cache writes in the first request after a compaction |
 | `long` | ceiling | Tokens read past the first 150,000, at the read price |
 | `output` | ceiling | Tool results over 5,000 tokens: written once, then read by each later request until a compaction. An estimate |
-| `model` | ceiling | Opus and Fable requests repriced at Sonnet 5.6. Points to `--trial` |
 
 ## Trial rules
 1. Candidates: the newest non-merge commits (look at 60) that change both test and non-test files, at most 10 files and 300 changed lines, and no `PROTECTED` file.

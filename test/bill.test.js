@@ -67,8 +67,8 @@ test('requests without a price are pointed out', async () => {
 });
 
 test('the bill in words claims no savings and never adds the upper limits together', async () => {
-  // A long Opus conversation has two upper limits: a cheaper model, and less re-reading.
-  const config = await logs([{ model: 'claude-opus-5-6', input: 1000, read: 1_000_000, output: 100_000 }]);
+  // A long conversation holding a long result has two upper limits: one for each.
+  const config = await logs([{ model: 'claude-opus-5-6', input: 100_000, write: 1000, read: 1_000_000, output: 100_000 }], { said: 'x'.repeat(48_000) });
   const { out } = await cli(['shrink', '--bill'], config);
   const { waste } = JSON.parse((await cli(['shrink', '--bill', '--json'], config)).out);
   const limits = waste.filter((entry) => entry.kind === 'ceiling');

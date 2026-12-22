@@ -123,7 +123,7 @@ test('a conversation that fell below 60% of its size is not a rewrite', () => {
 
 test('saving after a compaction counts as a ceiling, not as a rewrite', () => {
   const report = analyse([first(), again({ compacted: true, at: minutes(120) })]);
-  assert.deepEqual(report.waste.map((waste) => waste.id), ['model', 'compaction']); // both ceilings, nothing measured
+  assert.deepEqual(report.waste.map((waste) => waste.id), ['compaction']); // a ceiling, nothing measured
   near(entry(report, 'compaction').dollars, 0.816); // all 102,000 saved x $8
   assert.equal(report.redone, 0);
 });
@@ -152,15 +152,6 @@ test('an oversized result estimate never costs more than what the request really
   ]);
   near(entry(report, 'output').dollars, 0.082); // 10,000 x $8 + 10,000 x $0.20
   assert.ok(entry(report, 'output').share <= 1);
-});
-
-test('the model ceiling reprices Opus and Fable tokens at Sonnet 5.6, and nothing else', () => {
-  const tokens = { input: 100_000, write1h: 100_000, read: 1_000_000, output: 50_000 };
-  near(entry(analyse([request(tokens)]), 'model').dollars, 1.2); // $2.40 on Opus 5.6, $1.20 on Sonnet 5.6
-  near(entry(analyse([request({ ...tokens, geo: 'us' })]), 'model').dollars, 1.32);
-  for (const model of ['claude-sonnet-5', 'claude-haiku-4-5']) {
-    assert.equal(entry(analyse([request({ ...tokens, model })]), 'model'), undefined, model);
-  }
 });
 
 test('an unpriced request is part of the history but adds no money', () => {
@@ -223,7 +214,7 @@ test('findings are dearest first, only measured ones make up "redone", and the w
     again({ at: minutes(63), model: 'claude-opus-5', read: 200_000, write1h: 150_000 }),
     again({ at: minutes(64), model: 'claude-opus-5', compacted: true }),
   ]);
-  assert.deepEqual(report.waste.map((waste) => waste.id).sort(), ['cold', 'compaction', 'long', 'lost', 'model', 'output', 'switch']);
+  assert.deepEqual(report.waste.map((waste) => waste.id).sort(), ['cold', 'compaction', 'long', 'lost', 'output', 'switch']);
   const amounts = report.waste.map((waste) => waste.dollars);
   assert.deepEqual(amounts, [...amounts].sort((a, b) => b - a));
   near(report.redone, report.waste.filter((waste) => ['cold', 'switch', 'lost'].includes(waste.id)).reduce((sum, waste) => sum + waste.dollars, 0));
