@@ -2,11 +2,26 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { startServer } from '../src/server.js';
-import { runCli, isJob, HELP } from '../src/cli.js';
 
-const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const args = process.argv.slice(2);
+
+// Claude Code runs this on every prompt, so it is handled before the rest of Compressly is loaded.
+// It must never get in the way: whatever goes wrong, it says nothing and exits 0.
+if (args[0] === 'hook') {
+  process.on('uncaughtException', () => process.exit(0));
+  try {
+    const { runHook } = await import('../src/sentry.js');
+    await runHook({ input: process.stdin, output: process.stdout, env: process.env });
+    await new Promise((resolve) => process.stdout.write('', resolve));
+  } catch {
+    // Dropped on purpose: an error here would interrupt the person's prompt.
+  }
+  process.exit(0);
+}
+
+const { startServer } = await import('../src/server.js');
+const { runCli, isJob, HELP } = await import('../src/cli.js');
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 if (args.includes('--version')) { console.log(version); process.exit(); }
 if (args[0] === 'mcp') {
   const { serveMcp } = await import('../src/mcp.js');
