@@ -1,0 +1,347 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { applyDiet, makeDiet, undoDiet } from '../src/diet.js';
+import { priceOf } from '../src/prices.js';
+
+const temp = () => mkdtemp(join(tmpdir(), 'compressly-diet-'));
+// Nothing here may reach the real home folder, even if the code under test has a bug.
+process.env.HOME = await temp();
+process.env.COMPRESSLY_HOME = await temp();
+
+const NOW = Date.parse('2026-12-22T12:00:00Z');
+const MODEL = 'claude-opus-5-6';
+
+/** A moment on a day of December 2026, so a test's three days are its own. */
+const at = (day, seconds = 0) => new Date(Date.UTC(2026, 11, day, 12, 0, seconds)).toISOString();
+
+/** A SKILL.md with the fields a test cares about. */
+const skillFile = ({ name, description = '', when, quiet = false } = {}) => [
+  '---',
+  ...(name ? [`name: ${name}`] : []),
+  ...(description ? [`description: ${description}`] : []),
+  ...(when ? [`when_to_use: ${when}`] : []),
+  ...(quiet ? ['disable-model-invocation: true'] : []),
+  '---',
+  '',
+  'Body that nothing here reads.',
+  '',
+].join('\n');
+
+/** One logged answer. `context` is everything that went to the model, which is the start plus the talk. */
+const answer = (id, when, { context = 20_000, parts = [], plain = false } = {}) => ({
+  type: 'assistant',
+  timestamp: when,
+  cwd: '/home/someone/work/shop',
+  message: {
+    id,
+    model: MODEL,
+    content: parts,
+    // Plain input instead of a saved copy, so a test can work out the dollars by hand.
+    usage: plain
+      ? { input_tokens: context, cache_read_input_tokens: 0, output_tokens: 5 }
+      : { input_tokens: 0, cache_read_input_tokens: context, output_tokens: 5 },
+  },
+});
+
+const attaching = (when, attachment) => ({ type: 'attachment', timestamp: when, attachment });
+/** A skill list as Claude Code logs it: the text that was sent, and how many names were in it. */
+const listingPart = (when, content, count = 0) => attaching(when, {
+  type: 'skill_listing',
+  content,
+  // Only the number of names is used; the names themselves are never read by anything here.
+  ...(count ? { names: Array.from({ length: count }, (_, i) => `named-${i}`) } : {}),
+});
+const rulesPart = (when, files) => attaching(when, { type: 'instructions', files });
+const mcpPart = (when, names, blocks) => attaching(when, { type: 'mcp_instructions_delta', addedNames: names, addedBlocks: blocks });
+const toolsPart = (when, names, lines) => attaching(when, { type: 'deferred_tools_delta', addedNames: names, addedLines: lines });
+
+const using = (id, when, skill) => answer(id, when, { parts: [{ type: 'tool_use', id: `use-${id}`, name: 'Skill', input: { skill } }] });
+const result = (when, id, text) => ({
+  type: 'user',
+  timestamp: when,
+  message: { content: [{ type: 'tool_result', tool_use_id: `use-${id}`, content: text }] },
+});
+
+/**
+ * A temporary Claude Code setup: its skills, its settings file and the logs of a few days.
+ * Every folder is temporary; only `env` says where they are.
+ */
+async function machine(t, { skills = {}, settings = null, logs = {}, inFolder = 'config' } = {}) {
+  const parent = await temp();
+  const config = join(parent, inFolder);
+  await mkdir(join(config, 'skills'), { recursive: true });
+  for (const [folder, text] of Object.entries(skills)) {
+    await mkdir(join(config, 'skills', folder), { recursive: true });
+    if (text !== null) await writeFile(join(config, 'skills', folder, 'SKILL.md'), text);
+  }
+  const settingsFile = join(config, 'settings.json');
+  if (settings !== null) await writeFile(settingsFile, settings);
+  for (const [name, lines] of Object.entries(logs)) {
+    await mkdir(join(config, 'projects', name.split('/')[0]), { recursive: true });
+    await writeFile(join(config, 'projects', name), `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+  }
+  const env = { CLAUDE_CONFIG_DIR: config, HOME: await temp(), COMPRESSLY_HOME: await temp() };
+  return { config, env, settingsFile, read: () => readFile(settingsFile, 'utf8'), overrides: async () => JSON.parse(await readFile(settingsFile, 'utf8')).skillOverrides };
+}
+
+/** The list Claude Code would send, as it writes it: one line per skill, name then description. */
+const listingOf = (rows) => rows.map(([name, description]) => `- ${name}: ${description}`).join('\n');
+
+const namesIn = (listing) => listing.split('\n').filter((line) => line.startsWith('- ')).length;
+
+/**
+ * One conversation a day, so a period of three days can be built. `named` says how many names were in
+ * the list that was sent; it is the number of lines unless a test needs it to differ.
+ */
+const dayLog = (day, { listing, named, rules, mcp, tools, context = 20_000, plain = false, skills: used = [] } = {}) => {
+  const when = at(day);
+  const lines = [];
+  if (listing) lines.push(listingPart(when, listing, named ?? namesIn(listing)));
+  if (rules) lines.push(rulesPart(when, rules));
+  if (mcp) lines.push(mcpPart(when, mcp.names, mcp.blocks));
+  if (tools) lines.push(toolsPart(when, tools.names, tools.lines));
+  lines.push(answer(`a${day}`, when, { context, plain }));
+  used.forEach((name, i) => lines.push(using(`u${day}-${i}`, when, name)));
+  return lines;
+};
+
+/** Three days of logs, which is what hiding a skill needs. */
+const threeDays = (options) => ({ 'shop/one.jsonl': dayLog(2, options), 'shop/two.jsonl': dayLog(3, options), 'shop/three.jsonl': dayLog(4, options) });
+
+// Two descriptions written to a length a person can check by hand: 400 characters of listing each.
+const ALPHA = 'a'.repeat(390); // "- alpha: " and a line break make 400
+const BETA = 'b'.repeat(392); // "- beta: " narrower by one, so one character more
+const SAID = { alpha: ['alpha', ALPHA], beta: ['beta', BETA], gamma: ['gamma', 'g'.repeat(390)] };
+
+const plainSkills = () => ({
+  alpha: skillFile({ description: ALPHA }),
+  beta: skillFile({ description: BETA }),
+  gamma: skillFile({ description: 'g'.repeat(390) }),
+});
+
+test('the plan hides only skills the logs never show in use, and leaves the person their own choices', async (t) => {
+  const { env, read } = await machine(t, {
+    skills: { ...plainSkills(), delta: skillFile({ description: 'd', quiet: true }), epsilon: skillFile({ description: 'e' }), zeta: skillFile({ description: 'z' }) },
+    settings: `${JSON.stringify({ skillOverrides: { epsilon: 'name-only' } }, null, 2)}\n`,
+    logs: threeDays({ listing: listingOf(Object.values(SAID)), skills: ['gamma'] }),
+  });
+  const before = await read();
+  const plan = await makeDiet({ now: NOW, env, keep: 'zeta' });
+
+  assert.equal(plan.kind, 'diet');
+  assert.equal(plan.mode, 'plan');
+  assert.equal(plan.activeDays, 3);
+  assert.equal(plan.skills.installed, 6);
+  assert.equal(plan.skills.listed, 5, 'the skill that keeps itself out of the list is not listed either');
+  assert.deepEqual(plan.skills.used, [{ name: 'gamma', times: 3 }], 'once on each of the three days');
+  // Biggest description first; alpha and beta are the same size, so their names break the tie.
+  assert.deepEqual(plan.skills.unused, [{ name: 'alpha', tokens: 100 }, { name: 'beta', tokens: 100 }]);
+  assert.equal(await read(), before, 'showing the diet changes nothing');
+});
+
+// Ten skills whose entries are 400 characters each, so 100 tokens each and 1,000 on disk.
+const TEN = Array.from({ length: 10 }, (_, i) => `skill-${String.fromCharCode(97 + i, 97 + i)}`);
+const tenSkills = () => Object.fromEntries(TEN.map((name) => [name, skillFile({ description: 'd'.repeat(387) })]));
+// What Claude Code sent: the same ten names, cut to 160 characters a line, which is 400 tokens in all.
+const CUT = TEN.map((name) => `- ${name}: ${'x'.repeat(147)}`).join('\n');
+const KEEP_TWO = TEN.slice(0, 2).join(',');
+
+test('the saving is what the list shrinks by, and nothing while what stays still fills it', async (t) => {
+  const { env } = await machine(t, { skills: tenSkills(), settings: '{}\n', logs: threeDays({ listing: CUT, plain: true }) });
+
+  // Hiding two of ten leaves eight entries of 100 tokens, which is more than the 400-token list can hold,
+  // so the descriptions that were dropped simply come back: nothing is freed.
+  const few = await makeDiet({ now: NOW, env, keep: TEN.slice(2).join(',') });
+  assert.equal(few.skills.listed, 10);
+  assert.equal(few.skills.unused.length, 2);
+  assert.equal(few.skills.tokens, 400);
+  assert.equal(few.skills.saves.tokens, 0, 'what stays still fills the cap');
+  assert.equal(few.skills.saves.dollars, 0);
+
+  // Hiding eight of ten leaves two entries of 100 tokens inside a list that holds 400: 200 come off.
+  const almost = await makeDiet({ now: NOW, env, keep: KEEP_TWO });
+  assert.equal(almost.skills.saves.tokens, 200);
+  assert.ok(almost.skills.saves.tokens <= almost.skills.tokens, 'a saving is never more than the whole list');
+  // Three requests, each sending the whole start as plain input at $4 a million: 200 tokens, three times.
+  assert.equal(almost.skills.saves.dollars.toFixed(9), (3 * 200 * 4 / 1e6).toFixed(9));
+
+  // The list named one skill that isn't on this computer, so that entry stays and keeps its room: 200 - 100.
+  const wider = await machine(t, { skills: tenSkills(), logs: threeDays({ listing: CUT, named: 11, plain: true }) });
+  const withUnseen = await makeDiet({ now: NOW, env: wider.env, keep: KEEP_TWO });
+  assert.equal(withUnseen.skills.saves.tokens, 100, 'a skill we cannot see holds one entry of room');
+
+  // A log from before Claude Code recorded how many names it sent: say so rather than guess.
+  const older = await machine(t, { skills: tenSkills(), logs: threeDays({ listing: CUT, named: 0, plain: true }) });
+  const unsure = await makeDiet({ now: NOW, env: older.env, keep: KEEP_TWO });
+  assert.equal(unsure.skills.saves.tokens, 0);
+  assert.equal(unsure.skills.saves.unknown, true);
+  assert.equal(unsure.skills.saves.dollars, 0);
+});
+
+test('hide then undo gives the settings file back byte for byte, keeping the person own entries', async (t) => {
+  const listed = listingOf(Object.values(SAID));
+  // Odd on purpose: tabs, a trailing space, no last line break, and an override of the person's own.
+  const settings = `{\n\t"model": "claude-opus-4-8", \n\t"skillOverrides": {\n\t\t"gamma": "on"\n\t},\n\t"env": {"A": "1"}\n}`;
+  const { env, read, overrides } = await machine(t, { skills: plainSkills(), settings, logs: threeDays({ listing: listed, skills: ['gamma'] }) });
+  const applied = await applyDiet({ now: NOW, env });
+  assert.equal(applied.mode, 'apply');
+  assert.equal(applied.changed, true);
+  assert.deepEqual(applied.hidden.sort(), ['alpha', 'beta']);
+  assert.equal(applied.applied, 2);
+  assert.deepEqual(await overrides(), { gamma: 'on', alpha: 'user-invocable-only', beta: 'user-invocable-only' });
+
+  const undone = await undoDiet({ env });
+  assert.equal(undone.changed, true);
+  assert.deepEqual(undone.hidden, ['alpha', 'beta']);
+  assert.equal(undone.applied, 0);
+  assert.equal(await read(), settings, 'their file comes back exactly as it was');
+
+  const again = await undoDiet({ env });
+  assert.equal(again.changed, false, 'nothing left to undo');
+  assert.deepEqual(again.hidden, []);
+  assert.equal(await read(), settings);
+});
+
+test('undo leaves a value the person changed after we set it', async (t) => {
+  const { env, settingsFile, overrides } = await machine(t, { skills: plainSkills(), settings: '{}\n', logs: threeDays({ listing: listingOf(Object.values(SAID)), skills: ['gamma'] }) });
+  await applyDiet({ now: NOW, env });
+  // The person opens /skills and sets one of them to "off" themselves.
+  await writeFile(settingsFile, `${JSON.stringify({ skillOverrides: { ...(await overrides()), alpha: 'off' } }, null, 2)}\n`);
+
+  const undone = await undoDiet({ env });
+  assert.deepEqual(undone.hidden, ['beta'], 'only the one still set to our value is taken back');
+  assert.deepEqual(await overrides(), { alpha: 'off' }, 'their own choice stays');
+});
+
+test('hiding is refused, and nothing is written, when the logs are too short to judge by', async (t) => {
+  const two = { 'shop/one.jsonl': dayLog(2, { listing: listingOf(Object.values(SAID)), skills: ['gamma'] }), 'shop/two.jsonl': dayLog(3, { listing: listingOf(Object.values(SAID)), skills: ['gamma'] }) };
+  const { env, read } = await machine(t, { skills: plainSkills(), settings: '{\n  "model": "x"\n}\n', logs: two });
+  const before = await read();
+  await assert.rejects(() => applyDiet({ now: NOW, env }), /only 2 active days.*needs 3.*Nothing was changed/s);
+  assert.equal(await read(), before, 'the settings file is untouched');
+
+  const none = await machine(t, { skills: plainSkills(), settings: '{\n  "model": "x"\n}\n' });
+  await assert.rejects(() => applyDiet({ now: NOW, env: none.env }), /no Claude Code sessions.*Nothing was changed/s);
+  assert.equal(await none.read(), '{\n  "model": "x"\n}\n', 'and so is this one');
+});
+
+test('a skillOverrides that is not a list of skills is refused rather than overwritten', async (t) => {
+  const odd = '{\n  "skillOverrides": "name-only"\n}\n';
+  const { env, read } = await machine(t, { skills: plainSkills(), settings: odd, logs: threeDays({ listing: listingOf(Object.values(SAID)), skills: ['gamma'] }) });
+  await assert.rejects(() => applyDiet({ now: NOW, env }), /"skillOverrides" part of .*isn't a list of skills, so nothing was changed/s);
+  assert.equal(await read(), odd);
+});
+
+test('without logs the diet still works from disk, and says so', async (t) => {
+  const { env, config } = await machine(t, { skills: plainSkills() });
+  await writeFile(join(config, 'CLAUDE.md'), '# House rules\n'.padEnd(400, 'x'));
+  const plan = await makeDiet({ now: NOW, env });
+  assert.equal(plan.activeDays, 0);
+  assert.equal(plan.start, null);
+  assert.equal(plan.skills.tokens, 300, 'the estimate comes from the files themselves');
+  assert.equal(plan.skills.saves.tokens, 300, 'with nothing used, every entry may go');
+  assert.equal(plan.skills.saves.dollars, null, 'no requests, so no dollars');
+  assert.deepEqual(plan.rules, [{ name: 'CLAUDE.md', scope: '', tokens: 100 }]);
+  assert.deepEqual(plan.servers, []);
+  assert.deepEqual(plan.skills.unused.map((row) => row.name), ['alpha', 'beta', 'gamma']);
+});
+
+test('the same MCP server is counted once, however the logs spell it, and shown the friendly way', async (t) => {
+  const { env } = await machine(t, {
+    skills: { alpha: skillFile({ description: ALPHA }) },
+    logs: {
+      'shop/one.jsonl': [
+        mcpPart(at(2), ['claude.ai Docs'], ['i'.repeat(200)]),
+        toolsPart(at(2), ['mcp__claude_ai_Docs__search'], ['x'.repeat(400)]),
+        answer('a', at(2), { parts: [{ type: 'tool_use', id: 'use-1', name: 'mcp__claude_ai_Docs__search', input: {} }] }),
+        result(at(2), '1', 'found it '.repeat(2)),
+        answer('b', at(2), { parts: [{ type: 'tool_use', id: 'use-2', name: 'mcp__claude_ai_Docs__search', input: {} }] }),
+        result(at(2), '2', 'found it '.repeat(2)),
+        answer('c', at(2)),
+      ],
+    },
+  });
+  const plan = await makeDiet({ now: NOW, env });
+  // The instructions' spelling is the friendly one; the tools' and the calls' spellings are the same server.
+  assert.deepEqual(plan.servers, [{ name: 'claude.ai Docs', tokens: 150, calls: 2 }]);
+});
+
+test('a broken skill file stops neither the others nor the result', async (t) => {
+  const { env } = await machine(t, {
+    skills: {
+      broken: '---\nname: [not closed\ndescription: still going\n---\nbody\n',
+      unclosed: '---\ndescription: opens and never closes\n',
+      nobody: '# A skill written without frontmatter\n',
+      folded: '---\ndescription: >\n  First line\n  and its second\nwhen_to_use: when folding\n---\nbody\n',
+      // The skill answers to a shorter name, which the listing shows in brackets: 2 + 5 + (2 + 3) + 2 + 100 + 1
+      named: `---\nname: "zz"\ndescription: ${'d'.repeat(100)}\n---\nbody\n`,
+      nothing: null, // a folder with no SKILL.md at all
+    },
+  });
+  const plan = await makeDiet({ now: NOW, env });
+  assert.equal(plan.skills.installed, 5, 'the folder without a SKILL.md is not a skill');
+  // 29 for "zz" in brackets beside a 100-character description, 12 for the folded description and its
+  // when_to_use put together, 6 for the broken one's name and its readable description, 3 for the two
+  // files whose frontmatter gave nothing at all.
+  assert.deepEqual(plan.skills.unused.map((row) => row.tokens).sort((a, b) => b - a), [29, 12, 6, 3, 3]);
+  assert.deepEqual(plan.skills.unused.find((row) => row.name === 'named'), { name: 'named', tokens: 29 });
+  assert.deepEqual(plan.skills.unused.find((row) => row.name === 'folded'), { name: 'folded', tokens: 12 });
+});
+
+test('planted words in a description, a rules file or a folder never reach the result', async (t) => {
+  const SECRET = 'PLANTED-PRIVATE-WORDS';
+  const listings = listingOf([['alpha', 'a…'], ['beta', 'b…']]);
+  // The rules are read from the newest conversation, so every day carries them.
+  const rules = [
+    { path: `/home/${SECRET}/CLAUDE.md`, type: 'User', content: `${SECRET} `.repeat(50) },
+    { path: '/home/someone/work/shop/AGENTS.md', type: 'Project', content: 'short' },
+  ];
+  const { env } = await machine(t, {
+    inFolder: SECRET,
+    skills: { alpha: skillFile({ description: `${SECRET} ${'a'.repeat(380)}` }), beta: skillFile({ description: BETA }) },
+    settings: `${JSON.stringify({ skillOverrides: { gamma: 'name-only' } })}\n`,
+    logs: {
+      'shop/one.jsonl': [listingPart(at(2), listings), rulesPart(at(2), rules), answer('a', at(2))],
+      'shop/two.jsonl': [listingPart(at(3), listings), rulesPart(at(3), rules), answer('b', at(3))],
+      'shop/three.jsonl': [listingPart(at(4), listings), rulesPart(at(4), rules), answer('c', at(4))],
+    },
+  });
+  const plan = await makeDiet({ now: NOW, env });
+  const shown = JSON.stringify(plan);
+  assert.ok(!shown.includes(SECRET), 'no planted words, and no folder, reach the result');
+  assert.ok(!shown.includes('skills/'), 'and no skill folder path either');
+  assert.deepEqual(plan.rules.map((row) => row.name), ['CLAUDE.md', 'AGENTS.md']);
+  assert.ok(plan.skills.unused.length > 0);
+});
+
+test('a second hiding adds what looks unused now and keeps the first note', async (t) => {
+  const listed = listingOf(Object.values(SAID));
+  const { env, overrides, config, settingsFile } = await machine(t, { skills: plainSkills(), settings: '{}', logs: threeDays({ listing: listed, skills: ['gamma'] }) });
+  await applyDiet({ now: NOW, env });
+  assert.deepEqual(Object.keys(await overrides()).sort(), ['alpha', 'beta']);
+
+  await mkdir(join(config, 'skills', 'delta'), { recursive: true });
+  await writeFile(join(config, 'skills', 'delta', 'SKILL.md'), skillFile({ description: 'd'.repeat(390) }));
+  const second = await applyDiet({ now: NOW, env });
+  assert.deepEqual(second.hidden.sort(), ['alpha', 'beta', 'delta']);
+  assert.equal(second.applied, 3);
+
+  const undone = await undoDiet({ env });
+  assert.deepEqual(undone.hidden.sort(), ['alpha', 'beta', 'delta'], 'undo remembers every name it added');
+  const left = JSON.parse(await readFile(settingsFile, 'utf8'));
+  assert.deepEqual(left, {}, 'the setting we created is gone, and nothing else was ever in the file');
+});
+
+test('a skill used only in one earlier day of the period still counts as used', async (t) => {
+  const listed = listingOf(Object.values(SAID));
+  const { env } = await machine(t, {
+    skills: plainSkills(),
+    logs: { 'shop/one.jsonl': dayLog(2, { listing: listed, skills: ['alpha'] }), 'shop/two.jsonl': dayLog(3, { listing: listed }), 'shop/three.jsonl': dayLog(4, { listing: listed }) },
+  });
+  const plan = await makeDiet({ now: NOW, env });
+  assert.deepEqual(plan.skills.used, [{ name: 'alpha', times: 1 }]);
+  assert.deepEqual(plan.skills.unused.map((row) => row.name), ['beta', 'gamma']);
+});

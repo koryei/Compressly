@@ -5,13 +5,16 @@ import { resolve } from 'node:path';
 
 const args = process.argv.slice(2);
 
-// Claude Code runs this on every prompt, so it is handled before the rest of Compressly is loaded.
-// It must never get in the way: whatever goes wrong, it says nothing and exits 0.
+// Claude Code runs these on every prompt (`hook`) and after many tool calls (`hook compress`), so they
+// are handled before the rest of Compressly is loaded, and each loads only its own file.
+// They must never get in the way: whatever goes wrong, they say nothing and exit 0.
 if (args[0] === 'hook') {
   process.on('uncaughtException', () => process.exit(0));
   try {
-    const { runHook } = await import('../src/sentry.js');
-    await runHook({ input: process.stdin, output: process.stdout, env: process.env });
+    const run = args[1] === 'compress'
+      ? (await import('../src/compress.js')).runCompressHook
+      : (await import('../src/sentry.js')).runHook;
+    await run({ input: process.stdin, output: process.stdout, env: process.env });
     await new Promise((resolve) => process.stdout.write('', resolve));
   } catch {
     // Dropped on purpose: an error here would interrupt the person's prompt.

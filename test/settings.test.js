@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { setCompress } from '../src/compress.js';
+import { setGuard } from '../src/sentry.js';
+import { changeSettings, readSettings } from '../src/settings.js';
+
+const made = [];
+const temp = async () => made[made.push(await mkdtemp(join(tmpdir(), 'compressly-settings-'))) - 1];
+test.after(() => Promise.all(made.map((folder) => rm(folder, { recursive: true, force: true }))));
+// Nothing here may reach the real home folder, even if the code under test has a bug.
+process.env.HOME = await temp();
+process.env.COMPRESSLY_HOME = await temp();
+
+/** A stand-in for the diet: it hides two skills and remembers which ones it hid. */
+const diet = (mode, env) => changeSettings({
+  env,
+  owner: 'diet',
+  change(settings, note) {
+    if (mode === 'on') {
+      settings.skillOverrides = { ...settings.skillOverrides, alpha: 'name-only', beta: 'name-only' };
+      note.hidden = ['alpha', 'beta'];
+    } else {
+      for (const name of note.hidden ?? []) delete settings.skillOverrides?.[name];
+      delete note.hidden;
+    }
+  },
+});
+const FEATURES = { guard: (mode, env) => setGuard(mode, { env }), compress: (mode, env) => setCompress(mode, { env }), diet };
+const ORDERS = ['guard compress diet', 'guard diet compress', 'compress guard diet', 'compress diet guard', 'diet guard compress', 'diet compress guard'].map((order) => order.split(' '));
+
+/** A pretend Claude Code settings folder, optionally with the file behind a link. */
+async function claude(text, { linked = false } = {}) {
+  const folder = join(await temp(), 'claude');
+  await mkdir(folder, { recursive: true });
+  const file = join(folder, 'settings.json');
+  const real = linked ? join(await temp(), 'dotfiles.json') : file;
+  if (text !== undefined) await writeFile(real, text);
+  if (linked) await symlink(real, file);
+  const read = () => readFile(file, 'utf8').catch(() => undefined);
+  return { file, real, env: { CLAUDE_CONFIG_DIR: folder }, read, json: async () => JSON.parse((await read()).replace(/^\uFEFF/, '')) };
+}
+
+const ODD = {
+  'tabs and inline arrays': '{\n\t"permissions": {"allow": ["Read", "Edit"], "deny": []},\n\t"hooks": {"PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "~/mine.sh"}]}]}\n}\n',
+  'no final new line': '{ "model": "opus", "env": {} }',
+  'windows lines and a mark at the start': '\uFEFF{\r\n    "hooks": {"SessionStart": []},\r\n    "skillOverrides": {"mine": "off"}\r\n}\r\n',
+  'behind a link': '{"theme":"dark",  "n": 12345678901234567890}',
+  'empty object': '{}\n',
+  'no file': undefined,
+};
+
+test('three features switched on and off in any order give back the exact file', async () => {
+  for (const [name, original] of Object.entries(ODD)) {
+    const linked = name === 'behind a link';
+    for (const onOrder of ORDERS) {
+      for (const offOrder of ORDERS) {
+        const place = await claude(original, { linked });
+        for (const feature of onOrder) await FEATURES[feature]('on', place.env);
+        const all = await place.json();
+        assert.ok(all.skillOverrides.alpha && all.env.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS && all.hooks.PostToolUse, name);
+        for (const feature of offOrder) await FEATURES[feature]('off', place.env);
+        assert.equal(await place.read(), original, `${name}: on ${onOrder}, off ${offOrder}`);
+        if (linked) assert.ok((await lstat(place.file)).isSymbolicLink());
+      }
+    }
+  }
+});
+
+test('switching one off and on again in the middle still ends with the exact file', async () => {
+  const original = ODD['tabs and inline arrays'];
+  const { env, read } = await claude(original);
+  for (const [feature, mode] of [['guard', 'on'], ['compress', 'on'], ['guard', 'off'], ['diet', 'on'], ['guard', 'on'], ['compress', 'off'], ['diet', 'off'], ['guard', 'off']]) {
+    await FEATURES[feature](mode, env);
+  }
+  assert.equal(await read(), original);
+});
+
+test('what the person changed in between survives, in their own layout', async () => {
+  const original = '{\n\t"theme": "dark"\n}\n';
+  const { env, file, read, json } = await claude(original);
+  await setGuard('on', { env });
+  await setCompress('on', { env });
+  const theirs = await json();
+  theirs.theme = 'light';
+  theirs.hooks.PostToolUse.push({ matcher: 'Edit', hooks: [{ type: 'command', command: 'fmt' }] });
+  theirs.env.MINE = '1';
+  await writeFile(file, `${JSON.stringify(theirs, null, '\t')}\n`);
+  await setGuard('off', { env });
+  await setCompress('off', { env });
+  assert.deepEqual(await json(), { theme: 'light', hooks: { PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'fmt' }] }] }, env: { MINE: '1' } });
+  assert.match(await read(), /^\{\n\t"theme"/);
+  assert.equal(await readFile(`${file}.before-compressly`, 'utf8'), original, 'the copy is from before the first change');
+});
+
+/** The notes and settings the released guard left behind: no "owners" box, and a hash of what it wrote. */
+async function releasedGuard(original) {
+  const place = await claude(original);
+  const bin = new URL('../bin/compressly.js', import.meta.url).pathname;
+  const hooks = [{ type: 'command', command: process.execPath, args: [bin, 'hook'], timeout: 5 }];
+  const written = `${JSON.stringify({ ...JSON.parse(original ?? '{}'), hooks: { SessionStart: [{ matcher: 'resume', hooks }], UserPromptSubmit: [{ hooks }] }, env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' } }, null, 2)}\n`;
+  await writeFile(place.file, written);
+  const home = process.env.COMPRESSLY_HOME;
+  const hash = (text) => createHash('sha256').update(text).digest('hex');
+  if (original !== undefined) await writeFile(join(home, `guard-original-${hash(place.file).slice(0, 16)}`), original, { mode: 0o600 });
+  await writeFile(join(home, 'guard-settings.json'), JSON.stringify({ [place.file]: { hooks: false, events: [], shortens: true, env: false, original: original !== undefined, wrote: hash(written) } }), { mode: 0o600 });
+  return place;
+}
+
+test('someone who has the released guard on can switch it off, or add to it, and still get their file back', async () => {
+  for (const original of ['{"theme": "dark"}', undefined]) {
+    const plain = await releasedGuard(original);
+    await setGuard('off', { env: plain.env });
+    assert.equal(await plain.read(), original);
+
+    for (const order of [['guard', 'compress'], ['compress', 'guard']]) {
+      const more = await releasedGuard(original);
+      await setCompress('on', { env: more.env });
+      for (const feature of order) await FEATURES[feature]('off', more.env);
+      assert.equal(await more.read(), original, `off in the order ${order}`);
+    }
+  }
+});
+
+test('the notes are private, and empty once everything is off', async () => {
+  process.env.COMPRESSLY_HOME = join(await temp(), 'home');
+  const { env } = await claude('{"a": 1}');
+  await setCompress('on', { env });
+  const notes = join(process.env.COMPRESSLY_HOME, 'guard-settings.json');
+  assert.equal((await stat(notes)).mode & 0o777, 0o600);
+  assert.equal((await stat(process.env.COMPRESSLY_HOME)).mode & 0o777, 0o700);
+  await setCompress('off', { env });
+  assert.deepEqual(JSON.parse(await readFile(notes, 'utf8')), {});
+});
+
+test('a change that fails leaves the file and the notes as they were', async () => {
+  const { env, read } = await claude('{"a": 1}');
+  await setGuard('on', { env });
+  const before = await read();
+  await assert.rejects(changeSettings({ env, owner: 'diet', change(settings) { settings.a = 2; throw new Error('no'); } }), /no/);
+  assert.equal(await read(), before);
+  assert.equal((await readSettings(env)).settings.a, 1);
+  await setGuard('off', { env });
+  assert.equal(await read(), '{"a": 1}');
+});
+
+test('commands run at the same moment take turns, so no note is lost', async () => {
+  const original = '{"theme": "dark"}';
+  const { env, read, json } = await claude(original);
+  const run = promisify(execFile);
+  const src = new URL('../src/', import.meta.url).href;
+  const scripts = [
+    `import { setGuard } from '${src}sentry.js'; await setGuard(process.argv[1]);`,
+    `import { setCompress } from '${src}compress.js'; await setCompress(process.argv[1]);`,
+    `import { changeSettings } from '${src}settings.js';
+     await changeSettings({ owner: 'diet', change: async (settings, note) => {
+       await new Promise((done) => setTimeout(done, 150));
+       if (process.argv[1] === 'on') { settings.skillOverrides = { alpha: 'off' }; note.hidden = true; }
+       else { delete settings.skillOverrides.alpha; delete note.hidden; }
+     } });`,
+  ];
+  const all = (mode) => Promise.all(scripts.map((script) => run(process.execPath, ['--input-type=module', '-e', script, mode], { env: { ...process.env, ...env } })));
+  await all('on');
+  const settings = await json();
+  assert.deepEqual([settings.hooks.UserPromptSubmit.length, settings.hooks.PostToolUse.length, settings.skillOverrides.alpha], [1, 2, 'off']);
+  await all('off');
+  assert.equal(await read(), original);
+});
+
+test('a lock left behind by a killed command is cleared', async () => {
+  const { env } = await claude('{}');
+  const gone = await promisify(execFile)(process.execPath, ['-p', 'process.pid']);
+  const lock = join(process.env.COMPRESSLY_HOME, 'settings.lock');
+  await writeFile(lock, gone.stdout.trim());
+  assert.equal((await setGuard('on', { env })).on, true);
+  await assert.rejects(stat(lock), /ENOENT/);
+  await rm(env.CLAUDE_CONFIG_DIR, { recursive: true });
+});
