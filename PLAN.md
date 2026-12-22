@@ -1,5 +1,110 @@
 # Compressly: plan
 
+# Part 3: Cut what is sent, not just count it (started Dec 22 2026)
+
+**Goal.** Show what every conversation starts with, try changes on the person's own logs for free, and offer two opt-in, reversible fixes. Still three jobs: everything is under Shrink. Never "change model". Never "Compressly saved you $X".
+
+| Command | What it does |
+|---|---|
+| `compressly shrink --bill` | Also shows what each conversation starts with, which tools fill it, pictures, and what the output was |
+| `compressly shrink --simulate [--days 30] [--json]` | Replays your own logs with one change at a time |
+| `compressly shrink --compress on\|off\|status` | A Claude Code hook that shortens very large results before they are saved, and keeps the full copy |
+| `compressly shrink --diet [--keep a,b] [--apply\|--undo] [--json]` | Which skills, rules and MCP servers fill the start. Changes nothing without `--apply` |
+
+## What was checked first (Dec 22 2026, home server, Claude Code 2.1.355)
+- **The skill list is smaller than the files suggest.** 255 skills have 111 KB of descriptions, but Claude Code caps the list (1% of the context window). The logs show 29,058 characters, about 7,000 tokens. So sizes come from what the logs say was sent, and hiding a few skills saves nothing while the list is still over its cap.
+- **`skillOverrides` is a documented setting** that hides a skill from Claude but keeps `/name` working. The diet uses it. No skill file is moved or edited.
+- **Pictures cost `ceil(w/28) x ceil(h/28)` tokens** (Anthropic's vision page). Claude 4.7 and later shrink a picture to 2,576 px and 4,784 tokens; older models to 1,568 px and 1,568 tokens. The older `w x h / 750` rule is gone.
+- **Large Bash results here are nearly all file reading**: 276 of 289 over 8,000 characters. Shortening those makes Claude ask again, so the hook leaves them alone.
+- **The hook contract**: `hookSpecificOutput.updatedToolOutput` replaces a result and must keep the tool's own shape. A failed command goes to another event and can't be rewritten.
+- A folder under `.t3/scratch` is named after the person's first words, so it is shown as "T3 Code scratch".
+
+## Contracts
+```js
+// src/images.js (pure)
+export function pictureSize(base64)                    // -> [width, height] or null. PNG, JPEG, GIF, WebP. Never throws
+export function pictureTokens([w, h], model)           // -> tokens after the model's own downscaling
+export function shrunk([w, h], longest)                // -> [w, h] with the long edge at most `longest`, same proportions
+// src/shorten.js (pure: no files, no clock)
+export function shorten({ tool, input, response })     // tool = Claude Code's tool name; response = tool_response in its own shape
+  // -> null (leave alone) or { response, before, after, kind: 'log'|'page'|'data' }; same shape, before/after in characters
+  // response contains FULL_COPY wherever the path of the full copy belongs, at least once
+export const FULL_COPY                                  // a placeholder string the hook replaces by the saved path
+export function fullText({ tool, response })            // the complete text to save, or '' when there is none
+export function shortenLogged({ tool, input, text })    // the same rules for a result as logged (plain text) -> characters afterwards, or null
+// src/logs.js   readLogs({ folders, since, until, projectRoot, replay = false }) also returns
+  charsPerToken, ratioMeasured                          // measured from these logs, see Rules. Every text size below uses it; ratioMeasured is false for the guess of 4
+  skills                                                // Map name -> times used (Skill calls, and reads of skills/<name>/SKILL.md)
+// Request also has:
+  start: { tokens, parts: [{ kind, name, tokens, count? }] } // count = how many skills the list named. The same object for every request of a session (and side): the first answer's context
+         // less the person's first message. kind: 'skills'|'rules'|'mcp'|'tools'|'agents'|'system'. name: '' or a server or rules-file name (no folder).
+         // parts hold only what the logs itemise. null when the first answer isn't in the logs
+  wrote: { replies, thinking, calls }                   // output tokens. thinking is Claude Code's own count (usage.output_tokens_details.thinking_tokens);
+         // the rest is shared between replies and calls by length. Without that count all three are estimated by length
+  summary                                               // with compacted: the summary's size in tokens, when the logs hold it
+  added: [{ tool, tokens, file?, pictures?, short? }]   // tool = 'Bash', 'fizzy (MCP)', 'Pasted picture'...; tokens includes pictures;
+         // pictures = [[w, h]]; short = tokens after shorten(), only with replay: true
+// src/waste.js   also exports
+export function frontCost(request, tokens)              // dollars this request paid for its first `tokens` tokens: read first, then saved, then plain input
+// Report also has:
+  start: null | { sessions, tokens, smallest, largest, dollars, share, parts: [{ kind, name, tokens }], other } // main conversations only; tokens = median;
+         // parts from the newest conversation, `other` = its tokens not itemised
+  tools: [{ tool, results, tokens, dollars }]           // dearest first; dollars is a rough upper limit, like files
+  pictures: { count, tokens, dollars }                  // rough upper limit
+  outputs: { replies, thinking, calls, other }          // dollars, adding up to parts.output
+  // waste gains the ceiling id 'pictures'
+// src/simulate.js
+export function simulate(requests, { since, ratioMeasured }) // pure -> { dollars, unpriced, scenarios: [{ id, title, what, catch, changes, dollars, after, difference, share }] }
+         // difference = dollars - after: positive costs less, negative costs MORE and is shown as such
+export async function makeSimulation({ days, now, env })// -> { job:'shrink', kind:'simulate', status:'done', days, pricesReadOn, from, to, requests, dollars, unpriced, scenarios, skipped }
+// src/settings.js  (one safe way to change Claude Code's settings.json; used by guard, compress and diet)
+export async function readSettings(env)                 // -> { file, target, text, settings }
+export async function changeSettings({ env, owner, change }) // owner 'guard'|'compress'|'diet'; change(settings, note, file) edits both in place -> { file, changed, settings }
+         // the note is that owner's own memory of what it added; an emptied note means "nothing of mine is left"
+// src/compress.js
+export async function setCompress(mode, { env })        // 'on'|'off'|'status' -> { on, file, changed }
+export async function runCompressHook({ input, output, env }) // `compressly hook compress`
+// src/diet.js
+export async function makeDiet({ days, now, env, keep }) // -> { job:'shrink', kind:'diet', status:'done', mode:'plan', activeDays, days, ratioMeasured, start,
+         //  skills: { installed, listed, tokens, unused: [{ name, tokens }], tooNew, used: [{ name, times }], saves: { tokens, dollars } }, rules: [{ name, scope, tokens }], servers: [{ name, tokens, calls }], applied }
+export async function applyDiet({ env, keep, days, now }) ; export async function undoDiet({ env }) // -> { ...plan, mode, file, changed, hidden: [names] }
+// src/describe.js   every plain-text screen: describeBill, describeSimulation, describeDiet
+```
+
+## Rules
+- **Text sizes are measured, not guessed.** Four characters per token is far too low for current models. For each request that mostly added tool results, characters added are divided by how much the conversation really grew. The median of those is the person's own ratio (about 2.3 on the home server). With fewer than 20 such requests it stays 4, and the screens say sizes are likely low.
+- **Cost of the start.** For each request the first `start.tokens` tokens are charged as read, then as saved, then as plain input, never more than the request had. That covers first requests, returns and compactions with one rule.
+- **Simulator.** One change at a time against the same logs. Removed old tokens come off what was read first, then off what was saved. Removed new tokens come off what was saved. A real compaction resets what was removed. The assumption behind each result is printed with it, and a change that would have cost more says so.
+  | id | Change |
+  |---|---|
+  | `start` | Each main conversation starts with at most 25,000 tokens |
+  | `pictures` | Pictures at most 1,000 px on the long edge |
+  | `compress` | The hook's own rules, run on each result while reading the log |
+  | `lean` | No skills list, MCP instructions or MCP tool names: the most a diet could take off |
+  | `fresh` | A new conversation after every pause over an hour, with a 2,000-token note asked for before leaving |
+  | `compact-150`, `compact-200`, `compact-300` | Compact at that size, at the person's own median size after a compaction, paying for each summary |
+- **Hook.** Nothing under 12,000 characters. Never file reading, never a failed or unknown shape, never a result Claude Code already saved elsewhere, never text that isn't JSON from an MCP server. The full copy goes in the conversation's own `tool-results` folder, which Claude may read and Claude Code tidies. If that copy can't be written, nothing is shortened. Any surprise means silence.
+- **Settings.** The three features can go on and off in any order. When none is left and the settings mean the same as before the first one, the original file goes back byte for byte.
+- **Shortening.** In logs and pages every line of the original is there word for word or inside a mark with its line numbers. A log line may only go when its shape repeats at least 8 times and nothing in it looks like a failure or names a place in a file; if what stays doesn't fit, nothing is shortened. Only commands that surely build, test or install count as logs. Records are only called "same as above" when the originals are identical.
+- **Diet.** Hides only skills the logs never show in use, and never one the person already set. A skill needs 3 days of logged work since it arrived before it is judged. Rules files and MCP servers are listed, never touched.
+
+## What the reviews changed
+- 4 characters per token was wrong, so "upper limits" weren't. Now measured (above).
+- Half the output was shown as "not itemised" though the logs count thinking exactly. Now used.
+- `fresh` assumed the note is written before leaving. It now says so, and what asking on return would cost.
+- A skill the person typed as `/name` looked unused. Typed commands now count.
+- The first shortening rules blanked CRLF logs, dropped failing tests and called different records the same. They were rewritten around the rule above, with tests that rebuild what was left out.
+- A second attack on the rewritten rules found errors with unusual wording inside the cuts. The default was flipped: a one-off line now always stays. Fields holding ticks, strike-throughs or mentions in HTML are kept. Both cost some of the gain ($2.64 became $1.91 on the same three days), which is the right trade.
+- A second check of the numbers, with separately written code, matched every figure. The diet now says what its saving assumes.
+
+## Done means
+- [x] `node --test` passes; planted secrets never appear in any output.
+- [x] Two reviewers who wrote none of it: one on the numbers, one on safety.
+- [x] The hook seen working in a real Claude Code session against a stand-in API.
+- [x] Pull request open on top of #16, not merged: #17.
+
+---
+
 # Part 2: Shrink the AI bill (started Dec 21 2026)
 
 **Goal.** Show people what their AI coding wastes, help them fix it, and check whether it worked. Shrink now covers two things: your code, and your AI bill. There are still exactly three jobs.
@@ -36,7 +141,7 @@
 - **Trial agents get no shell.** They get file tools only, confined to a throwaway copy. Compressly runs the check itself. The limits live in `src/guard.js`.
 - **Trial tasks give the tests to the model.** Hidden tests punish a model for wording a commit message left out, as `eb087582` showed in Part 1. The model sees the commit's tests, and they are put back before grading.
 - **Trial results are small samples.** Always show solved out of tried, never a bare "best model".
-- Not doing: output trimming (crowded, and at most 12% here), account rotation (ban risk), a fourth job, MCP tools for any of this, trials in the window.
+- Not doing: account rotation (ban risk), a fourth job, MCP tools for any of this, trials in the window.
 
 ## Contracts (fixed: change them here first)
 ```js

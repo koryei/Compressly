@@ -96,23 +96,57 @@
   <h2 class="rise">Shrink your AI bill too.</h2>
   <div class="cols">
     <div class="rise">
-      <p>See what your Claude Code sessions cost at API list prices, what was wasted, and which files your AI reads most. The bill is free and needs no key. It reads logs on your computer, keeps no conversation text and sends nothing. When you run Shrink on a project, Compressly starts with its most-read code files first.</p>
-      <p>A guard can have Claude Code shorten long conversations you leave idle, and warn you before a costly return to an old one.</p>
+      <p>See what your Claude Code sessions cost at API list prices, what was wasted, and which files your AI reads most. The bill is free and needs no key. It reads logs on your computer, keeps numbers and names only, and sends nothing.</p>
+      <p>It also shows what every conversation starts with: the skills list, your rules files, MCP servers and Claude Code's own instructions. Which tools and MCP servers fill it. Pictures, sized by Anthropic's own rule. And what the model wrote.</p>
+      <p>Sizes are measured from how your own conversations grew, not guessed: about 2.3 characters per token in these logs. A guard can have Claude Code shorten long conversations you leave idle, and warn you before a costly return to an old one.</p>
+      <p>When you run Shrink on a project, it starts with your most-read code files.</p>
       <p><a href="https://github.com/koryei/Compressly#your-ai-bill">How it works and what it can't tell you</a></p>
     </div>
     <div class="rise" style="--delay:80ms">
       <pre><code>compressly shrink --bill</code></pre>
-      <p>One laptop over 30 days, not an average: about $602 at API list prices, 9,456 requests.</p>
+      <p>One computer, Dec 20 to 22 2026, not an average: $184.65 at API list prices, 1,595 requests, 25 conversations.</p>
       <ul>
-        <li><span>Reading the conversation again</span> <b>38%</b></li>
-        <li><span>Saving new content</span> <b>34%</b></li>
-        <li><span>Replies</span> <b>23%</b></li>
-        <li><span>Calls logged only as a total</span> <b>6%</b></li>
-        <li><span>Redone work, measured</span> <b>$52.43 (9%)</b></li>
+        <li><span>A typical conversation starts with</span> <b>55,600 tokens</b></li>
+        <li><span>That start costs</span> <b>$23.28 (13%)</b></li>
+        <li><span>Commands and edits</span> <b>65%</b></li>
+        <li><span>Thinking</span> <b>29%</b></li>
+        <li><span>Answers</span> <b>6%</b></li>
+        <li><span>149 pictures, up to</span> <b>$4.17</b></li>
       </ul>
-      <p class="note">On a plan, dollars are not what you paid. We promise no saving.</p>
+      <p class="note">Commands, thinking and answers make up what the output cost. A smaller start helped most of the changes we replayed that a person can really make. On a plan, dollars are not what you paid.</p>
     </div>
   </div>
+  <div class="cols">
+    <div class="rise">
+      <pre><code>compressly shrink --simulate</code></pre>
+      <p>Replays your own logs with one change at a time. Free and private, no key, and no model is asked. A change that would have cost more says so.</p>
+      <p>Each row changes one thing and prices the whole period again, so the rows overlap and don't add up.</p>
+      <p>These figures are against $168.50. The bill's total is higher, because Claude Code records some calls only as a whole conversation, and those can't be replayed.</p>
+    </div>
+    <div class="rise" style="--delay:80ms">
+      <ul>
+        <li><span>No skills list, MCP instructions or tool names</span> <b>$9.92 less</b></li>
+        <li><span>Smaller pictures</span> <b>$2.50 less</b></li>
+        <li><span>Shortened very large results</span> <b>$1.91 less</b></li>
+        <li><span>A new conversation after each long pause, from a note written before leaving</span> <b>$4.95 less</b></li>
+        <li><span>The same, with the note asked for on return</span> <b>$4.91 more</b></li>
+      </ul>
+      <p class="note">Compacting earlier cost more every time: $34.47 more at 150,000 tokens, $8.04 at 200,000, $5.72 at 300,000.</p>
+    </div>
+  </div>
+  <div class="cols">
+    <div class="rise">
+      <pre><code>compressly shrink --diet</code></pre>
+      <p>225 of the 238 installed skills Claude could pick from never appeared in those logs. Hiding them would take an estimated 6,000 tokens off every request: up to $3.40 over the three days.</p>
+      <p>Nothing changes until <code>--apply</code>, which hides them through Claude Code's own setting. No skill is moved or edited, <code>/name</code> still works, and <code>--undo</code> puts it back exactly.</p>
+    </div>
+    <div class="rise" style="--delay:80ms">
+      <pre><code>compressly shrink --compress on</code></pre>
+      <p>Shortens results over 12,000 characters before they are saved: long web pages, long lists from MCP servers, and build, test and install logs. The full copy stays beside the conversation, and Claude is told where.</p>
+      <p>Opt-in, and <code>off</code> puts the settings back exactly. On those logs no command output was worth shortening: nearly all the big ones were Claude reading files, which is left alone on purpose. The gain was small: 1.1% if Claude never opens a full copy again, and none if it opens about 30% of them.</p>
+    </div>
+  </div>
+  <p class="note">Every figure is one computer's work, and the rows overlap. We promise no saving.</p>
 </section>
 
 <section class="start" id="start">

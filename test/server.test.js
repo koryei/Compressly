@@ -82,12 +82,12 @@ test('leaves out documents before code, and says so when nothing more can go', (
   assert.throws(() => pack([file('a.js', 100_000, true)], 20_000), /can read 20K/);
 });
 
-/** A started app with its page key, and a way to ask it for the bill. */
+/** A started app with its page key, and a way to ask it for the bill or a replay. */
 async function billApp(options) {
   const app = await startServer({ version: '0.1.0', ...options });
   const key = /content="([0-9a-f]{48})"/.exec(await (await fetch(app.url)).text())[1];
-  const ask = async (body, headers = { 'x-compressly': key }) => {
-    const response = await fetch(`${app.url}api/bill`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const ask = async (body, headers = { 'x-compressly': key }, action = 'bill') => {
+    const response = await fetch(`${app.url}api/${action}`, { method: 'POST', headers, body: JSON.stringify(body) });
     return { status: response.status, ...(await response.json()) };
   };
   return { app, ask };
@@ -111,6 +111,8 @@ test('the AI bill reads the logs with no project and no model, for this page onl
     assert.equal(bill.status, 'done');
     assert.equal(bill.dollars, 4);
     assert.deepEqual(bill.projects, [{ project: 'shop', dollars: 4 }]);
+    const replay = await ask({ days: 7 }, undefined, 'simulate');
+    assert.deepEqual([replay.kind, replay.status, replay.dollars], ['simulate', 'done', 4]);
   } finally {
     if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before;
     await app.close();
@@ -118,15 +120,16 @@ test('the AI bill reads the logs with no project and no model, for this page onl
 });
 
 test('two clicks share one read of the logs, and a number of days that makes no sense is refused', async () => {
-  let reads = 0;
-  const readBill = async ({ days }) => { reads++; await new Promise((resolve) => setTimeout(resolve, 100)); return { days }; };
-  const { app, ask } = await billApp({ readBill });
+  const reads = { bill: 0, simulate: 0 };
+  const slow = (name) => async ({ days }) => { reads[name]++; await new Promise((resolve) => setTimeout(resolve, 100)); return { days }; };
+  const { app, ask } = await billApp({ readBill: slow('bill'), readSimulation: slow('simulate') });
   try {
-    const both = await Promise.all([ask({ days: 30 }), ask({ days: 30 })]);
-    assert.deepEqual(both.map((answer) => answer.days), [30, 30]);
-    assert.equal(reads, 1);
-    for (const days of [0, 366, 1.5, 'all']) assert.match((await ask({ days })).error, /from 1 to 365/);
-    assert.equal(reads, 1);
+    for (const action of ['bill', 'simulate']) {
+      const both = await Promise.all([ask({ days: 30 }, undefined, action), ask({ days: 30 }, undefined, action)]);
+      assert.deepEqual(both.map((answer) => answer.days), [30, 30]);
+      for (const days of [0, 366, 1.5, 'all']) assert.match((await ask({ days }, undefined, action)).error, /from 1 to 365/);
+    }
+    assert.deepEqual(reads, { bill: 1, simulate: 1 });
   } finally {
     await app.close();
   }

@@ -8,13 +8,13 @@
 // The hook runs inside another program, so its first rule is to never get in the way by accident:
 // anything unexpected means it says nothing and Claude Code carries on.
 import { createHash } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
-import { chmod, copyFile, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { home } from './config.js';
 import { costOfRequest } from './prices.js';
+import { changeSettings, hookList, isObject, readIfThere, readSettings, removeHooks } from './settings.js';
 
 const BIG = 100_000; // tokens; below this, writing it again costs too little to interrupt anyone
 const FIVE_MINUTES = 5 * 60_000;
@@ -193,75 +193,38 @@ const ourHook = () => ({ type: 'command', command: process.execPath, args: [BIN,
 const SHORTEN_FROM = 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS';
 const isOurs = (hook) => Array.isArray(hook?.args) && hook.args.length === 2
   && basename(String(hook.args[0])) === 'compressly.js' && hook.args[1] === 'hook';
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** `compressly shrink --guard on|off|status`: adds or removes our two hooks, and the size idle shortening starts at, in Claude Code's settings. */
 export async function setGuard(mode, { env = process.env } = {}) {
   if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use on, off or status.');
-  const folder = String(env.CLAUDE_CONFIG_DIR || '').split(',').map((part) => part.trim()).find(Boolean);
-  const file = resolve(folder || join(homedir(), '.claude'), 'settings.json');
-  // Many people link this file to a copy in their own backups, so we change the real file.
-  const target = await followLinks(file);
-  const text = await readIfThere(target);
-  const settings = text === null ? {} : parseSettings(text, file);
-
-  const installed = () => Object.keys(EVENTS).every((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
-  if (mode === 'status') return { on: installed(), file, changed: false, idle: idleShortening(settings) };
-
-  const before = JSON.stringify(settings);
-  const present = Object.keys(EVENTS).some((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
-  const notes = await readNotes();
-  if (mode === 'on') {
-    // Remember what was there before us, so that "off" takes away only what we added.
-    if (!present) notes[file] = { hooks: 'hooks' in settings, events: Object.keys(EVENTS).filter((event) => settings.hooks?.[event] !== undefined) };
-    addHooks(settings, file);
-    const hadEnv = settings.env !== undefined;
-    if (addShortening(settings, file)) notes[file] = { ...notes[file], shortens: true, env: hadEnv };
-  } else {
-    if (text !== null && notes[file]?.wrote === hashOf(text) && await putBack({ file, target, hadFile: notes[file].original })) {
-      await forgetNote(notes, file);
-      return { on: false, file, changed: true, idle: idleShortening(parseSettings(await readIfThere(target) ?? '{}', file)) };
-    }
-    removeHooks(settings, notes[file]);
-    removeShortening(settings, notes[file]);
+  const installed = (settings) => Object.keys(EVENTS)
+    .every((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
+  if (mode === 'status') {
+    const { file, settings } = await readSettings(env);
+    return { on: installed(settings), file, changed: false, idle: idleShortening(settings) };
   }
-
-  const changed = JSON.stringify(settings) !== before;
-  if (changed) {
-    const next = layOut(settings, text);
-    // The note is saved first: if the settings can't be written, an extra note does no harm.
-    if (mode === 'on') {
-      if (!present) {
-        if (text !== null) await saveOriginal(file, text);
-        Object.assign(notes[file], { original: text !== null, wrote: hashOf(next) });
-      } else if (notes[file]?.wrote === hashOf(text)) notes[file].wrote = hashOf(next);
-      await saveNotes(notes);
-    }
-    await writeSettings({ file, target, text, next });
-  }
-  if (mode === 'off' && notes[file]) await forgetNote(notes, file);
-  return { on: installed(), file, changed, idle: idleShortening(settings) };
+  const change = mode === 'on' ? switchOn : switchOff;
+  const { file, changed, settings } = await changeSettings({ env, owner: 'guard', change });
+  return { on: installed(settings), file, changed, idle: idleShortening(settings) };
 }
 
-/** Nobody touched the file since we changed it, so the exact original goes back, spacing and all. */
-async function putBack({ file, target, hadFile }) {
-  if (!hadFile) { await rm(target, { force: true }); return true; }
-  const original = await readIfThere(originalFile(file));
-  if (original === null) return false;
-  await swapIn(target, original, (await stat(target)).mode & 0o7777);
-  return true;
+function switchOn(settings, note, file) {
+  addHooks(settings, file);
+  if (addShortening(settings, file)) note.shortens = true;
+  note.on = true;
+}
+
+function switchOff(settings, note) {
+  removeHooks(settings, isOurs);
+  removeShortening(settings, note);
+  for (const key of Object.keys(note)) delete note[key];
 }
 
 const groupsOf = (settings, event) => (Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : []);
 
 function addHooks(settings, file) {
-  const unexpected = () => new Error(`The "hooks" part of ${file} isn't laid out as expected, so nothing was changed.`);
-  if (settings.hooks === undefined) settings.hooks = {};
-  if (!isObject(settings.hooks)) throw unexpected();
   for (const [event, extra] of Object.entries(EVENTS)) {
-    if (settings.hooks[event] === undefined) settings.hooks[event] = [];
-    const groups = settings.hooks[event];
-    if (!Array.isArray(groups)) throw unexpected();
+    const groups = hookList(settings, event, file);
     let found = false;
     for (const group of groups) {
       if (!Array.isArray(group?.hooks)) continue;
@@ -273,27 +236,6 @@ function addHooks(settings, file) {
     }
     if (!found) groups.push({ ...extra, hooks: [ourHook()] });
   }
-}
-
-/** Takes out our hooks, then any box that is empty only because we left it. */
-function removeHooks(settings, note) {
-  if (!isObject(settings.hooks)) return;
-  let removedAny = false;
-  for (const [event, groups] of Object.entries(settings.hooks)) {
-    if (!Array.isArray(groups)) continue;
-    let removed = false;
-    const kept = groups.filter((group) => {
-      if (!group?.hooks?.some?.(isOurs)) return true;
-      removed = true;
-      group.hooks = group.hooks.filter((hook) => !isOurs(hook));
-      return group.hooks.length > 0;
-    });
-    if (!removed) continue;
-    removedAny = true;
-    settings.hooks[event] = kept;
-    if (!kept.length && !note?.events?.includes(event)) delete settings.hooks[event];
-  }
-  if (removedAny && !note?.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
 }
 
 const isSwitchedOn = (value) => value !== undefined && !['', '0', 'false', 'no', 'off'].includes(String(value).toLowerCase());
@@ -318,111 +260,6 @@ function addShortening(settings, file) {
 
 /** Takes the size out again, but only if we put it there and nobody has changed it since. */
 function removeShortening(settings, note) {
-  if (!note?.shortens || settings.env?.[SHORTEN_FROM] !== String(BIG)) return;
+  if (!note.shortens || settings.env?.[SHORTEN_FROM] !== String(BIG)) return;
   delete settings.env[SHORTEN_FROM];
-  if (!note.env && !Object.keys(settings.env).length) delete settings.env;
-}
-
-function parseSettings(text, file) {
-  let settings;
-  try {
-    settings = JSON.parse(text.replace(/^\uFEFF/, ''));
-  } catch {
-    throw new Error(`${file} isn't valid JSON, so it was left alone. Fix it, then try again.`);
-  }
-  if (!isObject(settings)) throw new Error(`${file} doesn't hold a settings object, so it was left alone.`);
-  return settings;
-}
-
-/** Writes a finished copy and swaps it in, so a crash can't leave half a settings file. */
-async function writeSettings({ file, target, text, next }) {
-  await mkdir(dirname(target), { recursive: true });
-  let mode = 0o600;
-  if (text !== null) {
-    mode = (await stat(target)).mode & 0o7777;
-    // Kept from before our first change only, so it is never replaced.
-    await copyFile(target, `${file}.before-compressly`, constants.COPYFILE_EXCL).catch((error) => {
-      if (error.code !== 'EEXIST') throw error;
-    });
-  }
-  await swapIn(target, next, mode, text);
-}
-
-/** The settings as text, in the person's own layout: their indentation, line endings and last new line. */
-function layOut(settings, text) {
-  const indent = text === null ? 2 : /^([ \t]+)\S/m.exec(text)?.[1] ?? (text.trim().includes('\n') || text.trim() === '{}' ? 2 : 0);
-  let next = JSON.stringify(settings, null, indent);
-  if (text === null || text.endsWith('\n')) next += '\n';
-  if (text?.includes('\r\n')) next = next.replaceAll('\n', '\r\n');
-  return text?.startsWith('\uFEFF') ? `\uFEFF${next}` : next;
-}
-
-async function swapIn(target, next, mode, expected) {
-  const draft = `${target}.${process.pid}.compressly-new`;
-  try {
-    await writeFile(draft, next, { mode });
-    await chmod(draft, mode);
-    // Claude Code edits this file too. If it did so just now, its change must not be lost.
-    if (expected !== undefined && await readIfThere(target) !== expected) throw new Error('Claude Code changed its settings at the same moment, so nothing was changed. Try again.');
-    await rename(draft, target);
-  } finally {
-    await rm(draft, { force: true });
-  }
-}
-
-/** The real file behind a chain of links, even one that doesn't exist yet. */
-async function followLinks(path) {
-  for (let hops = 0; hops < 40; hops++) {
-    let link;
-    try {
-      link = await readlink(path);
-    } catch (error) {
-      if (error.code === 'EINVAL' || error.code === 'ENOENT') return path; // not a link
-      throw error;
-    }
-    path = resolve(await realpath(dirname(path)), link);
-  }
-  throw new Error(`${path} is a link that leads back to itself.`);
-}
-
-async function readIfThere(path) {
-  try {
-    return await readFile(path, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  }
-}
-
-const hashOf = (text) => createHash('sha256').update(text).digest('hex');
-const originalFile = (file) => join(home(), `guard-original-${hashOf(file).slice(0, 16)}`);
-
-async function saveOriginal(file, text) {
-  await mkdir(home(), { recursive: true, mode: 0o700 });
-  await writeFile(originalFile(file), text, { mode: 0o600 });
-}
-
-async function forgetNote(notes, file) {
-  delete notes[file];
-  await saveNotes(notes);
-  await rm(originalFile(file), { force: true });
-}
-
-const notesFile = () => join(home(), 'guard-settings.json');
-
-async function readNotes() {
-  try {
-    const notes = JSON.parse(await readFile(notesFile(), 'utf8'));
-    if (isObject(notes)) return notes;
-  } catch {
-    // without a note, "off" still removes our hooks and tidies what they leave empty
-  }
-  return {};
-}
-
-async function saveNotes(notes) {
-  await mkdir(home(), { recursive: true, mode: 0o700 });
-  const draft = `${notesFile()}.${process.pid}.new`;
-  await writeFile(draft, JSON.stringify(notes, null, 2), { mode: 0o600 });
-  await rename(draft, notesFile());
 }
