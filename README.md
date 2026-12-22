@@ -75,21 +75,22 @@ compressly shrink --trial        test cheaper models on your own past work
 
 **The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools and folders, never the text of your conversations, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
 
-One real example. This is **one computer over two days, not an average**:
+Two real examples, from two computers of the same person. **They are not an average**, and they show how much bills differ:
 
-| | |
-|---|---|
-| Total | about $153, for 1,240 requests in 14 sessions |
-| Reading the conversation again | 29% |
-| Saving new content to reuse later | 41% |
-| The model's replies and thinking | 20% |
-| Calls Claude Code logs only as a total | 9% |
-| Spent redoing work (measured) | $7.09 (5%) |
-| Same Opus tokens at Sonnet prices | up to $62.23 (41%) less |
+| | Laptop, 30 days | Home server, 2 days |
+|---|---|---|
+| Total | about $602, for 9,456 requests | about $153, for 1,240 requests |
+| Reading the conversation again | 38% | 29% |
+| Saving new content to reuse later | 34% | 41% |
+| The model's replies and thinking | 23% | 20% |
+| Calls Claude Code logs only as a total | 6% | 9% |
+| Spent redoing work (measured) | $52.43 (9%) | $7.09 (5%) |
+| Upper limit: very long conversations | $84.43 (14%) | $15 (10%) |
+| Upper limit: Opus work at Sonnet prices | $65.84 (11%) | $62.23 (41%) |
 
-We checked the total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there.
+The laptop already did most of its work on Sonnet, so a cheaper model matters less there. Its biggest measured waste was $38.28, from conversations that expired during a pause, 49 times.
 
-A second example, over 30 days, comes from [T3 Code](https://t3.codes)'s own usage count and not from the bill. The same person's Claude work there was 721 turns and 2.87 billion tokens. About 97% of what Claude read came from its cache, which means it was mostly the same conversations being read again. On average, one turn read about 4 million tokens and wrote about 16,000. That count has no models or prices in it, so we give no dollar amount.
+We checked the home server's total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there. The laptop's total leaves out $6.65 that Claude Code had guessed for a model with no list price.
 
 How to read it:
 - **Dollars are API list prices.** On a Pro, Max or Ultra plan it is not what you paid.
