@@ -198,12 +198,42 @@ test('off leaves empty boxes that were already there, and no others', async () =
     { hooks: { UserPromptSubmit: [], Stop: [] }, theme: 'dark' },
   ];
   for (const original of originals) {
-    const { env, json } = await claude(JSON.stringify(original));
+    const { env, file, json, read } = await claude(JSON.stringify(original));
     await setGuard('on', { env });
     await setGuard('on', { env }); // must not forget what was there the first time
+    await writeFile(file, `${await read()} `); // edited since, so the hooks are taken out one by one
     await setGuard('off', { env });
     assert.deepEqual(await json(), original);
   }
+});
+
+test('off gives back the exact file, even where rewriting it would lose something', async () => {
+  const original = '{\n  "permissions": {"deny": ["Read"]}, "permissions": {"allow": ["Read", "Edit"]},\n  "id": 12345678901234567890\n}';
+  const { env, read } = await claude(original);
+  await setGuard('on', { env });
+  await setGuard('off', { env });
+  assert.equal(await read(), original);
+
+  const none = await claude();
+  await setGuard('on', none);
+  await setGuard('off', none);
+  await assert.rejects(stat(none.file), /ENOENT/, 'a file we made is taken away again');
+});
+
+test('off keeps what someone changed while the guard was on', async () => {
+  const { env, file, json } = await claude('{"theme":"dark"}');
+  await setGuard('on', { env });
+  await writeFile(file, JSON.stringify({ ...await json(), theme: 'light' }));
+  await setGuard('off', { env });
+  assert.deepEqual(await json(), { theme: 'light' });
+});
+
+test('a timer set long ago in a big conversation still means nothing is held', async () => {
+  const timer = { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'CronCreate', input: {} }] } };
+  const filler = Array.from({ length: 30 }, () => ({ type: 'user', message: { content: 'x'.repeat(50_000) } }));
+  const answer = await hook(await conversation([timer, ...filler, reply({ ago: 90 })]));
+  assert.equal(answer.decision, undefined);
+  assert.match(answer.systemMessage, /Compressly Guard/);
 });
 
 test('a missing settings file is created, and an old path is brought up to date, not doubled', async () => {

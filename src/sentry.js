@@ -5,7 +5,7 @@
 // It runs inside another program, so its first rule is to never get in the way by accident:
 // anything unexpected means it says nothing and Claude Code carries on.
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -58,6 +58,7 @@ async function answerFor(event, env, now) {
 
   if (prompting && canHold(event, env, last)) {
     // Sending it again is the person's answer, so the second time we say nothing at all.
+    if (await setsTimersAnywhere(event.transcript_path)) return { systemMessage: `Compressly Guard: ${size} ${cost} ${cheaper}` };
     if (!await holdOnce(event.session_id, last.at, now)) return null;
     return { decision: 'block', reason: `Compressly Guard held this message once. ${size} ${cost} Send it again to go ahead. ${cheaper}` };
   }
@@ -95,6 +96,16 @@ async function forgetOld(folder, now) {
     const path = join(folder, name);
     if (now - (await stat(path)).mtimeMs > FORGET_AFTER) await rm(path, { force: true });
   }
+}
+
+/** Looks through the whole conversation, in pieces, for a timer. Only done just before holding, so it rarely runs. */
+async function setsTimersAnywhere(path) {
+  let end = '';
+  for await (const piece of createReadStream(path, { encoding: 'latin1', highWaterMark: TAIL })) {
+    if (SETS_TIMERS.test(end + piece)) return true;
+    end = piece.slice(-64); // the name may be cut in two between pieces
+  }
+  return false;
 }
 
 /** The last request in a conversation file: when, how big, which model, how long it is cached. */
@@ -192,25 +203,44 @@ export async function setGuard(mode, { env = process.env } = {}) {
   if (mode === 'status') return { on: installed(), file, changed: false };
 
   const before = JSON.stringify(settings);
+  const present = Object.keys(EVENTS).some((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
   const notes = await readNotes();
   if (mode === 'on') {
-    const present = Object.keys(EVENTS).some((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
     // Remember what was there before us, so that "off" takes away only what we added.
     if (!present) notes[file] = { hooks: 'hooks' in settings, events: Object.keys(EVENTS).filter((event) => settings.hooks?.[event] !== undefined) };
     addHooks(settings, file);
   } else {
+    if (text !== null && notes[file]?.wrote === hashOf(text) && await putBack({ file, target, hadFile: notes[file].original })) {
+      await forgetNote(notes, file);
+      return { on: false, file, changed: true };
+    }
     removeHooks(settings, notes[file]);
   }
 
   const changed = JSON.stringify(settings) !== before;
-  // The note is saved first: if the settings can't be written, an extra note does no harm.
-  if (changed && mode === 'on') await saveNotes(notes);
-  if (changed) await writeSettings({ file, target, text, settings });
-  if (mode === 'off' && notes[file]) {
-    delete notes[file];
-    await saveNotes(notes);
+  if (changed) {
+    const next = layOut(settings, text);
+    // The note is saved first: if the settings can't be written, an extra note does no harm.
+    if (mode === 'on') {
+      if (!present) {
+        if (text !== null) await saveOriginal(file, text);
+        Object.assign(notes[file], { original: text !== null, wrote: hashOf(next) });
+      } else if (notes[file]?.wrote === hashOf(text)) notes[file].wrote = hashOf(next);
+      await saveNotes(notes);
+    }
+    await writeSettings({ file, target, text, next });
   }
+  if (mode === 'off' && notes[file]) await forgetNote(notes, file);
   return { on: installed(), file, changed };
+}
+
+/** Nobody touched the file since we changed it, so the exact original goes back, spacing and all. */
+async function putBack({ file, target, hadFile }) {
+  if (!hadFile) { await rm(target, { force: true }); return true; }
+  const original = await readIfThere(originalFile(file));
+  if (original === null) return false;
+  await swapIn(target, original, (await stat(target)).mode & 0o7777);
+  return true;
 }
 
 const groupsOf = (settings, event) => (Array.isArray(settings.hooks?.[event]) ? settings.hooks[event] : []);
@@ -269,7 +299,7 @@ function parseSettings(text, file) {
 }
 
 /** Writes a finished copy and swaps it in, so a crash can't leave half a settings file. */
-async function writeSettings({ file, target, text, settings }) {
+async function writeSettings({ file, target, text, next }) {
   await mkdir(dirname(target), { recursive: true });
   let mode = 0o600;
   if (text !== null) {
@@ -279,17 +309,25 @@ async function writeSettings({ file, target, text, settings }) {
       if (error.code !== 'EEXIST') throw error;
     });
   }
-  // Keep the person's own layout: their indentation, line endings and last new line.
+  await swapIn(target, next, mode, text);
+}
+
+/** The settings as text, in the person's own layout: their indentation, line endings and last new line. */
+function layOut(settings, text) {
   const indent = text === null ? 2 : /^([ \t]+)\S/m.exec(text)?.[1] ?? (text.trim().includes('\n') || text.trim() === '{}' ? 2 : 0);
   let next = JSON.stringify(settings, null, indent);
   if (text === null || text.endsWith('\n')) next += '\n';
   if (text?.includes('\r\n')) next = next.replaceAll('\n', '\r\n');
-  if (text?.startsWith('\uFEFF')) next = `\uFEFF${next}`;
+  return text?.startsWith('\uFEFF') ? `\uFEFF${next}` : next;
+}
 
+async function swapIn(target, next, mode, expected) {
   const draft = `${target}.${process.pid}.compressly-new`;
   try {
     await writeFile(draft, next, { mode });
     await chmod(draft, mode);
+    // Claude Code edits this file too. If it did so just now, its change must not be lost.
+    if (expected !== undefined && await readIfThere(target) !== expected) throw new Error('Claude Code changed its settings at the same moment, so nothing was changed. Try again.');
     await rename(draft, target);
   } finally {
     await rm(draft, { force: true });
@@ -318,6 +356,20 @@ async function readIfThere(path) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
+}
+
+const hashOf = (text) => createHash('sha256').update(text).digest('hex');
+const originalFile = (file) => join(home(), `guard-original-${hashOf(file).slice(0, 16)}`);
+
+async function saveOriginal(file, text) {
+  await mkdir(home(), { recursive: true, mode: 0o700 });
+  await writeFile(originalFile(file), text, { mode: 0o600 });
+}
+
+async function forgetNote(notes, file) {
+  delete notes[file];
+  await saveNotes(notes);
+  await rm(originalFile(file), { force: true });
 }
 
 const notesFile = () => join(home(), 'guard-settings.json');

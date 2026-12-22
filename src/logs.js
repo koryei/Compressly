@@ -6,13 +6,19 @@ import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, relative, resolve, sep } from 'node:path';
 
+// A model name is printed, so anything that doesn't look like one is not passed on.
+const MODEL_NAME = /^[\w.:@[\]-]{1,80}$/;
+
 /** The "projects" folders that exist: the ones CLAUDE_CONFIG_DIR names, otherwise the two usual places. */
 export function logFolders(env = process.env) {
   const chosen = (env.CLAUDE_CONFIG_DIR || '').split(',').map((dir) => dir.trim()).filter(Boolean);
   const home = env.HOME || homedir();
   const configs = chosen.length ? chosen : [join(home, '.claude'), join(home, '.config', 'claude')];
   const folders = configs.map((dir) => resolve(dir, 'projects'));
-  return [...new Set(folders)].filter((folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory());
+  return [...new Set(folders)].filter((folder) => {
+    // A folder we may not open is passed over. The error is dropped because it would show the full path.
+    try { return statSync(folder).isDirectory(); } catch { return false; }
+  });
 }
 
 /** One row for every answer the model gave between `since` and `until`, counted once however often it was logged. */
@@ -129,7 +135,7 @@ function readAnswer(log, line, { at, side, waiting }) {
   }
   log.answers.set(id, {
     id,
-    model: message.model,
+    model: MODEL_NAME.test(message.model) ? message.model : 'unknown model',
     at,
     ...tokensOf(usage),
     side,

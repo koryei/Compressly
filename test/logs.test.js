@@ -176,6 +176,13 @@ test('nothing anyone wrote comes out of the reader', async (t) => {
   assert.doesNotMatch(JSON.stringify(found), /SECRET/);
 });
 
+test('text in place of a model name is not passed on', async (t) => {
+  const odd = answer('a', 1);
+  odd.message.model = 'my key is hunter2 /home/someone/private';
+  const { requests } = await read(t, { 'shop/one.jsonl': [odd] });
+  assert.equal(requests[0].model, 'unknown model');
+});
+
 test('log folders come from CLAUDE_CONFIG_DIR, otherwise the usual places, and only if they exist', async (t) => {
   const home = await makeLogs(t, {
     '.claude/projects/x/a.jsonl': '', '.config/claude/projects/x/a.jsonl': '', 'work/projects/x/a.jsonl': '', 'other/projects/x/a.jsonl': '',
