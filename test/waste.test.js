@@ -193,6 +193,13 @@ test('sessions running side by side are not read as one conversation', () => {
   assert.equal(report.sessions, 2);
 });
 
+test('a subagent logged in the same session is not read as a rewrite of the main conversation', () => {
+  const helper = request({ model: 'claude-haiku-5-5', write5m: 90_000, side: true, at: minutes(1) });
+  const report = analyse([first(), helper, request({ read: 101_000, write1h: 1000, at: minutes(2) })]);
+  assert.deepEqual(measured(report), []);
+  assert.equal(report.sessions, 1);
+});
+
 test('the parts add up to the total, and models and projects are listed dearest first', () => {
   const report = analyse([
     request({ model: 'claude-sonnet-5-6', project: 'small', input: 100_000 }),

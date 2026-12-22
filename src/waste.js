@@ -118,11 +118,13 @@ function followSession(requests, spend) {
   }
 }
 
-function groupBySession(requests) {
+/** Older logs keep a session's subagents in the same file. Each has its own cache, so they are followed apart. */
+function groupByConversation(requests) {
   const sessions = new Map();
   for (const request of requests) {
-    if (!sessions.has(request.session)) sessions.set(request.session, []);
-    sessions.get(request.session).push(request);
+    const key = `${request.side ? 'side' : 'main'} ${request.session}`;
+    if (!sessions.has(key)) sessions.set(key, []);
+    sessions.get(key).push(request);
   }
   for (const session of sessions.values()) session.sort((a, b) => a.at - b.at);
   return sessions;
@@ -161,8 +163,8 @@ export function analyse(requests) {
     found.get(id).dollars += amount;
     found.get(id).count += count;
   };
-  const sessions = groupBySession(requests);
-  for (const session of sessions.values()) followSession(session, spend);
+  const conversations = groupByConversation(requests);
+  for (const session of conversations.values()) followSession(session, spend);
 
   const waste = [...found].filter(([, total]) => total.dollars > 0).map(([id, total]) => {
     const { kind, title, why, fix } = WASTE[id];
@@ -171,7 +173,7 @@ export function analyse(requests) {
   const redone = waste.filter((entry) => entry.kind === 'measured').reduce((sum, entry) => sum + entry.dollars, 0);
 
   return {
-    requests: requests.length, sessions: sessions.size, activeDays: days.size, from, to, dollars,
+    requests: requests.length, sessions: new Set(requests.map((request) => request.session)).size, activeDays: days.size, from, to, dollars,
     unpriced: { requests: unpriced, models: [...unpricedModels].sort() },
     parts,
     models: [...models.values()].sort(byDollars),

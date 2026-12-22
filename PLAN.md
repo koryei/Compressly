@@ -31,7 +31,7 @@
 export function logFolders(env = process.env)         // existing "projects" folders: each comma-separated CLAUDE_CONFIG_DIR, otherwise ~/.claude and ~/.config/claude
 export async function readLogs({ folders, since, until }) // times in ms -> { requests: Request[], files, unreadable }
 // Request, sorted by time inside each session:
-{ id, session, project, model, at,            // session = unique per log file; project = last part of cwd
+{ id, session, project, model, at,            // session = unique per log file; project = last part of the session's first cwd
   input, write5m, write1h, read, output,      // tokens
   side,                                       // true for a subagent
   fast, geo,                                  // usage.speed === 'fast'; usage.inference_geo
