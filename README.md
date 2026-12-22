@@ -55,7 +55,7 @@ compressly shrink
 | `--json` | Prints one JSON result |
 | `--bill` | Shows what your AI coding cost and wasted (shrink) |
 | `--days <n>` | Sets the period for `--bill`: 30 if you leave it out |
-| `--guard on`, `off` or `status` | Turns the warning before a costly return on or off (shrink) |
+| `--guard on`, `off` or `status` | Turns idle shortening and the warning before a costly return on or off (shrink) |
 | `--trial` | Tests models on your own past work. Costs money (shrink) |
 | `--models <a,b>` | Chooses the models for `--trial` |
 | `--tasks <n>` | Sets how many past commits `--trial` redoes: 3 if you leave it out |
@@ -69,7 +69,7 @@ Shrink also looks at what you spend on AI coding. It looks for waste in [Claude 
 
 ```
 compressly shrink --bill         what it cost and what was wasted
-compressly shrink --guard on     warn before a costly return
+compressly shrink --guard on     shorten idle conversations, warn before a costly return
 compressly shrink --trial        compare models on your own past work
 ```
 
@@ -102,7 +102,17 @@ How to read it:
 - **Rough upper limits** show the most one habit is likely to have cost. They overlap, so you can't add them up, and they are not promised savings.
 - **Who it helps.** On a $20 plan, less waste means your limits last longer. It doesn't mean thousands of dollars. Heavy API users have the most to gain, in proportion to what they spend. We promise no amount.
 
-**The guard** warns you when you come back to a conversation of over 100,000 tokens that has been idle longer than Claude's cache (its cheap saved copy) lasts. Loading it again costs money. When you send a message in a terminal, it holds it once, and sending it again goes through. Otherwise it only shows a warning. To do this, `--guard on` adds two hooks (commands Claude Code runs by itself) to Claude Code's `settings.json` and saves a backup of that file beside it. `--guard off` removes them. Turn it off before you uninstall Compressly. It works on the computer where you turn it on, and only for Claude Code. It never holds a message in an app that runs Claude Code for you, such as T3 Code.
+**The guard** does two things about long conversations you leave idle. Claude keeps a cheap saved copy of a conversation (the cache) for a limited time. After that, your next message pays to load all of it again.
+
+*It has Claude Code shorten them first.* After about an hour idle, Claude Code can swap a long conversation for a summary, just before the saved copy runs out. By default it only does this from 200,000 tokens. `--guard on` lowers that to 100,000, the lowest Claude Code allows. What to know:
+- **A summary leaves out detail.** Claude continues from the summary, not the full conversation.
+- **Writing the summary uses some tokens**, so it only pays off if you come back to that conversation.
+- **Claude Code does it, not Compressly**, and only in its terminal, its VS Code panel and its desktop app. It needs version 2.1.290 or newer, the one-hour cache that Claude plans get within their included usage, and a computer that stays awake for that hour.
+- **T3 Code ignores this setting.** It has its own, "Compact idle threads" under Providers > Advanced, which starts at 200,000 tokens.
+- If you already chose a size, or turned this off in the settings file, the guard leaves that alone. To keep only the warning, set `"idleCompaction": false` there.
+- We have tested that the setting is added and removed correctly. We have not yet measured what it saves.
+
+*It warns you* when you come back to a conversation of over 100,000 tokens that has been idle longer than the cache lasts. When you send a message in a terminal, it holds it once, and sending it again goes through. Otherwise it only shows a warning. To do this, `--guard on` adds two hooks (commands Claude Code runs by itself) and the size above to Claude Code's `settings.json`, and saves a backup of that file beside it. `--guard off` removes all of it. Turn it off before you uninstall Compressly. It works on the computer where you turn it on, and only for Claude Code. It never holds a message in an app that runs Claude Code for you, such as T3 Code.
 
 **The trial** redoes commits from your project's own history with each model, in throwaway copies. The models can read and edit files but have no shell (they can't run commands). Your check grades each try. It needs Claude Code installed and signed in, and doesn't work on Windows yet. **It costs money**, and on a plan it uses up your limits. Without `--yes` it only shows the plan, and runs your check to find usable commits. No new run starts if it could pass the budget, though a run's last request can go a little over its share. A few commits are a small sample, so read it as a hint. **We have not yet run it with paid models**, so we have no results to show.
 

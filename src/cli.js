@@ -19,8 +19,9 @@ Shrink also works on your AI bill, three ways. These look at Claude Code, not yo
                                 needs no key: it only reads logs on this computer.
                                 Also lists other AI tools that T3 Code has counted.
                                 --days <n> sets the period (30 if you leave it out).
-  compressly shrink --guard on  Warn before an expensive resume in Claude Code.
-                                Also: off, status. Free, needs no key.
+  compressly shrink --guard on  Have Claude Code shorten long conversations left idle,
+                                and warn before an expensive return.
+                                Also: off, status. Needs no key.
   compressly shrink --trial     Redo your past commits with several models and test
                                 each one. THIS COSTS MONEY. It only shows the plan
                                 until you add --yes.
@@ -144,12 +145,19 @@ async function billCommand(values, { env, paint, print }) {
   return 0;
 }
 
+/** One line on whether long conversations left idle get shortened. */
+function idleLine({ from, turnedOff }) {
+  if (turnedOff) return 'Shortening idle conversations is turned off in these settings, so that was left alone.';
+  if (!from) return 'To also shorten long conversations left idle, run: compressly shrink --guard on';
+  return `Where Claude Code supports it, a conversation of ${from.toLocaleString('en-US')} tokens or more that sits idle for about an hour is replaced by a summary. T3 Code has its own setting for this.`;
+}
+
 async function guardCommand(values, { env, print }) {
   const { setGuard } = await import('./sentry.js');
   const guard = clean({ job: 'shrink', kind: 'guard', status: 'done', ...await setGuard(values.guard, { env }) });
   const state = `The guard is ${guard.changed ? 'now ' : values.guard === 'status' ? '' : 'already '}${guard.on ? 'on' : 'off'}.`;
-  const meaning = guard.on ? 'Claude Code will warn you before an expensive resume.' : 'Turn it on with: compressly shrink --guard on';
-  print(guard, () => `${state} ${meaning}\nSettings file: ${guard.file}`);
+  const meaning = guard.on ? 'Claude Code will warn you before an expensive return.' : 'Turn it on with: compressly shrink --guard on';
+  print(guard, () => [`${state} ${meaning}`, guard.on && idleLine(guard.idle), `Settings file: ${guard.file}`].filter(Boolean).join('\n'));
   return 0;
 }
 

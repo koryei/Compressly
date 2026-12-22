@@ -10,7 +10,7 @@
 | Command | What it does | Spends money? |
 |---|---|---|
 | `compressly shrink --bill [--days 30] [--json]` | **Receipt.** Reads local Claude Code logs, prices them, names each kind of waste with its fix, and compares with the period before | No. No key, no network |
-| `compressly shrink --guard on\|off\|status` | **Guard.** A Claude Code hook that speaks up before an expensive resume | No |
+| `compressly shrink --guard on\|off\|status` | **Guard.** Has Claude Code shorten long conversations left idle, and a hook speaks up before an expensive return | A summary uses some tokens |
 | `compressly shrink --trial [--models a,b] [--tasks 3] [--budget 5] [--yes]` | **Model trial.** Redoes past commits with each model and grades them with the project's own tests | Yes. Without `--yes` it only shows the plan |
 | Window: Shrink, "AI bill" tab | The Receipt on screen | No |
 
@@ -27,6 +27,11 @@
   - Compacting earlier: it now happens near 350,000 tokens, and a simulation puts the cheapest point near 300,000, about 2% apart. At 150,000 it would cost about half as much again.
   - Cutting long code listings to 8,000 characters: at most about $7 of $156, before the cost of Claude asking again for what was cut.
   - What fills the conversations: code read through the shell 38%, commands and edits Claude writes 20%, MCP results 17%, web pages 11%.
+- **The guard also shortens idle conversations** (owner, Dec 22 2026). `--guard on` sets Claude Code's own `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` to 100,000, its minimum, in place of the default 200,000. Claude Code does the work; we never touch a conversation.
+  - Someone's own size, `idleCompaction: false`, or auto-compaction turned off is left alone. `off` removes only what we added.
+  - Worked example at list prices, not a measurement: coming back to 150,000 tokens on Opus 5.6 after an hour costs about $1.20. Shortened first, it is about $0.50, assuming a 5,000-token summary and 45,000 tokens afterwards. Never coming back wastes about $0.13.
+  - It can't help inside T3 Code, which has its own switch and a fixed 200,000 start (checked in version 0.1.17). On the home server all Claude work runs there.
+  - Still to do: see it happen in a real terminal session, then compare bills before and after.
 - **Trial agents get no shell.** They get file tools only, confined to a throwaway copy. Compressly runs the check itself. The limits live in `src/guard.js`.
 - **Trial tasks give the tests to the model.** Hidden tests punish a model for wording a commit message left out, as `eb087582` showed in Part 1. The model sees the commit's tests, and they are put back before grading.
 - **Trial results are small samples.** Always show solved out of tried, never a bare "best model".
@@ -62,7 +67,7 @@ export function compare(now, before) // -> { enough, reason } or { enough: true,
 export async function makeBill({ days = 30, now = Date.now(), env = process.env }) // -> { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn, ...Report, before: compare() result }
 export function describeBill(bill, paint)             // plain text for a person
 // src/sentry.js  (the Guard; guard.js already means safety limits)
-export async function setGuard(mode, { env })         // 'on'|'off'|'status' -> { on, file, changed }
+export async function setGuard(mode, { env })         // 'on'|'off'|'status' -> { on, file, changed, idle: { turnedOff, from } }
 export async function runHook({ input, output, env, now }) // `compressly hook`, called by Claude Code
 // src/trial.js
 export class Trial { constructor({ project, check, models, tasks, budget, onChange, launch }); async plan(); async start(); stop(); async close(); state }
