@@ -155,7 +155,10 @@ export function addsPower(before, real, after) {
   // Counting misses a command that was swapped for another one, so lines that hold a power are also compared whole.
   const known = new Set([...before.split('\n'), ...real.split('\n')].map((line) => line.trim()));
   const fresh = after.split('\n').map((line) => line.trim()).filter((line) => !known.has(line));
-  const hit = [...TRIAL_POWERS, ...RISKY].find(([, pattern]) => fresh.some((line) => pattern.test(line)));
+  // Doing the same kind of thing the real commit newly did is fine, even when it is worded differently.
+  const old = new Set(before.split('\n').map((line) => line.trim()));
+  const needed = real.split('\n').filter((line) => !old.has(line.trim()));
+  const hit = [...TRIAL_POWERS, ...RISKY].find(([, pattern]) => fresh.some((line) => pattern.test(line)) && !needed.some((line) => pattern.test(line)));
   return hit ? `It adds code that ${hit[0]}.` : '';
 }
 // Stricter than Shrink's list. The check can reach the person's real folder through links, so writing counts too.

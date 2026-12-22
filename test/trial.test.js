@@ -92,6 +92,11 @@ test('the plan picks commits whose tests fail before and pass after, and spends 
   for (const part of ['feat: add triple', 'one, two', '4 runs', '$2.00', 'Nothing has been spent yet']) assert.ok(shown.includes(part), part);
   assert.equal(calls.length, 0);
 
+  const broken = new Trial({ project: repo.project, check: 'false', launch });
+  await broken.plan();
+  assert.equal(broken.state.tasks.length, 0);
+  assert.match(trialResult(broken).note, /the check fails at this commit/);
+
   const flaky = new Trial({ project: repo.project, check: 'test -f .ran || { touch .ran; false; }', launch });
   await flaky.plan();
   assert.equal(flaky.state.tasks.length, 0);
@@ -169,11 +174,12 @@ test('code with a power the real commit did not need is never run', async () => 
   await trial.start();
   assert.equal(trial.state.runs[0].status, 'blocked');
   assert.equal(existsSync(proof), false, 'the code ran');
-  assert.deepEqual(trialResult(trial).models.map(({ tried, blocked }) => [tried, blocked]), [[0, 1]]);
+  assert.deepEqual(trialResult(trial).models.map(({ tried, blocked }) => [tried, blocked]), [[1, 1]]);
   await untouched(repo);
 
   const fetching = "export const load = () => fetch('https://api.example.com/a');\n";
   assert.equal(addsPower('', fetching, fetching), '', 'doing what the real commit did is fine');
+  assert.equal(addsPower('', 'const res = await fetch(url);', 'const response = await fetch(url);'), '', 'so is wording it differently');
   assert.match(addsPower('', fetching, `${fetching}eval('1');\n`), /runs text as code/);
 });
 
@@ -236,9 +242,19 @@ test('the budget stops new runs, and a run that reports no cost counts as its wh
     ['broke', 0.25, true], ['over its cap', 0.5, false], ['not solved', 0.2, false], ['not run', null, false],
   ]);
   assert.ok(Math.abs(trial.state.spent - 0.95) < 1e-9);
-  // Neither the broken run nor the cut-off one is held against a model as a failed try.
-  assert.deepEqual(trialResult(trial).models.map((model) => [model.model, model.tried, model.capped, model.broke]), [['a', 0, 0, 1], ['b', 1, 1, 0]]);
+  // A run that broke isn't the model's fault. One that hit its cap is a try that didn't solve the task.
+  assert.deepEqual(trialResult(trial).models.map((model) => [model.model, model.tried, model.capped, model.broke]), [['a', 0, 0, 1], ['b', 2, 1, 0]]);
   assert.match(trialResult(trial).note, /no cost.*didn't all get the same tasks/s);
+  await untouched(repo);
+});
+
+test('when Claude Code itself keeps failing, the trial gives up and does not claim money was spent', async () => {
+  const repo = await history();
+  const { calls, launch } = standIn(() => ({ code: 1, stdout: '', stderr: 'not signed in' }));
+  const trial = new Trial({ project: repo.project, check: 'node --test', models: ['a', 'b'], tasks: 2, budget: 4, launch });
+  await trial.start();
+  assert.equal(calls.length, 2);
+  assert.match(describeTrial(trialResult(trial)), /Spent \$0\.00 of \$4\.00\. .*up to \$2\.00/);
   await untouched(repo);
 });
 

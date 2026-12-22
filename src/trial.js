@@ -20,7 +20,8 @@ const RUN_TIME = 30 * 60_000;
 const LEFT_BEHIND = 24 * 60 * 60_000;
 // Build output is never shared with a copy: the person's next build could pick up what a trial model wrote.
 const LINKED = INSTALLED.filter((name) => name !== 'target');
-const TRIED = ['solved', 'not solved'];
+// A run that hit its cap or wrote code we won't run is a try that didn't solve the task. Leaving it out would flatter the model.
+const TRIED = ['solved', 'not solved', 'over its cap', 'blocked'];
 
 const fingerprint = (content) => createHash('sha256').update(content).digest('hex');
 // Commit messages and model errors end up on a terminal, so hidden control codes are removed.
@@ -308,9 +309,11 @@ export class Trial {
 
   async runAll() {
     const { state } = this;
+    let failures = 0; // runs in a row where Claude Code itself failed, for example because nobody is signed in
     for (const run of state.runs) {
       if (this.stopped) Object.assign(run, { status: 'not run', reason: 'the trial was stopped' });
       else if (state.spent + state.cap > state.budget + 1e-9) Object.assign(run, { status: 'not run', reason: 'it could have passed the budget' });
+      else if (failures >= 2) Object.assign(run, { status: 'not run', reason: 'Claude Code failed twice in a row' });
       else {
         run.status = 'running';
         this.onChange(state);
@@ -323,6 +326,7 @@ export class Trial {
           return { status: 'broke', reason: oneLine(error.message) };
         });
         Object.assign(run, outcome);
+        failures = run.status === 'broke' && run.costUnknown ? failures + 1 : 0;
       }
       this.onChange(state);
     }
@@ -412,9 +416,9 @@ export function trialResult(trial) {
     const capped = runs.filter((run) => run.status === 'over its cap');
     return {
       model, solved, tried: tried.length, capped: capped.length, broke: runs.filter((run) => run.status === 'broke').length, blocked: runs.filter((run) => run.status === 'blocked').length,
-      dollars: sum(runs),
+      dollars: sum(runs), dollarsUnknown: runs.some((run) => run.costUnknown),
       // A run that broke isn't the model's work, so its cost is left out of the price of a solved task.
-      dollarsPerSolved: solved ? sum([...tried, ...capped]) / solved : null,
+      dollarsPerSolved: solved ? sum(tried) / solved : null,
       medianSeconds: median(tried.map((run) => run.seconds)),
     };
   });
@@ -430,12 +434,12 @@ export function trialResult(trial) {
     notes.push("Dollars are API list prices. On a plan, runs use up the plan's limits instead.");
   }
   if (state.phase === 'stopped') notes.push('The trial was stopped before it finished.');
-  if (state.runs.some((run) => run.costUnknown)) notes.push('Some runs reported no cost, so their whole cap is counted.');
-  if (state.runs.some((run) => run.status === 'blocked')) notes.push("Blocked runs wrote code that could reach the network, start programs or delete files, which the real commit didn't. Compressly didn't run that code, so they don't count as tries.");
+  if (state.runs.some((run) => run.costUnknown)) notes.push('Some runs reported no cost, so their whole cap is held back from the budget.');
+  if (state.runs.some((run) => run.status === 'blocked')) notes.push("Blocked runs wrote code that could reach the network, start programs or delete files, which the real commit didn't. Compressly didn't run that code, so the task counts as not solved.");
   if (state.runs.some((run) => run.status === 'not run')) notes.push("Some runs didn't happen, so the models didn't all get the same tasks.");
   return {
     job: 'shrink', kind: 'trial', status: state.phase, project: trial.project.name, check: trial.check,
-    budget: state.budget, spent: state.spent,
+    budget: state.budget, cap: state.cap, spent: state.spent, spentUnknown: sum(state.runs.filter((run) => run.costUnknown)),
     tasks: state.tasks.map(({ commit, title }) => ({ commit, title })),
     models,
     runs: state.runs.map((run) => ({ ...run })),
@@ -450,19 +454,20 @@ export function describeTrial(result, paint = {}) {
   if (result.tasks.length) rows.push('', ...result.tasks.map((task) => `  ${task.commit.slice(0, 8)}  ${task.title}`));
   if (result.status === 'planned' && result.runs.length) {
     rows.push('', `Models: ${result.models.map((item) => item.model).join(', ')}`,
-      `${count(result.runs.length, 'run')}, sharing a budget of ${money(result.budget)}. No run starts that could pass it, though a run's last request can go a little over its share.`,
+      `${count(result.runs.length, 'run')}, sharing a budget of ${money(result.budget)}, up to ${money(result.cap)} each. No run starts that could pass it, though a run's last request can go a little over its share.`,
       'Nothing has been spent yet.');
   } else if (result.runs.length) {
     const table = [['model', 'result', 'spent', 'per solved', 'median time'], ...result.models.map((item) => [
       item.model,
       [item.tried ? `solved ${item.solved} of ${item.tried}` : 'no try finished', item.capped ? `${item.capped} over its cap` : '', item.broke ? `${item.broke} broke` : '', item.blocked ? `${item.blocked} blocked` : ''].filter(Boolean).join(', '),
-      money(item.dollars),
+      item.dollarsUnknown ? `up to ${money(item.dollars)}` : money(item.dollars),
       item.dollarsPerSolved === null ? '-' : money(item.dollarsPerSolved),
       item.medianSeconds === null ? '-' : `${Math.round(item.medianSeconds)} s`,
     ])];
     const wide = table[0].map((_, i) => Math.max(...table.map((row) => row[i].length)));
     rows.push('', ...table.map((row) => row.map((cell, i) => cell.padEnd(wide[i])).join('  ').trimEnd()));
-    rows.push('', `Spent ${money(result.spent)} of ${money(result.budget)}.`);
+    const known = result.spent - result.spentUnknown;
+    rows.push('', `Spent ${money(known)} of ${money(result.budget)}.${result.spentUnknown ? ` Runs that didn't report a cost may have added up to ${money(result.spentUnknown)}.` : ''}`);
   }
   if (result.note) rows.push('', quiet(result.note));
   return rows.join('\n');
