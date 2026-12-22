@@ -6,6 +6,7 @@ import { loadConfig } from './config.js';
 import { openProject } from './repo.js';
 import { Run } from './jobs.js';
 import { pickProvider, result } from './cli.js';
+import { hotFilesForProject } from './bill.js';
 
 // Many apps give a tool 60 seconds, and reading a big project takes minutes. So a call answers within this time, finished or not.
 const WAIT = 40_000;
@@ -57,7 +58,8 @@ export async function serveMcp({ input = process.stdin, output = process.stdout,
 
   async function start(name, project, wish, given, config) {
     const check = given.check || config.commands[project.root] || project.check;
-    const run = new Run({ project, provider: pickProvider(config, env), job: name, wish, deep: given.deep === true, check, onChange() {} });
+    const hot = name === 'shrink' ? await hotFilesForProject(project.root, { env }) : [];
+    const run = new Run({ project, provider: pickProvider(config, env), job: name, wish, deep: given.deep === true, check, hot, onChange() {} });
     const work = async () => {
       try {
         await run.start();

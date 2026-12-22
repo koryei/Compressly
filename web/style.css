@@ -193,6 +193,13 @@ main { min-width: 0; min-height: 0; overflow: auto; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 40px; }
 .top5 li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 7px 0; border-bottom: 1px solid var(--edge); }
 .top5 span { min-width: 0; overflow-wrap: anywhere; }
+.hotfiles li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--edge); }
+.hotfiles span { min-width: 0; display: grid; gap: 2px; }
+.hotfiles code { overflow-wrap: anywhere; color: var(--ink); }
+.hotfiles data { white-space: nowrap; }
+.hotfiles data small { margin-right: 4px; }
+.filelink { justify-self: start; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--edge); }
+@media (hover: hover) { .filelink:hover { text-decoration-color: var(--blue-text); } .filelink:hover code { color: var(--blue-text); } }
 
 /* During a job */
 .run { height: 100%; display: grid; grid-template-rows: auto minmax(90px, 24%) minmax(0, 1fr); }

@@ -32,6 +32,7 @@
   - Worked example at list prices, not a measurement: coming back to 150,000 tokens on Opus 5.6 after an hour costs about $1.20. Shortened first, it is about $0.50, assuming a 5,000-token summary and 45,000 tokens afterwards. Never coming back wastes about $0.13.
   - It can't help inside T3 Code, which has its own switch and a fixed 200,000 start (checked in version 0.1.17). On the home server all Claude work runs there.
   - Still to do: see it happen in a real terminal session, then compare bills before and after.
+- **Most-read files tie the bill back to shrinking the project** (Dec 22 2026). The log reader keeps project-relative paths for `Read` tool calls and clean single-file read-only shell commands (`cat`, `head`, `tail`, `sed` without `-i`, `nl`, `bat`), dropping files outside the session's folder, multi-file commands whose token split is unknown, and secret files. Each file's dollar figure is a rough upper limit (saving it once, then reading it again on later requests until compaction, capped at each request's actual saved and read tokens). `compressly shrink` reads the last 30 days for that project and puts a `"files your AI reads most"` look first on pass 1.
 - **Trial agents get no shell.** They get file tools only, confined to a throwaway copy. Compressly runs the check itself. The limits live in `src/guard.js`.
 - **Trial tasks give the tests to the model.** Hidden tests punish a model for wording a commit message left out, as `eb087582` showed in Part 1. The model sees the commit's tests, and they are put back before grading.
 - **Trial results are small samples.** Always show solved out of tried, never a bare "best model".
@@ -41,7 +42,7 @@
 ```js
 // src/logs.js
 export function logFolders(env = process.env)         // existing "projects" folders: each comma-separated CLAUDE_CONFIG_DIR, otherwise ~/.claude and ~/.config/claude
-export async function readLogs({ folders, since, until }) // times in ms -> { requests: Request[], files, unreadable, missingFiles, records: [{ conversation, from, at, models }] } (records: Claude Code's own totals)
+export async function readLogs({ folders, since, until, projectRoot }) // times in ms -> { requests: Request[], files, unreadable, missingFiles, records: [{ conversation, from, at, models }] } (records: Claude Code's own totals)
 // Request, sorted by time inside each session:
 { id, session, project, model, at,            // session = unique per log file; project = last part of the session's first cwd
   input, write5m, write1h, read, output,      // tokens
@@ -49,7 +50,7 @@ export async function readLogs({ folders, since, until }) // times in ms -> { re
   side,                                       // true for a subagent
   fast, geo,                                  // usage.speed === 'fast'; usage.inference_geo
   compacted,                                  // true if a compaction came right before it
-  added: [{ tool, tokens }] }                 // tool results new in this request; tokens = characters / 4, an estimate
+  added: [{ tool, tokens, file? }] }          // tool results new in this request; tokens = characters / 4, an estimate; file = project-relative POSIX path when one non-secret project file was read
 // src/prices.js
 export const PRICES_READ_ON = '2026-12-21'
 export function priceOf(model, promptTokens)          // -> { input, write5m, write1h, read, output } per million tokens, or null
@@ -60,11 +61,13 @@ export function analyse(requests, { since, records }) // -> Report. Requests bef
   parts: { read, write, output, input, unlisted },      // dollars, adding up to dollars
   models: [{ model, requests, dollars }],     // most expensive first
   projects: [{ project, dollars }],
+  files: [{ project, path, reads, tokens, dollars }],   // dearest first; dollars is a rough upper limit
   waste: [{ id, kind: 'measured'|'ceiling', dollars, share, count, title, why, fix }], // most expensive first; share is 0..1 of dollars
   redone, redoneShare }                       // measured waste only
 export function compare(now, before) // -> { enough, reason } or { enough: true, dollarsPerActiveDay: [before, now], redoneShare: [before, now] }
 // src/bill.js
 export async function makeBill({ days = 30, now = Date.now(), env = process.env }) // -> { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn, ...Report, before: compare() result }
+export async function hotFilesForProject(projectRoot, { days = 30, now = Date.now(), env = process.env }) // -> [{ project, path, reads, tokens, dollars }] for one project
 export function describeBill(bill, paint)             // plain text for a person
 // src/sentry.js  (the Guard; guard.js already means safety limits)
 export async function setGuard(mode, { env })         // 'on'|'off'|'status' -> { on, file, changed, idle: { turnedOff, from } }

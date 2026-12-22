@@ -5,6 +5,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
+import { hotFilesForProject } from '../src/bill.js';
+import { planLooks } from '../src/prompts.js';
 import { makeProject, lines } from './helpers.js';
 
 process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
@@ -48,7 +50,68 @@ test('--bill --json adds up the period, keeps the earlier one apart and needs no
   assert.ok(Math.abs(bill.dollars - 3.9) < 1e-9, `${bill.dollars}`);
   assert.equal(bill.before.enough, true);
   assert.ok(Math.abs(bill.before.dollarsPerActiveDay[0] - 0.8) < 1e-9);
-  for (const field of ['pricesReadOn', 'sessions', 'activeDays', 'from', 'to', 'unpriced', 'parts', 'models', 'projects', 'waste', 'redone', 'redoneShare']) assert.ok(field in bill, field);
+  for (const field of ['pricesReadOn', 'sessions', 'activeDays', 'from', 'to', 'unpriced', 'parts', 'models', 'projects', 'files', 'waste', 'redone', 'redoneShare']) assert.ok(field in bill, field);
+});
+
+test('--bill lists most-read files within 80 columns and hotFilesForProject feeds Shrink first', async () => {
+  const project = await makeProject({
+    'src/deep/nested/folder/very-long-file-name-for-testing.js': 'export const a = 1;\n',
+    'test/unit.test.js': 'export const t = 1;\n',
+    'README.md': '# hi\n',
+  });
+  const config = mkdtempSync(join(tmpdir(), 'compressly-claude-'));
+  await mkdir(join(config, 'projects', 'p'), { recursive: true });
+  const t0 = new Date(Date.now() - 60_000).toISOString();
+  const t1 = new Date(Date.now() - 50_000).toISOString();
+  const longRel = 'src/deep/nested/folder/very-long-file-name-for-testing.js';
+  await writeFile(join(config, 'projects', 'p', 'session.jsonl'), lines(
+    {
+      type: 'assistant', timestamp: t0, cwd: project.root,
+      message: {
+        id: 'm1', model: 'claude-opus-5-6',
+        content: [
+          { type: 'tool_use', id: 'u1', name: 'Read', input: { file_path: join(project.root, longRel) } },
+          { type: 'tool_use', id: 'u2', name: 'Read', input: { file_path: join(project.root, 'test/unit.test.js') } },
+          { type: 'tool_use', id: 'u3', name: 'Read', input: { file_path: join(project.root, 'README.md') } },
+        ],
+        usage: { input_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 50 },
+      },
+    },
+    {
+      type: 'user', timestamp: t0, cwd: project.root,
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 'u1', content: 'x'.repeat(20_000) },
+          { type: 'tool_result', tool_use_id: 'u2', content: 'y'.repeat(16_000) },
+          { type: 'tool_result', tool_use_id: 'u3', content: 'z'.repeat(12_000) },
+        ],
+      },
+    },
+    {
+      type: 'assistant', timestamp: t1, cwd: project.root,
+      message: {
+        id: 'm2', model: 'claude-opus-5-6', content: [],
+        usage: { input_tokens: 0, cache_creation: { ephemeral_1h_input_tokens: 15_000, ephemeral_5m_input_tokens: 0 }, cache_read_input_tokens: 0, output_tokens: 10 },
+      },
+    },
+  ));
+  const { code, out } = await cli(['shrink', '--bill'], config);
+  assert.equal(code, 0);
+  assert.match(out, /Most-read files \(rough upper limits\)/);
+  assert.match(out, /very-long-file-name-for-testing\.js/);
+  assert.doesNotMatch(out, /you saved|saved you|saved money|savings/i);
+  for (const line of out.split('\n')) assert.ok(line.length <= 80, line);
+
+  const hot = await hotFilesForProject(project.root, { env: { CLAUDE_CONFIG_DIR: config } });
+  assert.deepEqual(hot.map((item) => item.path), [longRel, 'test/unit.test.js', 'README.md']);
+  const looks = planLooks([
+    { path: longRel, text: 'export const a = 1;\n', lines: 1, code: true, test: false, rules: false },
+    { path: 'test/unit.test.js', text: 'export const t = 1;\n', lines: 1, code: true, test: true, rules: false },
+    { path: 'README.md', text: '# hi\n', lines: 1, code: false, test: false, rules: false },
+  ], 'shrink', false, hot);
+  assert.equal(looks[0].name, 'files your AI reads most');
+  assert.match(looks[0].focus, new RegExp(longRel));
+  assert.doesNotMatch(looks[0].focus, /unit\.test\.js|README\.md/);
 });
 
 test('conversation text and control codes never reach the terminal', async () => {

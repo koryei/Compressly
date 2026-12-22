@@ -21,9 +21,9 @@ const MOST_LOOKS = 8; // looks read at the same time, if the project is small en
 const TRIED_TITLES = 40; // how many changes already undone are named at the end of a request
 
 export class Run {
-  constructor({ project, provider, job, wish, check, deep = false, earlier = [], onChange }) {
+  constructor({ project, provider, job, wish, check, deep = false, earlier = [], hot = [], onChange }) {
     // earlier holds the questions and answers before this one, so a follow-up can build on them.
-    Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, deep: job === 'ask' && deep, earlier: earlier.slice(-MOST_EARLIER), notify: onChange });
+    Object.assign(this, { project, provider, job, wish: plain(wish, 4000), command: check, deep: job === 'ask' && deep, earlier: earlier.slice(-MOST_EARLIER), hot: Array.isArray(hot) ? hot : [], notify: onChange });
     this.stopper = new AbortController();
     // looks, looked and missed count every look of every pass: how many were planned, how many ran to their end
     // (whether or not an answer arrived), and how many of those were lost. They only grow, so the numbers stay
@@ -193,7 +193,7 @@ export class Run {
     while (true) {
       const before = this.keptLines();
       const { open, tokens } = await this.opener(files, pass);
-      const looks = this.beginPass(planLooks(files, 'shrink'), pass);
+      const looks = this.beginPass(planLooks(files, 'shrink', false, pass === 1 ? this.hot : []), pass);
       let lost = false;
       try {
         await this.runPass(looks, open, tokens);

@@ -209,3 +209,70 @@ test('log folders come from CLAUDE_CONFIG_DIR, otherwise the usual places, and o
   assert.deepEqual(logFolders({ HOME: home, CLAUDE_CONFIG_DIR: chosen }), [join(home, 'work/projects'), join(home, 'other/projects')]);
   assert.deepEqual(logFolders({ HOME: home, CLAUDE_CONFIG_DIR: join(home, 'missing') }), []);
 });
+
+test('Read and single-file shell reads keep project-relative paths only, dropping writes, multi-file reads and secrets', async (t) => {
+  const found = await read(t, {
+    'shop/one.jsonl': [
+      answer('a', 1, {
+        cwd: '/home/SECRET_PARENT/shop',
+        parts: [
+          call('r1', 'Read', { file_path: '/home/SECRET_PARENT/shop/src/app.js' }),
+          call('r2', 'Read', { file_path: '/home/SECRET_PARENT/other/secret.js' }),
+          call('r3', 'Read', { file_path: '/home/SECRET_PARENT/shop/.env' }),
+          call('b1', 'Bash', { command: "cd src && sed -n '1,10p;20,30p' util.js | head -n 5" }),
+          call('b2', 'Bash', { command: 'nl -ba src/app.js 2>/dev/null' }),
+          call('b3', 'Bash', { command: 'cat src/a.js src/b.js' }),
+          call('b4', 'Bash', { command: 'cat > src/app.js' }),
+          call('b5', 'Bash', { command: "sed -i 's/a/b/' src/app.js" }),
+          call('b6', 'Bash', { command: 'grep foo src/app.js | head -n 5' }),
+          call('b7', 'Bash', { command: 'tail +10 src/tail.js' }),
+        ],
+      }),
+      result(2, 'r1', 'x'.repeat(400)),
+      result(3, 'r2', 'x'.repeat(400)),
+      result(4, 'r3', 'x'.repeat(400)),
+      result(5, 'b1', 'x'.repeat(800)),
+      result(6, 'b2', 'x'.repeat(200)),
+      result(7, 'b3', 'x'.repeat(400)),
+      result(8, 'b4', 'x'.repeat(400)),
+      result(9, 'b5', 'x'.repeat(400)),
+      result(10, 'b6', 'x'.repeat(400)),
+      result(11, 'b7', 'x'.repeat(120)),
+      answer('b', 12, { cwd: '/home/SECRET_PARENT/shop' }),
+    ],
+  });
+  const added = byId(found).b.added;
+  assert.deepEqual(added.filter((item) => item.file).map((item) => [item.tool, item.file, item.tokens]), [
+    ['Read', 'src/app.js', 100],
+    ['Bash', 'src/util.js', 200],
+    ['Bash', 'src/app.js', 50],
+    ['Bash', 'src/tail.js', 30],
+  ]);
+  assert.doesNotMatch(JSON.stringify(found), /SECRET_PARENT|\.env/);
+});
+
+test('Windows paths normalize to POSIX relative paths, and projectRoot filters to one project', async (t) => {
+  const folder = await makeLogs(t, {
+    'win/one.jsonl': [
+      answer('w1', 1, { cwd: 'C:\\work\\shop', parts: [call('t1', 'Read', { file_path: 'C:\\work\\shop\\src\\main.ts' })] }),
+      result(2, 't1', 'x'.repeat(40)),
+      answer('w2', 3, { cwd: 'C:\\work\\shop' }),
+    ],
+    'a/sub.jsonl': [
+      answer('s1', 1, { cwd: '/work/alpha/packages/web', parts: [call('t2', 'Read', { file_path: 'index.js' })] }),
+      result(2, 't2', 'x'.repeat(80)),
+      answer('s2', 3, { cwd: '/work/alpha/packages/web' }),
+    ],
+    'b/other.jsonl': [
+      answer('o1', 1, { cwd: '/work/beta', parts: [call('t3', 'Read', { file_path: 'other.js' })] }),
+      result(2, 't3', 'x'.repeat(80)),
+      answer('o2', 3, { cwd: '/work/beta' }),
+    ],
+  });
+  const all = await readLogs({ folders: [folder] });
+  assert.equal(byId(all).w2.added[0].file, 'src/main.ts');
+  const alpha = await readLogs({ folders: [folder], projectRoot: '/work/alpha' });
+  assert.deepEqual(alpha.requests.map((r) => r.id), ['s1', 's2']);
+  assert.equal(alpha.requests[1].added[0].file, 'packages/web/index.js');
+  assert.equal(alpha.missingFiles, 0);
+});

@@ -10,10 +10,10 @@ const entry = (id, kind, dollars) => ({ id, kind, dollars, share: dollars / 40, 
 const bill = (changes) => ({
   days: 30, from: 0, to: 0, dollars: 40, parts: { read: 10, write: 26, output: 2, input: 0, unlisted: 2 },
   waste: [entry('cold', 'measured', 4), entry('model', 'ceiling', 20)], redone: 4, redoneShare: 0.1,
-  projects: [{ project: '<img src=x>', dollars: 40 }], models: [], unpriced: { requests: 0, models: [] },
+  projects: [{ project: '<img src=x>', dollars: 40 }], models: [], files: [], unpriced: { requests: 0, models: [] },
   before: { enough: false, reason: 'Not yet.' }, skipped: { files: 0, lines: 0 }, pricesReadOn: '2026-12-21', ...changes,
 });
-const shown = (changes) => billScreen({ days: 30, reading: false, error: '', bill: bill(changes) }, esc);
+const shown = (changes, project = null) => billScreen({ days: 30, reading: false, error: '', project, bill: bill(changes) }, esc);
 
 test('upper limits say "up to", measured waste does not, and shares are right', () => {
   const page = shown();
@@ -41,4 +41,30 @@ test('names from files are escaped, and gaps in the bill are said out loud', () 
   const page = shown({ skipped: { files: 2, lines: 0 }, unpriced: { requests: 3, models: ['claude-new'] } });
   assert.match(page, /incomplete: 2 log files/);
   assert.match(page, /3 requests had no price here/);
+});
+
+test('most-read files escape names, link open-project files, and offer Shrink only for matching code files', () => {
+  const files = [
+    { project: 'app', path: 'src/app.js', reads: 4, tokens: 12000, dollars: 0.42 },
+    { project: 'app', path: 'README.md', reads: 2, tokens: 3000, dollars: 0.05 },
+    { project: 'other', path: '<svg onload=1>.js', reads: 1, tokens: 500, dollars: 0.01 },
+  ];
+  const bare = shown({ files });
+  assert.match(bare, /Most-read files/);
+  assert.match(bare, /up to<\/small> \$0\.42/);
+  assert.match(bare, /4 reads, ~12,000 tokens/);
+  assert.doesNotMatch(bare, /<svg/);
+  assert.doesNotMatch(bare, /Shrink these files first/);
+
+  const project = {
+    name: 'app',
+    files: [
+      { path: 'src/app.js', code: true, test: false },
+      { path: 'README.md', code: false, test: false },
+    ],
+  };
+  const open = shown({ files }, project);
+  assert.match(open, /data-act="file" data-path="src\/app\.js"/);
+  assert.match(open, /data-act="shrinkhot"/);
+  assert.match(open, /1 most-read code file in app/);
 });

@@ -378,7 +378,7 @@ function drawShrink(main) {
     $(`#panel-${id}`, main).hidden = tab !== id;
   }
   const box = $('.bill', main);
-  if (paint(box, billScreen(bill, esc))) dressBill(box, bill.bill);
+  if (paint(box, billScreen({ ...bill, project: state.project }, esc))) dressBill(box, bill.bill);
   const status = $('#billstatus', main);
   const said = billStatus(bill);
   if (status.textContent !== said) status.textContent = said;
@@ -498,6 +498,20 @@ const actions = {
   closefile: () => { opened = null; draw(); },
   tab: ({ tab: next }) => { tab = next; draw(); },
   readbill: () => readBill(),
+  shrinkhot() {
+    const project = state.project;
+    const files = bill.bill?.files || [];
+    const code = new Set((project?.files || []).filter((file) => file.code && !file.test).map((file) => file.path));
+    const hot = project ? files.filter((item) => item.project === project.name && code.has(item.path)).slice(0, 5).map((item) => item.path) : [];
+    tab = 'code';
+    opened = null;
+    draw();
+    const wish = $('#wish');
+    if (wish && hot.length) {
+      wish.value = `Start with the files Claude Code reads most: ${hot.join(', ')}`;
+      wish.focus();
+    }
+  },
   item: ({ id }) => choose(id),
   cite: ({ n }) => { const s = state.run.sources[n - 1]; point = state.run.answer.split('\n').findIndex((row) => row.includes(`[[${n}]]`)); return s && showFile(s.path, s.line); },
   sample: async () => { tell('Getting a copy of Fastify. This takes a few seconds.'); await call('sample'); await fresh(); entered(); },

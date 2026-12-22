@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { loadConfig, makeProvider } from './config.js';
 import { openProject, estimateTokens } from './repo.js';
 import { Run, JOBS } from './jobs.js';
-import { makeBill, describeBill } from './bill.js';
+import { makeBill, describeBill, hotFilesForProject } from './bill.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
 
@@ -248,10 +248,13 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
     const provider = pickProvider(config, env);
     const project = await openProject(resolve(values.in || (job === 'ask' ? '.' : words[0] || '.')));
     const check = values.check || config.commands[project.root] || project.check;
+    const hot = job === 'shrink' ? await hotFilesForProject(project.root, { env }) : [];
+    const hotCode = hot.filter((item) => project.files.some((file) => file.path === item.path && file.code && !file.test && !file.rules)).slice(0, 10);
+    if (hotCode.length) note(`Starting with the ${count(hotCode.length, 'code file')} Claude Code read most here: ${hotCode.slice(0, 3).map((item) => item.path).join(', ')}${hotCode.length > 3 ? ` and ${hotCode.length - 3} more` : ''}.`);
     const told = new Set();
     const once = (id, text) => { if (!told.has(id)) { told.add(id); note(text); } };
     run = new Run({
-      project, provider, job, wish: question || values.focus || '', check, deep: values.deep,
+      project, provider, job, wish: question || values.focus || '', check, deep: values.deep, hot,
       onChange() {
         const { state } = run;
         if (state.phase === 'checking') once('checking', `First I make sure your check passes: ${check}`);

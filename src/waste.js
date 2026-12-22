@@ -77,19 +77,21 @@ function reasonFor(request, before, minutesKept) {
   return request.at - before.at > minutesKept * 60_000 ? 'cold' : 'lost';
 }
 
-/** Walks one session in order and reports each piece of waste to `spend`. */
-function followSession(requests, since, report) {
+/** Walks one session in order and reports each piece of waste to `spend` and each read file to `readFile`. */
+function followSession(requests, since, report, readFile) {
   let before = null;
   let minutesKept = 5; // how long the cache lives, going by the last save. A request that only read says nothing about it
   let heldResults = 0; // tokens of long results still sitting in the conversation
   let uncounted = 0; // long results that haven't cost anything we can price yet
+  let heldFiles = new Map(); // file path -> estimated tokens sitting in this conversation from reads inside the period
   for (const request of requests) {
     if (request.previous) { // this file carries on from another one
       before = request.previous;
       if (written(before)) minutesKept = before.write1h > 0 ? 60 : 5;
     }
-    if (request.compacted) { heldResults = 0; uncounted = 0; }
-    const spend = request.at >= since ? report : () => {}; // earlier requests are history, not part of this bill
+    if (request.compacted) { heldResults = 0; uncounted = 0; heldFiles = new Map(); }
+    const inPeriod = request.at >= since;
+    const spend = inPeriod ? report : () => {}; // earlier requests are history, not part of this bill
     const longResults = request.added.filter((result) => result.tokens > LONG_RESULT);
     const newResults = longResults.reduce((sum, result) => sum + result.tokens, 0);
     uncounted += longResults.length;
@@ -108,6 +110,28 @@ function followSession(requests, since, report) {
       const resultDollars = (savedNow + readAgain) / 1e6;
       spend('output', resultDollars, uncounted);
       if (resultDollars > 0) uncounted = 0;
+    }
+    if (inPeriod) {
+      const addedFiles = new Map();
+      for (const item of request.added) {
+        if (!item.file) continue;
+        readFile(request.project, item.file, { reads: 1, tokens: item.tokens, dollars: 0 });
+        addedFiles.set(item.file, (addedFiles.get(item.file) || 0) + item.tokens);
+      }
+      if (rates) {
+        const sumNew = [...addedFiles.values()].reduce((sum, tokens) => sum + tokens, 0);
+        if (sumNew > 0) {
+          const scale = Math.min(1, (written(request) + request.input) / sumNew);
+          const rate = savingRate(request, rates);
+          for (const [file, tokens] of addedFiles) readFile(request.project, file, { dollars: tokens * scale * rate / 1e6 });
+        }
+        const sumHeld = [...heldFiles.values()].reduce((sum, tokens) => sum + tokens, 0);
+        if (sumHeld > 0) {
+          const scale = Math.min(1, request.read / sumHeld);
+          for (const [file, tokens] of heldFiles) readFile(request.project, file, { dollars: tokens * scale * rates.read / 1e6 });
+        }
+      }
+      for (const [file, tokens] of addedFiles) heldFiles.set(file, (heldFiles.get(file) || 0) + tokens);
     }
     heldResults += newResults;
     if (written(request)) minutesKept = request.write1h > 0 ? 60 : 5;
@@ -196,8 +220,17 @@ export function analyse(all, { since = -Infinity, records = [] } = {}) {
     found.get(id).dollars += amount;
     found.get(id).count += count;
   };
+  const files = new Map();
+  const readFile = (project, path, { reads = 0, tokens = 0, dollars: amount = 0 }) => {
+    const key = `${project}\0${path}`;
+    const entry = files.get(key) || { project, path, reads: 0, tokens: 0, dollars: 0 };
+    entry.reads += reads;
+    entry.tokens += tokens;
+    entry.dollars += amount;
+    files.set(key, entry);
+  };
   const conversations = groupByConversation(all);
-  for (const session of conversations.values()) followSession(session, since, spend);
+  for (const session of conversations.values()) followSession(session, since, spend, readFile);
 
   const waste = [...found].filter(([, total]) => total.dollars > 0).map(([id, total]) => {
     const { kind, title, why, fix } = WASTE[id];
@@ -211,6 +244,7 @@ export function analyse(all, { since = -Infinity, records = [] } = {}) {
     parts,
     models: [...models.values()].sort(byDollars),
     projects: [...projects].map(([project, total]) => ({ project, dollars: total })).sort(byDollars),
+    files: [...files.values()].sort((a, b) => b.dollars - a.dollars || b.tokens - a.tokens || b.reads - a.reads || (a.path < b.path ? -1 : 1)),
     waste, redone, redoneShare: dollars ? redone / dollars : 0,
   };
 }
