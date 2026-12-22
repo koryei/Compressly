@@ -3,7 +3,9 @@
 A local IDE that gives an AI model a whole repository at once to shrink it, find security holes, or answer questions. Made for the SubQ Contextmaxxing contest. Current status and decisions are in [PLAN.md](PLAN.md).
 
 ## Rules
-- Compressly has exactly three jobs: Shrink, Protect and Ask. Don't add a fourth.
+- Compressly has exactly three jobs: Shrink, Protect and Ask. Don't add a fourth. Shrink covers the code and the AI bill.
+- The AI bill never keeps or prints conversation text, never adds ceilings together, and never says Compressly saved someone money.
+- Never run `shrink --trial --yes` without the owner's say-so: it spends real money.
 - No added packages. Node 22 or newer, plain JavaScript modules, plain HTML and CSS.
 - Never edit the user's own folder. All changes go through `src/workshop.js`. The one thing that runs there is "Check now", which is the user's own command.
 - Safety limits belong in `src/guard.js` as code, not only in the prompt.
@@ -14,9 +16,10 @@ A local IDE that gives an AI model a whole repository at once to shrink it, find
 - `bin/compressly.js` starts the window, or hands a job to `src/cli.js`, the terminal version. Its `--json` shape is a promise to other programs: add to it, don't rename.
 - `src/mcp.js` is the same three jobs for coding agents. It calls `src/jobs.js` and has no logic of its own.
 - `src/pace.js` keeps requests under SubQ's limits; `src/second.js` asks Snap whether quotes prove a claim; `src/fit.js` matches edits whose spacing differs; `src/syntax.js` spots broken code early; `src/repeats.js` and `src/unused.js` count copies and unmentioned names.
+- `src/logs.js` reads Claude Code's logs as numbers only; `src/prices.js` list prices (update `PRICES_READ_ON` with them); `src/waste.js` the waste rules; `src/bill.js` the Receipt; `src/sentry.js` the Guard hook; `src/trial.js` the model trial, with its limits in `src/guard.js`.
 - `examples/` real results that were checked one by one.
 - `src/server.js` local server and button actions; `src/jobs.js` the three jobs; `src/workshop.js` the separate copy; `src/guard.js` safety limits; `src/prompts.js` what the model is told; `src/model.js` talks to the provider; `src/repo.js` reads a project; `src/config.js` settings in `~/.compressly`.
-- `web/` the screen. `pixels.js` draws the star, the numbers and the code map.
+- `web/` the screen. `pixels.js` draws the star, the numbers and the code map; `bill.js` draws the AI bill.
 - `docs/` the website (one page, GitHub Pages from `main` /docs, live at https://koryei.github.io/Compressly/). Plain HTML and CSS; every number is copied from the README, so update both together.
 - `brand/` the poster and the README banner. Same star, blue, typefaces and square pixels everywhere.
 

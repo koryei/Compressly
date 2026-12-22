@@ -81,6 +81,7 @@ Follow each session in time order. `context = input + write5m + write1h + read`.
 3. For each task and model: a new detached copy at the parent commit, the commit's tests added, then `claude -p` with the commit message and "make these tests pass".
 4. Put the commit's tests back, run the check once more, record solved, dollars and seconds. Delete the copy.
 5. Rotate the model order per task. Never start a run when dollars spent + the per-run cap would pass the budget. Per-run cap = budget / (tasks x models). A run cut off by its cap or by a fault is shown as that, not as "failed the task".
+   Code that gains a power the real commit didn't need (network, other programs, deleting files) is never run, and is shown as blocked.
 6. `--yes` is needed to spend. The plan names the commits, the models and the most it can cost.
 
 ## Work, agents and file ownership

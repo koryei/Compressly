@@ -54,7 +54,7 @@ nav .button { min-height: 44px; padding-inline: 20px; }
 
 /* ---- demo ---- */
 .demo { background: var(--ground); }
-.demo h2, .figures h2, .memory h2, .jobs h2, .limit h2 { font-size: clamp(40px, 5.6vw, 92px); max-width: 26ch; }
+.demo h2, .figures h2, .memory h2, .jobs h2, .limit h2, .bill h2 { font-size: clamp(40px, 5.6vw, 92px); max-width: 26ch; }
 .demo video { width: 100%; aspect-ratio: 16 / 9; margin-top: clamp(40px, 5vw, 72px); background: var(--panel); }
 .caption { margin-top: 20px; color: var(--soft); font-size: 16px; max-width: 70ch; }
 
@@ -75,6 +75,7 @@ nav .button { min-height: 44px; padding-inline: 20px; }
 .job:nth-of-type(odd) { background: var(--panel); margin-inline: calc(var(--margin) * -1); padding-inline: var(--margin); }
 .job h3 { font-size: clamp(56px, 9vw, 150px); }
 .job p { font-size: 20px; }
+.job a { color: var(--blue-text); }
 
 /* ---- memory table ---- */
 .memory { background: var(--panel); }
@@ -93,6 +94,19 @@ nav .button { min-height: 44px; padding-inline: 20px; }
 .limit p { font-size: 20px; }
 .limit p + p { margin-top: 20px; }
 .limit a { color: var(--blue-text); }
+
+/* ---- the AI bill ---- */
+.bill { background: var(--panel); }
+.bill .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--margin); margin-top: clamp(32px, 4vw, 56px); align-items: start; }
+.bill p { font-size: 20px; }
+.bill p + p, .bill pre + p { margin-top: 20px; }
+.bill a { color: var(--blue-text); }
+.bill pre { background: var(--ground); padding: 20px 24px; font-size: 16px; overflow-x: auto; }
+.bill ul { list-style: none; padding: 0; margin-top: 20px; font-variant-numeric: tabular-nums; }
+.bill li { display: flex; justify-content: space-between; gap: 16px; padding: 12px 20px; background: var(--raise); }
+.bill li + li { margin-top: 6px; }
+.bill li b { font-weight: 600; white-space: nowrap; }
+.bill .note { margin-top: 16px; color: var(--soft); font-size: 16px; }
 
 /* ---- start ---- */
 .start { background: var(--blue); }
@@ -115,7 +129,7 @@ footer .links a:hover { color: var(--ink); }
   nav a:not(.brand):not(.button) { display: none; }
   .hero { grid-template-columns: 1fr; grid-template-areas: "title" "text" "pixels"; }
   .hero canvas { justify-self: start; max-width: 300px; }
-  .figures .row, .start .cols, .limit, .job { grid-template-columns: 1fr; }
+  .figures .row, .start .cols, .bill .cols, .limit, .job { grid-template-columns: 1fr; }
   .figures .field { min-height: 220px; }
   .job { gap: 12px; }
   body { font-size: 17px; }
