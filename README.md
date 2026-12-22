@@ -89,6 +89,8 @@ One real example. This is **one computer over two days, not an average**:
 
 We checked the total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there.
 
+A second example, over 30 days, comes from [T3 Code](https://t3.codes)'s own usage count and not from the bill. The same person's Claude work there was 721 turns and 2.87 billion tokens. About 97% of what Claude read came from its cache, which means it was mostly the same conversations being read again. On average, one turn read about 4 million tokens and wrote about 16,000. That count has no models or prices in it, so we give no dollar amount.
+
 How to read it:
 - **Dollars are API list prices.** On a Pro, Max or Ultra plan it is not what you paid.
 - **Measured** is money that paid for work you had already paid for once.
