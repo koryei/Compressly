@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
+import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -167,13 +168,14 @@ const theirs = {
 test('on adds both hooks beside other people\'s, on again changes nothing, off puts it all back', async () => {
   const original = `${JSON.stringify(theirs, null, 4)}\n`;
   const { file, env, read, json } = await claude(original);
-  assert.deepEqual(await setGuard('status', { env }), { on: false, file, changed: false });
+  assert.deepEqual(await setGuard('status', { env }), { on: false, file, changed: false, idle: { turnedOff: false, from: null } });
 
-  assert.deepEqual(await setGuard('on', { env }), { on: true, file, changed: true });
+  assert.deepEqual(await setGuard('on', { env }), { on: true, file, changed: true, idle: { turnedOff: false, from: 100_000 } });
   const added = await json();
   assert.deepEqual(added.hooks.UserPromptSubmit[0], theirs.hooks.UserPromptSubmit[0]);
   assert.deepEqual(added.hooks.PreToolUse, theirs.hooks.PreToolUse);
-  assert.deepEqual(Object.keys(added), Object.keys(theirs));
+  assert.deepEqual(Object.keys(added), [...Object.keys(theirs), 'env']);
+  assert.deepEqual(added.env, { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' });
   assert.equal(added.hooks.SessionStart[0].matcher, 'resume');
   const [ours] = added.hooks.UserPromptSubmit[1].hooks;
   assert.equal(ours.command, process.execPath);
@@ -182,10 +184,10 @@ test('on adds both hooks beside other people\'s, on again changes nothing, off p
   assert.match(await read(), /\n {4}"model"/, 'their indentation is kept');
 
   const once = await read();
-  assert.deepEqual(await setGuard('on', { env }), { on: true, file, changed: false });
+  assert.deepEqual(await setGuard('on', { env }), { on: true, file, changed: false, idle: { turnedOff: false, from: 100_000 } });
   assert.equal(await read(), once);
 
-  assert.deepEqual(await setGuard('off', { env }), { on: false, file, changed: true });
+  assert.deepEqual(await setGuard('off', { env }), { on: false, file, changed: true, idle: { turnedOff: false, from: null } });
   assert.equal(await read(), original);
   assert.equal(await readFile(`${file}.before-compressly`, 'utf8'), original);
 });
@@ -228,6 +230,60 @@ test('off keeps what someone changed while the guard was on', async () => {
   assert.deepEqual(await json(), { theme: 'light' });
 });
 
+const SIZE = 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS';
+
+test('a size the person chose, or shortening they turned off, is left alone', async () => {
+  const chosen = await claude(JSON.stringify({ env: { [SIZE]: '150000' } }));
+  assert.deepEqual((await setGuard('on', chosen)).idle, { turnedOff: false, from: 150_000 });
+  await writeFile(chosen.file, `${await chosen.read()} `); // edited since, so it is undone piece by piece
+  await setGuard('off', chosen);
+  assert.deepEqual(await chosen.json(), { env: { [SIZE]: '150000' } });
+
+  for (const original of [{ idleCompaction: false }, { autoCompactEnabled: false }, { env: { DISABLE_AUTO_COMPACT: '1' } }]) {
+    const { env, json } = await claude(JSON.stringify(original));
+    const result = await setGuard('on', { env });
+    assert.deepEqual([result.on, result.idle], [true, { turnedOff: true, from: null }]);
+    assert.deepEqual((await json()).env, original.env);
+  }
+});
+
+test('off takes out only the size we added, even after other edits', async () => {
+  const cases = [
+    [{}, (settings) => settings, {}],
+    [{ env: {} }, (settings) => settings, { env: {} }],
+    [{ env: { MINE: '1' } }, (settings) => settings, { env: { MINE: '1' } }],
+    [{}, (settings) => { settings.env[SIZE] = '300000'; return settings; }, { env: { [SIZE]: '300000' } }],
+  ];
+  for (const [original, edit, expected] of cases) {
+    const { env, file, json } = await claude(JSON.stringify(original));
+    await setGuard('on', { env });
+    await writeFile(file, `${JSON.stringify(edit(await json()))} `);
+    await setGuard('off', { env });
+    assert.deepEqual(await json(), expected);
+  }
+});
+
+test('on again adds shortening for someone who had the older guard, and off still gives back their file', async () => {
+  const original = '{"theme":"dark"}';
+  const { env, file, json, read } = await claude(original);
+  await setGuard('on', { env });
+  // The older guard: the same hooks and the same notes, without the size.
+  const notesPath = join(process.env.COMPRESSLY_HOME, 'guard-settings.json');
+  const older = await json();
+  delete older.env;
+  await writeFile(file, JSON.stringify(older));
+  const notes = JSON.parse(await readFile(notesPath, 'utf8'));
+  delete notes[file].shortens;
+  delete notes[file].env;
+  notes[file].wrote = createHash('sha256').update(await read()).digest('hex');
+  await writeFile(notesPath, JSON.stringify(notes));
+
+  assert.deepEqual(await setGuard('status', { env }), { on: true, file, changed: false, idle: { turnedOff: false, from: null } });
+  assert.equal((await setGuard('on', { env })).idle.from, 100_000);
+  await setGuard('off', { env });
+  assert.equal(await read(), original);
+});
+
 test('a timer set long ago in a big conversation still means nothing is held', async () => {
   const timer = { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'CronCreate', input: {} }] } };
   const filler = Array.from({ length: 30 }, () => ({ type: 'user', message: { content: 'x'.repeat(50_000) } }));
@@ -252,7 +308,7 @@ test('a missing settings file is created, and an old path is brought up to date,
 });
 
 test('a settings file that can\'t be understood is not touched at all', async () => {
-  for (const original of ['{ "model": "opus", }', '', '[1, 2]', 'null', '{"hooks": []}', '{"hooks": "x"}', '{"hooks": null}', '{"hooks": {"SessionStart": "x"}}']) {
+  for (const original of ['{ "model": "opus", }', '', '[1, 2]', 'null', '{"hooks": []}', '{"hooks": "x"}', '{"hooks": null}', '{"hooks": {"SessionStart": "x"}}', '{"env": "x"}', '{"env": null}']) {
     const { folder, env, read } = await claude(original);
     await assert.rejects(setGuard('on', { env }), /settings\.json/, original);
     assert.equal(await read(), original);

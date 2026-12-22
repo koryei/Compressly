@@ -15,7 +15,7 @@ const WASTE = {
     kind: 'measured',
     title: 'The saved conversation expired during a pause',
     why: 'The cheap saved copy (the cache) only lasts a while. After a longer pause, such as a break or a slow command, the whole conversation had to be saved again.',
-    fix: 'Coming back with a new topic? Use /clear or a new session. Stopping at a natural point? Run /compact first. For a warning before a costly return, run compressly shrink --guard on.',
+    fix: 'Coming back with a new topic? Use /clear or a new session. Stopping at a natural point? Run /compact first. To have Claude Code shorten long conversations left idle, and warn you before a costly return, run compressly shrink --guard on.',
   },
   switch: {
     kind: 'measured',

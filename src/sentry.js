@@ -2,7 +2,10 @@
 // Claude keeps a conversation in a cache for a while. After that, the next request pays to write
 // all of it again. This file notices that moment and says so first.
 //
-// It runs inside another program, so its first rule is to never get in the way by accident:
+// Turning it on also asks Claude Code to swap a long, idle conversation for a summary before that cache
+// runs out. Claude Code does that part itself; we only lower the size it starts at, and only in its settings.
+//
+// The hook runs inside another program, so its first rule is to never get in the way by accident:
 // anything unexpected means it says nothing and Claude Code carries on.
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
@@ -185,11 +188,14 @@ const BIN = fileURLToPath(new URL('../bin/compressly.js', import.meta.url));
 // Node and the script are passed as separate items, so no shell reads them and spaces in folder
 // names need no quoting, on any system.
 const ourHook = () => ({ type: 'command', command: process.execPath, args: [BIN, 'hook'], timeout: 5 });
+// Claude Code's own setting: how big a conversation must be before it is shortened while idle. It starts at
+// 200,000 by default, and it accepts nothing lower than 100,000, which is also where our warning starts.
+const SHORTEN_FROM = 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS';
 const isOurs = (hook) => Array.isArray(hook?.args) && hook.args.length === 2
   && basename(String(hook.args[0])) === 'compressly.js' && hook.args[1] === 'hook';
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** `compressly shrink --guard on|off|status`: adds or removes our two hooks in Claude Code's settings. */
+/** `compressly shrink --guard on|off|status`: adds or removes our two hooks, and the size idle shortening starts at, in Claude Code's settings. */
 export async function setGuard(mode, { env = process.env } = {}) {
   if (!['on', 'off', 'status'].includes(mode)) throw new Error('Use on, off or status.');
   const folder = String(env.CLAUDE_CONFIG_DIR || '').split(',').map((part) => part.trim()).find(Boolean);
@@ -200,7 +206,7 @@ export async function setGuard(mode, { env = process.env } = {}) {
   const settings = text === null ? {} : parseSettings(text, file);
 
   const installed = () => Object.keys(EVENTS).every((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
-  if (mode === 'status') return { on: installed(), file, changed: false };
+  if (mode === 'status') return { on: installed(), file, changed: false, idle: idleShortening(settings) };
 
   const before = JSON.stringify(settings);
   const present = Object.keys(EVENTS).some((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
@@ -209,12 +215,15 @@ export async function setGuard(mode, { env = process.env } = {}) {
     // Remember what was there before us, so that "off" takes away only what we added.
     if (!present) notes[file] = { hooks: 'hooks' in settings, events: Object.keys(EVENTS).filter((event) => settings.hooks?.[event] !== undefined) };
     addHooks(settings, file);
+    const hadEnv = settings.env !== undefined;
+    if (addShortening(settings, file)) notes[file] = { ...notes[file], shortens: true, env: hadEnv };
   } else {
     if (text !== null && notes[file]?.wrote === hashOf(text) && await putBack({ file, target, hadFile: notes[file].original })) {
       await forgetNote(notes, file);
-      return { on: false, file, changed: true };
+      return { on: false, file, changed: true, idle: idleShortening(parseSettings(await readIfThere(target) ?? '{}', file)) };
     }
     removeHooks(settings, notes[file]);
+    removeShortening(settings, notes[file]);
   }
 
   const changed = JSON.stringify(settings) !== before;
@@ -231,7 +240,7 @@ export async function setGuard(mode, { env = process.env } = {}) {
     await writeSettings({ file, target, text, next });
   }
   if (mode === 'off' && notes[file]) await forgetNote(notes, file);
-  return { on: installed(), file, changed };
+  return { on: installed(), file, changed, idle: idleShortening(settings) };
 }
 
 /** Nobody touched the file since we changed it, so the exact original goes back, spacing and all. */
@@ -285,6 +294,33 @@ function removeHooks(settings, note) {
     if (!kept.length && !note?.events?.includes(event)) delete settings.hooks[event];
   }
   if (removedAny && !note?.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
+}
+
+const isSwitchedOn = (value) => value !== undefined && !['', '0', 'false', 'no', 'off'].includes(String(value).toLowerCase());
+
+/** What these settings say about shortening idle conversations: from which size, or that the person turned it off. */
+function idleShortening(settings) {
+  const env = isObject(settings.env) ? settings.env : {};
+  const turnedOff = settings.idleCompaction === false || settings.autoCompactEnabled === false
+    || isSwitchedOn(env.DISABLE_AUTO_COMPACT) || isSwitchedOn(env.DISABLE_COMPACT);
+  const size = Number(env[SHORTEN_FROM]);
+  const isSet = Number.isInteger(size) && size > 0;
+  return { turnedOff, from: isSet && !turnedOff ? Math.max(size, BIG) : null };
+}
+
+/** True when we added the setting. A size the person chose, or a decision to turn shortening off, is left alone. */
+function addShortening(settings, file) {
+  if (settings.env !== undefined && !isObject(settings.env)) throw new Error(`The "env" part of ${file} isn't laid out as expected, so nothing was changed.`);
+  if (settings.env?.[SHORTEN_FROM] !== undefined || idleShortening(settings).turnedOff) return false;
+  settings.env = { ...settings.env, [SHORTEN_FROM]: String(BIG) };
+  return true;
+}
+
+/** Takes the size out again, but only if we put it there and nobody has changed it since. */
+function removeShortening(settings, note) {
+  if (!note?.shortens || settings.env?.[SHORTEN_FROM] !== String(BIG)) return;
+  delete settings.env[SHORTEN_FROM];
+  if (!note.env && !Object.keys(settings.env).length) delete settings.env;
 }
 
 function parseSettings(text, file) {
