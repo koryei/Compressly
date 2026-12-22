@@ -9,7 +9,7 @@ const DOLLAR_SIGN = ['00100', '01111', '10100', '01110', '00101', '11110', '0010
 const PARTS = [
   ['read', 'Reading the conversation again'],
   ['write', 'Saving new content'],
-  ['output', 'The answers the AI wrote'],
+  ['output', 'What the AI wrote', 'replies, thinking, commands and edits'],
   ['input', 'Text sent without saving'],
   ['unlisted', 'Calls Claude Code logs only as a total'],
 ];
@@ -21,6 +21,8 @@ const START_KINDS = {
 const WRITTEN = [['replies', 'Answers'], ['thinking', 'Thinking'], ['calls', 'Commands and edits it wrote'], ['other', 'Not itemised']];
 // How many squares make up the longest bar in "What if?".
 const CELLS = 40;
+// The compaction rows of "What if?". The number is the size in thousands of tokens.
+const COMPACT = /^compact-(\d+)$/;
 
 /** Anything above nothing never shows as $0.00. */
 export function money(dollars) {
@@ -63,10 +65,10 @@ function total(bill) {
 }
 
 function split(bill) {
-  const parts = PARTS.map(([id, name]) => ({ id, name, dollars: bill.parts[id] })).filter((part) => part.dollars > 0);
+  const parts = PARTS.map(([id, name, hint]) => ({ id, name, hint, dollars: bill.parts[id] })).filter((part) => part.dollars > 0);
   return `<section><h2>Where it went</h2>
     <div class="stack" aria-hidden="true">${parts.map((part) => `<i class="${part.id}" data-grow="${(part.dollars / bill.dollars) * 100}"></i>`).join('')}</div>
-    <ul class="legend">${parts.map((part) => `<li><i class="${part.id}" aria-hidden="true"></i><span>${part.name}</span><data>${money(part.dollars)}</data><data>${percent(part.dollars / bill.dollars)}</data></li>`).join('')}</ul></section>`;
+    <ul class="legend">${parts.map((part) => `<li><i class="${part.id}" aria-hidden="true"></i><span>${part.name}${part.hint ? ` <small>${part.hint}</small>` : ''}</span><data>${money(part.dollars)}</data><data>${percent(part.dollars / bill.dollars)}</data></li>`).join('')}</ul></section>`;
 }
 
 /** The biggest rules files and MCP servers by name. A server's instructions and its tool names count together. */
@@ -117,11 +119,12 @@ function fills(bill, esc) {
 
 /** What the money for the AI's own words went on. */
 function wrote({ outputs }) {
-  const rows = WRITTEN.map(([id, name]) => ({ name, dollars: outputs?.[id] || 0 })).filter((row) => row.dollars > 0);
+  // Tokens are counted whole, so adding up can leave a few over. Under a cent, "Not itemised" is only that rounding.
+  const rows = WRITTEN.map(([id, name]) => ({ id, name, dollars: outputs?.[id] || 0 })).filter((row) => row.dollars >= (row.id === 'other' ? 0.01 : 1e-9));
   if (!rows.length) return '';
   const all = rows.reduce((sum, row) => sum + row.dollars, 0);
   return `<section><h2>What the AI wrote</h2><ul class="top5">${rows.map((row) => `<li><span>${row.name}</span><data>${money(row.dollars)}, ${percent(row.dollars / all)}</data></li>`).join('')}</ul>
-    <p class="note">Split by the length of each in the logs, so it is an estimate.</p></section>`;
+    <p class="note">Thinking is Claude Code's own count where the logs have it. The rest is split between answers and commands by length, so it is an estimate.</p></section>`;
 }
 
 /**
@@ -138,26 +141,62 @@ function squares(after, dollars, top) {
   return `<div class="squares" aria-hidden="true">${draw('kept', kept)}${draw('gone', gone)}${draw('extra', extra)}</div>`;
 }
 
+/** The difference in words, and how it should look. Costing more never looks like a win. */
+function verdict({ difference }) {
+  if (Math.abs(difference) < 0.005) return { tone: 'same', change: 'About the same' };
+  return difference > 0 ? { tone: 'less', change: `${money(difference)} less` } : { tone: 'dearer', change: `${money(-difference)} more` };
+}
+
+const insteadOf = ({ after, dollars }) => `Would have cost ${money(after)} instead of ${money(dollars)}.`;
+
 function scenario(entry, top, esc) {
-  const { title, what, dollars, after, difference } = entry;
-  const same = Math.abs(difference) < 0.005;
-  const tone = same ? 'same' : difference > 0 ? 'less' : 'dearer';
-  const change = same ? 'About the same' : `${money(Math.abs(difference))} ${difference > 0 ? 'less' : 'more'}`;
-  return `<li class="${tone}"><div class="scenariohead"><h3>${esc(title)}</h3><p class="amount">${change}</p></div>
-    <p>${esc(what)}</p>${squares(after, dollars, top)}
-    <p>Would have cost ${money(after)} instead of ${money(dollars)}.</p>
+  const { tone, change } = verdict(entry);
+  return `<li class="${tone}"><div class="scenariohead"><h3>${esc(entry.title)}</h3><p class="amount">${change}</p></div>
+    <p>${esc(entry.what)}</p>${squares(entry.after, entry.dollars, top)}
+    <p>${insteadOf(entry)}</p>
     <p class="catch">${esc(entry.catch)}</p></li>`;
 }
 
+/** The compaction sizes are one idea at different settings, so they share a card and say its explanation once. */
+function compactCard(entries, top, esc) {
+  const size = (entry) => `${count(Number(COMPACT.exec(entry.id)[1]) * 1000)} tokens`;
+  const once = (texts) => [...new Set(texts)];
+  const what = once(entries.map((entry) => String(entry.what).replace(size(entry), 'the size on each line below')));
+  const catches = once(entries.map((entry) => entry.catch));
+  const lines = entries.map((entry) => {
+    const { tone, change } = verdict(entry);
+    return `<li class="${tone}"><div class="scenariohead"><h4>At ${size(entry)}</h4><p class="amount">${change}</p></div>
+      ${squares(entry.after, entry.dollars, top)}<p class="cost">${insteadOf(entry)}</p></li>`;
+  });
+  // The whole card is marked only when every size would have cost more. Otherwise each line says so for itself.
+  const tone = entries.every((entry) => verdict(entry).tone === 'dearer') ? 'dearer' : '';
+  return `<li class="${tone}"><h3>Compact earlier</h3>${what.map((text) => `<p>${esc(text)}</p>`).join('')}
+    <ul>${lines.join('')}</ul>${catches.map((text) => `<p class="catch">${esc(text)}</p>`).join('')}</li>`;
+}
+
+/** One card for each change, with the compaction sizes together where the first of them stands. */
+function cards(scenarios, top, esc) {
+  const compact = scenarios.filter((entry) => COMPACT.test(entry.id));
+  return scenarios.map((entry) => {
+    if (!COMPACT.test(entry.id)) return scenario(entry, top, esc);
+    return entry === compact[0] ? compactCard(compact, top, esc) : '';
+  }).join('');
+}
+
 function replayed(sim, bill, esc) {
-  const { scenarios, dollars, skipped } = sim;
+  const { scenarios = [], dollars, skipped, unpriced = 0 } = sim;
+  const incomplete = skipped?.files || skipped?.lines ? `<p class="note">This replay is incomplete: ${skipped.files} log files and ${skipped.lines} lines couldn't be read.</p>` : '';
+  if (!dollars && unpriced) {
+    return `<p class="note">${times(unpriced)} from the last ${sim.days} days had no list price here, so ${unpriced === 1 ? "it can't" : "they can't"} be replayed in dollars.</p>${incomplete}`;
+  }
+  const left = unpriced ? ` ${times(unpriced)} had no list price here and ${unpriced === 1 ? 'is' : 'are'} left out.` : '';
+  const none = `None of these changes would have applied to ${unpriced ? 'the requests that have a price here' : 'these logs'}.`;
   const top = Math.max(dollars, ...scenarios.map((entry) => entry.after));
   // Only the same period can be compared with the total above. Another one may be chosen before reading again.
   const gap = sim.days !== bill.days || money(dollars) === money(bill.dollars) ? '' : ` ${money(dollars)} is what the requests in your logs cost one by one, so it differs from the total above.`;
-  return `<p class="note">Each row changes one thing and replays your own logs. They overlap, so don't add them up. These are rough limits, not promised savings.</p>
-    <p class="note">Last ${sim.days} days.${gap}</p>
-    ${scenarios.length ? `<ul class="scenarios">${scenarios.map((entry) => scenario(entry, top, esc)).join('')}</ul>` : '<p class="note">None of these changes would have applied to these logs.</p>'}
-    ${skipped?.files || skipped?.lines ? `<p class="note">This replay is incomplete: ${skipped.files} log files and ${skipped.lines} lines couldn't be read.</p>` : ''}`;
+  return `<p class="note">Each row changes one thing and replays your own logs. They overlap, so don't add them up. These are estimates, not promised savings.</p>
+    <p class="note">Last ${sim.days} days.${gap}${left}</p>
+    ${scenarios.length ? `<ul class="scenarios">${cards(scenarios, top, esc)}</ul>` : `<p class="note">${none}</p>`}${incomplete}`;
 }
 
 function whatIf({ bill, sim, simulating, simError }, esc) {
@@ -239,11 +278,17 @@ function mostRead(bill, project, esc) {
     <p class="note">Based on Read calls and single-file shell reads inside each project. Each amount is a rough upper limit (saving the file, then reading it again until a compaction), not a promised saving. Shrink starts with a project's most-read code files automatically.</p></section>`;
 }
 
+/** Said once, above the first sizes. Without enough to measure, four characters a token is assumed, which runs low. */
+function lowSizes({ ratioMeasured, start, tools, files }) {
+  if (ratioMeasured !== false || !(start || tools?.length || files?.length)) return '';
+  return '<p class="warnline lowsizes">Text sizes below are likely low, because these logs hold too little to measure them.</p>';
+}
+
 function receipt(view, esc) {
   const { bill } = view;
   const again = `${chooser(view, 'Read again')}${view.error ? `<p class="warnline">${esc(view.error)}</p>` : ''}`;
   return `<h1 class="sr">AI bill</h1>${total(bill)}${again}
-    ${bill.dollars ? split(bill) : ''}${startsWith(bill, esc)}
+    ${bill.dollars ? split(bill) : ''}${lowSizes(bill)}${startsWith(bill, esc)}
     <div class="pair">${fills(bill, esc)}${wrote(bill)}</div>
     ${bill.dollars ? waste(bill, esc) : ''}${whatIf(view, esc)}
     <div class="pair">${top('Projects', bill.projects, (entry) => entry.project, esc)}${top('Models', bill.models, (entry) => entry.model, esc)}</div>
@@ -257,7 +302,10 @@ export const billScreen = (view, esc) => (view.bill ? receipt(view, esc) : intro
 export function billStatus({ reading, bill, simulating, sim }) {
   if (reading) return 'Reading your logs.';
   if (simulating) return 'Replaying your logs.';
-  if (sim) return `The replay is ready. ${sim.scenarios.length} change${sim.scenarios.length === 1 ? '' : 's'} tried.`;
+  if (sim) {
+    const tried = sim.scenarios?.length || 0;
+    return tried ? `The replay is ready. ${tried} change${tried === 1 ? '' : 's'} tried.` : 'The replay is ready. There is nothing to compare.';
+  }
   return bill ? `Your bill is ready. ${money(bill.dollars)} in the last ${bill.days} days.` : '';
 }
 

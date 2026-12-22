@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
 import { hotFilesForProject } from '../src/bill.js';
 import { planLooks } from '../src/prompts.js';
 import { makeProject, lines } from './helpers.js';
+
+// The one pattern for a claim Compressly must never make. The same pattern is used in test/describe.test.js, so
+// no screen can drift away from it.
+const BANNED = /sav(e|ed|ing)s? (you|money)|you saved|saved you|change model/i;
 
 process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
 
@@ -100,7 +104,7 @@ test('--bill lists most-read files within 80 columns and hotFilesForProject feed
   assert.equal(code, 0);
   assert.match(out, /Most-read files \(rough upper limits\)/);
   assert.match(out, /very-long-file-name-for-testing\.js/);
-  assert.doesNotMatch(out, /you saved|saved you|saved money|savings/i);
+  assert.doesNotMatch(out, BANNED);
   for (const line of out.split('\n')) assert.ok(line.length <= 80, line);
 
   const hot = await hotFilesForProject(project.root, { env: { CLAUDE_CONFIG_DIR: config } });
@@ -138,7 +142,7 @@ test('the bill in words claims no savings and never adds the upper limits togeth
   const limits = waste.filter((entry) => entry.kind === 'ceiling');
   assert.equal(limits.length, 2);
   assert.ok(!out.includes((limits[0].dollars + limits[1].dollars).toFixed(2)));
-  assert.doesNotMatch(out, /you saved|saved you|saved money|savings/i);
+  assert.doesNotMatch(out, BANNED);
   assert.match(out, /don't add them up/);
   assert.match(out, /<\$0\.01/, 'a tiny amount is not shown as nothing');
   for (const line of out.split('\n')) assert.ok(line.length <= 80, line);
@@ -235,6 +239,8 @@ async function machine() {
   await mkdir(join(config, 'projects', 'p'), { recursive: true });
   await mkdir(join(config, 'skills', 'deploy-notes'), { recursive: true });
   await writeFile(join(config, 'skills', 'deploy-notes', 'SKILL.md'), `---\nname: deploy-notes\ndescription: ${PLANTED} how to deploy\n---\n\n${PLANTED}\n`);
+  // It has been here for longer than the logs go back. A skill added just now would be left alone.
+  await utimes(join(config, 'skills', 'deploy-notes', 'SKILL.md'), new Date('2020-01-01'), new Date('2020-01-01'));
   await writeFile(join(config, 'settings.json'), '{}\n');
   // A marker in a middle folder: the project's own name is shown, the folders above it never are.
   const cwd = `/work/${PLANTED}-middle/shop`;
@@ -271,6 +277,7 @@ test('--bill, --simulate and --diet print numbers and never a planted word', asy
       const said = await cli(['shrink', flag, ...extra], config, undefined, home);
       assert.equal(said.code, 0, `${flag} ${extra.join('')}: ${said.err}`);
       assert.doesNotMatch(said.out + said.err, /PLANTED|PLANTED-PRIVATE-WORDS/, `${flag} ${extra.join('')}`);
+      assert.doesNotMatch(said.out + said.err, BANNED, `${flag} ${extra.join('')}`);
       assert.ok(!/[\u001b\u0007]/.test(said.out + said.err), 'no control codes');
       if (extra.length) shapes[flag] = JSON.parse(said.out);
     }
@@ -304,6 +311,8 @@ test('the screens show the new sections, and --diet alone changes no file', asyn
   for (const heading of ['What every conversation starts with', 'What fills the conversation (rough upper limits)', 'What the AI wrote']) assert.ok(bill.out.includes(heading), heading);
   assert.match(bill.out, /Rules file: CLAUDE\.md/);
   assert.match(bill.out, /MCP server: fizzy/);
+  // One session in this log, so the sentence has to read in the singular.
+  assert.match(bill.out, /1 conversation starts with a median of/);
   for (const line of bill.out.split('\n')) assert.ok(line.length <= 80, line);
 
   const simulation = await cli(['shrink', '--simulate'], config, undefined, home);
@@ -321,6 +330,19 @@ test('the screens show the new sections, and --diet alone changes no file', asyn
   assert.equal(await listing(config), before);
 });
 
+test('--diet --keep carries the names through, so the screen says why nothing is hidden', async () => {
+  const { config, home } = await machine();
+  const kept = await cli(['shrink', '--diet', '--keep', 'deploy-notes', '--json'], config, undefined, home);
+  assert.equal(kept.code, 0, kept.err);
+  const plan = JSON.parse(kept.out);
+  assert.deepEqual(plan.kept, ['deploy-notes']);
+  assert.deepEqual(plan.skills.unused, []);
+
+  const text = await cli(['shrink', '--diet', '--keep', 'deploy-notes'], config, undefined, home);
+  assert.match(text.out.replace(/\n\s*/g, ' '), /one you asked to keep \(--keep deploy-notes\), so there is nothing to hide\./);
+  assert.ok(!text.out.includes('compressly shrink --diet --apply'), 'no command for nothing');
+});
+
 test('--compress says what it does, which setting it changes, and when it applies', async () => {
   const { config, home } = await machine();
   const status = JSON.parse((await cli(['shrink', '--compress', 'status', '--json'], config, undefined, home)).out);
@@ -334,7 +356,7 @@ test('--compress says what it does, which setting it changes, and when it applie
   assert.match(on.out, /Reading files is never shortened/);
   assert.match(on.out, /applies to conversations Claude Code starts from now on/);
   assert.ok(on.out.includes(`Settings file: ${join(config, 'settings.json')}`), on.out);
-  assert.doesNotMatch(on.out, /savings|saved you|you saved|change model/i);
+  assert.doesNotMatch(on.out, BANNED);
 
   const off = await cli(['shrink', '--compress', 'off', '--json'], config, undefined, home);
   assert.equal(JSON.parse(off.out).on, false);

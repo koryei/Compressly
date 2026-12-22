@@ -460,6 +460,10 @@ test('nothing private comes out with the start, pictures, skills or the replay',
       result(4, 't3', 'x'),
       result(5, 't4', 'x'),
       typed(6, [image(png(28, 28, 'MARK_PASTED'))]),
+      typed(6, '<command-name>/ok</command-name>\n<command-args>MARK_COMMAND</command-args>'),
+      attached({ type: 'invoked_skills', skills: [{ name: 'ok', path: '/home/MARK_FOLDER/SKILL.md', content: 'MARK_SKILL_BODY' }] }),
+      compacted(6),
+      typed(6, 'MARK_SUMMARY', { isCompactSummary: true }),
       answer('b', 7, { cwd }),
     ],
     // A project opened in the home folder can read into a scratch folder, whose name must stay out too.
@@ -473,4 +477,83 @@ test('nothing private comes out with the start, pictures, skills or the replay',
   // Base64 hides the words, so the pictures' own data is looked for as well.
   for (const secret of ['MARK', png(28, 28, 'MARK_PIXELS'), Buffer.from('MARK_P').toString('base64').slice(0, 6)]) assert.ok(!out.includes(secret), secret);
   assert.deepEqual(byId(found).b.added.map((item) => item.tool), ['Bash', 'unknown', 'MCP (MCP)', 'Pasted picture']);
+});
+
+// Twenty-odd requests that each add `chars` of results and grow the context by `growth` besides the last output.
+const growing = (chars, growth, { count = 21, start = 1000, between = () => [], output = 20 } = {}) => {
+  const rows = [answer('g0', 0, { parts: [call('t1', 'Bash')], usage: { input_tokens: start, output_tokens: output } })];
+  let context = start;
+  for (let i = 1; i <= count; i++) {
+    context += growth + output;
+    rows.push(result(i, `t${i}`, 'x'.repeat(chars)), ...between(i), answer(`g${i}`, i, { parts: [call(`t${i + 1}`, 'Bash')], usage: { input_tokens: context, output_tokens: output } }));
+  }
+  return rows;
+};
+
+test('characters per token are measured from how much the conversation grew, and every text size uses it', async (t) => {
+  const listing = attached({ type: 'skill_listing', content: 's'.repeat(2000) });
+  const history = [listing, typed(0, 'q'.repeat(1000)), ...growing(5000, 2000, { output: 500 }), compacted(40), typed(40, 'c'.repeat(750), { isCompactSummary: true }), answer('after', 41)];
+  const found = await read(t, { 'shop/one.jsonl': history });
+  assert.deepEqual([found.charsPerToken, found.ratioMeasured], [2.5, true]);
+  const { g1, after } = byId(found);
+  assert.equal(g1.added[0].tokens, 2000);
+  assert.equal(g1.start.tokens, 1000 - 400);
+  assert.equal(g1.start.parts[0].tokens, 600); // 800 by length, but the parts never exceed the start
+  assert.equal(after.summary, 300);
+
+  // Nineteen are too few to trust, so the usual guess stays and says so.
+  const few = await read(t, { 'shop/one.jsonl': growing(5000, 2000, { count: 19 }) });
+  assert.deepEqual([few.charsPerToken, few.ratioMeasured, byId(few).g1.added[0].tokens], [4, false, 1250]);
+});
+
+test('requests where something else explains the growth are left out of the measure', async (t) => {
+  const measured = async (rows) => (await read(t, { 'shop/one.jsonl': rows })).ratioMeasured;
+  assert.equal(await measured(growing(4000, 2000)), true);
+  assert.equal(await measured(growing(3999, 2000)), false); // too little added
+  assert.equal(await measured(growing(5000, 500)), false); // ten characters a token is not text
+  assert.equal(await measured(growing(5000, 2000, { between: (i) => [typed(i, 'p'.repeat(600))] })), false); // a long prompt arrived too
+  assert.equal(await measured(growing(5000, 2000, { between: (i) => [compacted(i)] })), false);
+  // A picture's own cost comes off the growth first.
+  const picture = (i) => [result(i, `p${i}`, [image(png(280, 280))])];
+  const found = await read(t, { 'shop/one.jsonl': growing(5000, 2100, { between: picture }) });
+  assert.equal(found.charsPerToken, 2.5);
+});
+
+test('thinking is the count the model gives, and the rest is shared between replies and calls', async (t) => {
+  const usage = (output, thinking) => ({ output_tokens: output, output_tokens_details: { thinking_tokens: thinking } });
+  const parts = [{ type: 'text', text: 'x'.repeat(300) }, call('t1', 'Bash', { command: 'x'.repeat(82) })]; // calls: 100 characters
+  const found = await read(t, {
+    'shop/one.jsonl': [
+      answer('a', 1, { parts, usage: usage(1000, 600) }),
+      answer('b', 2, { usage: usage(50, 80) }),
+      answer('c', 3, { parts: [{ type: 'thinking', thinking: 'short' }], usage: usage(200, 40) }),
+    ],
+  });
+  const { a, b, c } = byId(found);
+  assert.deepEqual(a.wrote, { replies: 300, thinking: 600, calls: 100 });
+  assert.deepEqual(b.wrote, { replies: 0, thinking: 50, calls: 0 });
+  assert.deepEqual(c.wrote, { replies: 0, thinking: 40, calls: 0 });
+});
+
+test('a skill is seen however it was used, and one use is not counted twice', async (t) => {
+  const prompt = (seconds, promptId, content) => typed(seconds, content, { promptId, sessionId: 's1' });
+  const made = (id, seconds, attributionSkill, parts = []) => answer(id, seconds, { parts, attributionSkill, sessionId: 's1' });
+  const history = [
+    prompt(1, 'p1', '<command-message>typed</command-message>\n<command-name>/typed</command-name>'),
+    made('a', 2, 'typed'),
+    made('b', 3, 'typed'),
+    prompt(4, 'p2', 'please'),
+    made('c', 5, 'tool', [call('k1', 'Skill', { skill: 'tool' })]),
+    made('d', 6, 'tool'),
+    prompt(7, 'p3', 'again'),
+    made('e', 8, 'marked'),
+    made('f', 9, 'marked'),
+    attached({ type: 'invoked_skills', skills: [{ name: 'typed', content: 'BODY' }, { name: 'earlier', content: 'BODY' }] }),
+    // Neither is a command: one only quotes the tags, one was written by Claude Code itself.
+    prompt(11, 'p4', 'see <command-name>/quoted</command-name>'),
+    typed(12, '<command-name>/meta</command-name>', { isMeta: true, promptId: 'p5' }),
+  ].map((line) => ({ sessionId: 's1', timestamp: at(10), ...line }));
+  const { skills } = await read(t, { 'shop/one.jsonl': history, 'shop/fork.jsonl': history.map((line) => ({ ...line, sessionId: 's2', forkedFrom: { sessionId: 's1' } })) });
+  // The fork repeats the list kept after a compaction under its own session, so that one is counted again.
+  assert.deepEqual(Object.fromEntries(skills), { typed: 1, tool: 1, marked: 1, earlier: 2 });
 });

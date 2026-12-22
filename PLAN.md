@@ -85,13 +85,15 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
   | `compact-150`, `compact-200`, `compact-300` | Compact at that size, at the person's own median size after a compaction, paying for each summary |
 - **Hook.** Nothing under 12,000 characters. Never file reading, never a failed or unknown shape, never a result Claude Code already saved elsewhere, never text that isn't JSON from an MCP server. The full copy goes in the conversation's own `tool-results` folder, which Claude may read and Claude Code tidies. If that copy can't be written, nothing is shortened. Any surprise means silence.
 - **Settings.** The three features can go on and off in any order. When none is left and the settings mean the same as before the first one, the original file goes back byte for byte.
-- **Diet.** Hides only skills the logs never show in use, and never one the person already set. Rules files and MCP servers are listed, never touched.
+- **Shortening.** In logs and pages every line of the original is there word for word or inside a mark with its line numbers. Every failure-looking line is kept; if they don't all fit, nothing is shortened. Only commands that surely build, test or install count as logs. Records are only called "same as above" when the originals are identical.
+- **Diet.** Hides only skills the logs never show in use, and never one the person already set. A skill needs 3 days of logged work since it arrived before it is judged. Rules files and MCP servers are listed, never touched.
 
 ## What the reviews changed
 - 4 characters per token was wrong, so "upper limits" weren't. Now measured (above).
 - Half the output was shown as "not itemised" though the logs count thinking exactly. Now used.
 - `fresh` assumed the note is written before leaving. It now says so, and what asking on return would cost.
 - A skill the person typed as `/name` looked unused. Typed commands now count.
+- The first shortening rules blanked CRLF logs, dropped failing tests and called different records the same. They were rewritten around the rule above, with tests that rebuild what was left out.
 
 ## Done means
 - [ ] `node --test` passes; planted secrets never appear in any output.

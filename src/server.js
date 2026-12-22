@@ -13,7 +13,7 @@ import { git, runCheck } from './shell.js';
 import { testProvider } from './model.js';
 import { redact } from './guard.js';
 import { Run, JOBS } from './jobs.js';
-import { makeBill, hotFilesForProject } from './bill.js';
+import { makeBill, hotFilesForProject, checkDays } from './bill.js';
 import { makeSimulation } from './simulate.js';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
@@ -32,7 +32,7 @@ const run = (file, args) => new Promise((resolve, reject) => execFile(file, args
 function overDays(read) {
   const running = new Map(); // by number of days
   return ({ days = 30 }) => {
-    if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose a number of days from 1 to 365.');
+    checkDays(days);
     if (!running.has(days)) running.set(days, read({ days }).finally(() => running.delete(days)));
     return running.get(days);
   };

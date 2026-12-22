@@ -14,12 +14,14 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { home } from './config.js';
+import { checkDays } from './bill.js';
 import { logFolders, readLogs } from './logs.js';
 import { changeSettings, isObject, readSettings } from './settings.js';
-import { frontCost } from './waste.js';
+import { frontCost, localDay } from './waste.js';
 
 const DAY = 24 * 60 * 60 * 1000;
-const CHARS_PER_TOKEN = 4; // the same rough rule the log reader uses when it measures text
+// Characters per token when the logs can't say: the old rough rule, which reads sizes too low.
+const GUESSED_RATIO = 4;
 const HEAD = 64 * 1024; // frontmatter sits at the top of SKILL.md, and some of those files run to megabytes
 const DESC_CAP = 1536; // documented: description and when_to_use together are cut at this many characters
 const DAYS_NEEDED = 3; // fewer than this and a skill used once a month would look unused
@@ -39,7 +41,9 @@ export async function makeDiet({ days = 30, now = Date.now(), env = process.env,
 
   const installed = await skillsOnDisk(config);
   const overrides = await overridesNow(env);
-  const { requests, times } = await logsIn(env, since, now);
+  // One ratio for every text size here, measured from the person's own logs, so both sides of the
+  // saving below are in the same unit as the list that was sent.
+  const { requests, times, ratio, measured } = await logsIn(env, since, now);
 
   const rows = installed.map((skill) => {
     const value = overrideFor(overrides, skill); // the person's own choice, when they made one
@@ -49,7 +53,7 @@ export async function makeDiet({ days = 30, now = Date.now(), env = process.env,
       set: value !== undefined, // any override at all means "leave this one alone"
       listed: !skill.quiet && !hidden, // disable-model-invocation already keeps it out of the list
       times: (times.get(skill.folder) ?? 0) + (skill.name === skill.folder ? 0 : times.get(skill.name) ?? 0),
-      tokens: entryTokens(skill),
+      tokens: entryTokens(skill, ratio),
     };
   });
   const listed = rows.filter((row) => row.listed);
@@ -57,9 +61,21 @@ export async function makeDiet({ days = 30, now = Date.now(), env = process.env,
   const newest = newestStart(requests);
   const parts = newest?.parts ?? [];
   const list = skillsSent(requests);
+  // A skill that arrived a moment ago hasn't had a fair chance to be used.
+  const activeAfter = activeDaysAfter(requests);
   const fromDisk = sum(listed.map((row) => row.tokens));
-  const unused = listed
-    .filter((row) => !row.set && row.times === 0 && !wanted.has(row.folder.toLowerCase()) && !wanted.has(row.name.toLowerCase()))
+  const unjudged = listed
+    .filter((row) => !row.set && row.times === 0 && !wanted.has(row.folder.toLowerCase()) && !wanted.has(row.name.toLowerCase()));
+  // Skills the logs can't judge yet are kept out of `unused`, so they stay in what the saving is measured against.
+  const fresh = new Set(unjudged
+    .filter((row) => requests.length > 0 && (activeAfter(row.changedAt) < DAYS_NEEDED))
+    .map((row) => row.folder));
+  const tooNew = unjudged
+    .filter((row) => fresh.has(row.folder))
+    .sort((a, b) => b.tokens - a.tokens || (a.folder < b.folder ? -1 : 1))
+    .map((row) => row.folder);
+  const unused = unjudged
+    .filter((row) => !fresh.has(row.folder))
     .sort((a, b) => b.tokens - a.tokens || (a.folder < b.folder ? -1 : 1))
     .map((row) => ({ name: row.folder, tokens: row.tokens }));
   const used = listed
@@ -75,9 +91,10 @@ export async function makeDiet({ days = 30, now = Date.now(), env = process.env,
     job: 'shrink', kind: 'diet', status: 'done', mode: 'plan',
     activeDays: activeDaysOf(requests),
     days,
+    ratioMeasured: measured,
     start: newest,
-    skills: { installed: rows.length, listed: listed.length, tokens: list?.tokens ?? fromDisk, unused, used, saves },
-    rules: await rulesFrom(parts, config, newest === null),
+    skills: { installed: rows.length, listed: listed.length, tokens: list?.tokens ?? fromDisk, unused, tooNew, used, saves },
+    rules: await rulesFrom(parts, config, newest === null, ratio),
     servers: serversFrom(parts, requests),
     applied: (await ours(env, overrides)).length,
   };
@@ -105,9 +122,9 @@ export async function applyDiet({ env = process.env, keep, days = 30, now = Date
     owner: 'diet',
     change: (settings, note) => {
       notAnObject(settings, file);
-      // The first time, the note records whether the person already had this setting, so undo knows
-      // whether an empty `skillOverrides` is something to remove or something to leave.
-      if (!Array.isArray(note.names)) note.created = settings.skillOverrides !== undefined;
+      // Nothing to hide: the person's file and our note are left exactly as they are, so a command that
+      // has nothing to do doesn't change their settings or leave a note that undo would have to chase.
+      if (!adding.length) return;
       const overrides = (settings.skillOverrides ??= {});
       for (const name of adding) {
         // A value the person set themselves is theirs, even if the plan thought this skill unused.
@@ -118,7 +135,9 @@ export async function applyDiet({ env = process.env, keep, days = 30, now = Date
       written.hidden = note.names.filter((name) => overrides[name] === HIDE);
     },
   });
-  return { ...plan, mode: 'apply', file: where, changed, hidden: written.hidden, applied: written.hidden.length };
+  // With nothing added there is nothing to report, even if the file was rewritten with the same content.
+  const hidden = written.hidden;
+  return { ...plan, mode: 'apply', file: where, changed: changed && hidden.length > 0, hidden, applied: hidden.length };
 }
 
 /** Takes back only the names this command added, and only where the value is still ours. */
@@ -139,21 +158,33 @@ export async function undoDiet({ env = process.env } = {}) {
       // What is left of our note is what is still ours, which after this is nothing.
       const left = overrides ? mine.filter((name) => overrides[name] === HIDE) : [];
       if (left.length) note.names = left;
-      else {
-        delete note.names;
-        delete note.created;
-      }
-      // An empty box the person never had would still change their file, so it goes too.
-      if (note.created === true && (!overrides || Object.keys(overrides).length === 0)) {
-        delete settings.skillOverrides;
-        delete note.created;
-      }
+      else delete note.names;
+      // An empty box we emptied is taken out by the settings code, which knows whether the person had it.
     },
   });
   return { ...plan, mode: 'undo', file, changed, hidden: written.removed, applied: 0 };
 }
 
 // ---------------------------------------------------------------- the skills on disk
+
+/**
+ * When a skill arrived, so the diet leaves alone anything the logs can't judge yet.
+ *
+ * The day its SKILL.md last changed is the only time used. Creation times don't help: a copy's creation is
+ * the copy's own, and the entries in `<config>/skills` are written in bulk by installers — on this computer
+ * 251 links and 250 skill folders were all re-created inside one minute. Where the file has no time to
+ * read, the folder's creation stands in, because nothing else can speak for it.
+ *
+ * A skill that arrived after the logs began isn't condemned on that alone: what counts is how much of the
+ * logs came after it. Fewer than the three active days this command needs before it hides anything, and
+ * the skill is too new to judge — a skill added yesterday has had no chance to be used yet.
+ */
+async function newnessOf(path, folder) {
+  const file = await stat(path).catch(() => null);
+  if (file?.mtimeMs) return file.mtimeMs;
+  const dir = await stat(folder).catch(() => null);
+  return Number(dir?.birthtimeMs) || 0;
+}
 
 /** Every skill in `<config>/skills/<name>/SKILL.md`, following links and skipping what can't be read. */
 async function skillsOnDisk(config) {
@@ -163,11 +194,12 @@ async function skillsOnDisk(config) {
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue; // .trash and its like are not skills
     // A folder here may be a link to the real skill, so the target decides whether it is a folder at all.
-    const info = await stat(join(folder, entry.name)).catch(() => null);
+    const dir = join(folder, entry.name);
+    const info = await stat(dir).catch(() => null);
     if (!info?.isDirectory()) continue;
-    const text = await head(join(folder, entry.name, 'SKILL.md'));
+    const text = await head(join(dir, 'SKILL.md'));
     if (text === null) continue; // no SKILL.md, or one we may not open: not a skill we can measure
-    found.push(readSkill(entry.name, text));
+    found.push(readSkill(entry.name, text, await newnessOf(join(dir, 'SKILL.md'), dir)));
   }
   return found;
 }
@@ -189,7 +221,7 @@ async function head(path) {
 }
 
 /** The four fields of a skill that matter here. Everything else in the file is left alone and unread. */
-function readSkill(folder, text) {
+function readSkill(folder, text, changedAt) {
   const fields = frontmatter(text);
   const named = typeof fields.name === 'string' && PLAIN_NAME.test(fields.name.trim()) ? fields.name.trim() : '';
   return {
@@ -201,6 +233,7 @@ function readSkill(folder, text) {
     whenToUse: typeof fields.when_to_use === 'string' ? fields.when_to_use : '',
     // Already out of Claude's list without any setting, so there is nothing for the diet to do.
     quiet: String(fields['disable-model-invocation']).trim().toLowerCase() === 'true',
+    changedAt,
   };
 }
 
@@ -282,7 +315,7 @@ function entryChars(skill) {
   return 2 + skill.folder.length + alias + 2 + Math.min(text.length, DESC_CAP) + 1; // "- ", ": ", "\n"
 }
 
-const entryTokens = (skill) => Math.max(1, Math.round(entryChars(skill) / CHARS_PER_TOKEN));
+const entryTokens = (skill, ratio) => Math.max(1, Math.round(entryChars(skill) / ratio));
 
 // ---------------------------------------------------------------- what the start holds
 
@@ -312,8 +345,8 @@ function skillsSent(requests) {
 }
 
 /** The rules files in the start, biggest first, by file name only: a folder would say who the person is. */
-async function rulesFrom(parts, config, withoutLogs) {
-  if (withoutLogs) return rulesOnDisk(config);
+async function rulesFrom(parts, config, withoutLogs, ratio) {
+  if (withoutLogs) return rulesOnDisk(config, ratio);
   return parts
     .filter((part) => part.kind === 'rules')
     .map((part) => ({ name: PLAIN_FILE.test(part.name) ? part.name : '(name not logged)', scope: '', tokens: part.tokens }))
@@ -321,10 +354,10 @@ async function rulesFrom(parts, config, withoutLogs) {
 }
 
 /** Without logs, the rules file Claude Code always reads. Its size is measured, its text is not kept. */
-async function rulesOnDisk(config) {
+async function rulesOnDisk(config, ratio) {
   const text = await head(join(config, 'CLAUDE.md'));
   if (!text) return [];
-  return [{ name: 'CLAUDE.md', scope: '', tokens: Math.round(text.length / CHARS_PER_TOKEN) }];
+  return [{ name: 'CLAUDE.md', scope: '', tokens: Math.round(text.length / ratio) }];
 }
 
 /**
@@ -453,15 +486,19 @@ async function ours(env, overrides) {
   return [...names];
 }
 
-/** The period's requests and skill usage. A computer with no logs still gets a diet, from the disk. */
+/**
+ * The period's requests, skill usage and the person's own characters-per-token. A computer with no logs
+ * still gets a diet, from the disk; then the sizes fall back to the old rough rule and say so.
+ */
 async function logsIn(env, since, now) {
+  const guessed = { requests: [], times: new Map(), ratio: GUESSED_RATIO, measured: false };
   const folders = logFolders(env);
-  if (!folders.length) return { requests: [], times: new Map() };
+  if (!folders.length) return guessed;
   try {
-    const { requests, skills } = await readLogs({ folders, since, until: now });
-    return { requests, times: skills ?? new Map() };
+    const { requests, skills, charsPerToken, ratioMeasured } = await readLogs({ folders, since, until: now });
+    return { requests, times: skills ?? new Map(), ratio: charsPerToken || GUESSED_RATIO, measured: ratioMeasured === true };
   } catch {
-    return { requests: [], times: new Map() };
+    return guessed;
   }
 }
 
@@ -471,15 +508,18 @@ function configFolder(env) {
   return chosen ? resolve(chosen) : join(env.HOME || homedir(), '.claude');
 }
 
-const activeDaysOf = (requests) => new Set(requests.map((request) => new Date(request.at).toDateString())).size;
+const activeDaysOf = (requests) => new Set(requests.map((request) => localDay(request.at))).size;
+
+/** How many of the logs' active days came after a moment: the time a skill has been where it could be used. */
+function activeDaysAfter(requests) {
+  const lastOfDay = new Map(); // local day -> its latest request
+  for (const request of requests) lastOfDay.set(localDay(request.at), request.at);
+  return (moment) => [...lastOfDay.values()].filter((at) => at >= moment).length;
+}
 const sum = (numbers) => numbers.reduce((total, number) => total + number, 0);
 
 /** `--keep a,b` or ["a", "b"], compared without regard to case. */
 function keepNames(keep) {
   const list = Array.isArray(keep) ? keep : String(keep ?? '').split(',');
   return new Set(list.map((name) => String(name).trim().toLowerCase()).filter(Boolean));
-}
-
-function checkDays(days) {
-  if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('The number of days must be a whole number from 1 to 365.');
 }

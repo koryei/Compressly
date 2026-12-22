@@ -20,6 +20,14 @@ const SERVER_NAME = /^[\w. -]{1,40}$/;
 const RULES_NAME = /^[\w. -]{1,60}$/;
 const SKILL_NAME = /^(?=.*\w)[\w.:-]{1,64}$/;
 const SKILL_FILE = /skills[\\/]+([\w.:-]{1,64})[\\/]+SKILL\.md/g;
+// A command the person typed is logged as tags at the start of their line.
+const COMMAND_LINE = /^\s*<command-(?:name|message)>/;
+const COMMAND_NAME = /<command-name>\/?([\w.:-]{1,64})<\/command-name>/;
+// Sizes of text are logged in characters. Four to a token is the usual guess and far too many for current models,
+// so it is measured from the person's own logs and the guess is kept only when they show too little.
+const GUESSED_RATIO = 4;
+const RATIO_SAMPLES = 20;
+const RATIO_CHARS = 4000; // less than this and the rest of a request drowns out what was added
 const serverName = (name) => (typeof name === 'string' && SERVER_NAME.test(name) ? name : 'MCP');
 
 /** The name a tool is listed under. All the tools of one MCP server are listed together. */
@@ -234,6 +242,7 @@ function fileReadBy(part, cwd, root, prefix) {
 /**
  * One row for every answer the model gave between `since` and `until`, counted once however often it was logged,
  * and how often each skill was used. With `replay`, each tool result also says how short Compressly's hook would make it.
+ * Every size of text is in tokens, at `charsPerToken` characters each. `ratioMeasured` says whether that was measured.
  */
 export async function readLogs({ folders, since = 0, until = Infinity, projectRoot = '', replay = false }) {
   const wantedRoot = projectRoot ? canonical(projectRoot) : '';
@@ -247,11 +256,13 @@ export async function readLogs({ folders, since = 0, until = Infinity, projectRo
     logs.push(log);
     unreadable += log.unreadable;
   }
-  const requests = countOnce(logs).filter((request) => request.at >= since && request.at <= until);
+  const counted = countOnce(logs);
+  const { charsPerToken, ratioMeasured } = measureRatio(counted);
+  const requests = inTokens(counted, charsPerToken).filter((request) => request.at >= since && request.at <= until);
   const skills = countSkills(logs, since, until);
   // Claude Code also keeps a running total for each session. A fork's total may cover copied work, so it isn't used.
   const records = logs.filter((log) => log.record && !log.forked).map((log) => log.record);
-  return { requests: requests.sort((a, b) => a.at - b.at), skills, files: logs.length, unreadable, missingFiles, records };
+  return { requests: requests.sort((a, b) => a.at - b.at), charsPerToken, ratioMeasured, skills, files: logs.length, unreadable, missingFiles, records };
 }
 
 /** Every log file that was written to after `since`, in a fixed order. A folder that vanishes is passed over. */
@@ -291,14 +302,14 @@ async function* linesOf(path) {
 
 /** What one file says, as numbers. Null if the file can't be read, so that the others still are. */
 async function readLog(path, inSubagentFolder, { wantedRoot, replay }) {
-  const log = { path, project: '', answers: new Map(), written: new Map(), starts: new Map(), skillUses: new Map(), forked: false, first: Infinity, last: -Infinity, unreadable: 0, record: null };
+  const log = { path, project: '', answers: new Map(), written: new Map(), fronts: new Map(), skills: [], forked: false, first: Infinity, last: -Infinity, unreadable: 0, record: null };
   let root = ''; // kept private inside this function so parent paths never leave the reader
   let cwd = '';
   let prefix = ''; // relative subdir when wantedRoot is an ancestor of root
   const tools = new Map(); // tool_use id -> { tool, raw, file, input }
   // What has happened since the last answer, and what came before the first one. A subagent's lines are kept
-  // apart from the main conversation's.
-  const newSide = () => ({ added: [], compacted: false, front: { parts: new Map(), prompt: null, compacted: false, answer: null } });
+  // apart from the main conversation's. `aside` counts text that arrived which no tool produced.
+  const newSide = () => ({ added: [], compacted: false, aside: 0, summary: 0, promptId: '', front: { parts: new Map(), prompt: null, compacted: false, answer: null } });
   const sides = new Map([[false, newSide()], [true, newSide()]]);
   try {
     for await (const text of linesOf(path)) {
@@ -334,6 +345,13 @@ async function readLog(path, inSubagentFolder, { wantedRoot, replay }) {
       const side = inSubagentFolder || line.isSidechain === true;
       const state = sides.get(side);
       const content = Array.isArray(line.message?.content) ? line.message.content : [];
+      // Where a skill was seen. A copy of a line keeps the prompt's id, so a fork doesn't count it again.
+      if (line.type === 'user' && typeof line.promptId === 'string') state.promptId = line.promptId;
+      const conversation = typeof line.sessionId === 'string' ? line.sessionId : path;
+      const noteSkill = (route, name, id) => {
+        if (typeof name === 'string' && SKILL_NAME.test(name)) log.skills.push({ route, name, id, at, conversation, prompt: state.promptId || conversation });
+      };
+      noteSkill('attributed', line.attributionSkill);
 
       if (line.type === 'cost-state' && !inSubagentFolder) {
         // It has no time of its own, so it covers everything logged up to here. The last one is the fullest.
@@ -343,15 +361,19 @@ async function readLog(path, inSubagentFolder, { wantedRoot, replay }) {
         state.compacted = true;
         if (!state.front.answer) state.front.compacted = true;
       } else if (line.type === 'attachment') {
+        const { type, skills } = line.attachment ?? {};
+        // Skills used earlier are listed again after a compaction. It shows use, but not a new one.
+        if (type === 'invoked_skills' && Array.isArray(skills)) for (const skill of skills) noteSkill('invoked', skill?.name);
         if (!state.front.answer) readFrontPart(state.front.parts, line.attachment);
       } else if (line.type === 'user') {
         readUser(line, { state, tools, replay });
+        const command = line.isMeta ? undefined : commandTyped(line.message?.content);
+        if (command) noteSkill('used', command, `typed:${state.promptId || line.uuid}`);
       } else if (line.type === 'assistant') {
         for (const part of content) {
           if (part?.type !== 'tool_use' || typeof part.name !== 'string') continue;
           tools.set(part.id, { tool: toolName(part.name), raw: part.name, file: fileReadBy(part, cwd, root, prefix), input: replay ? part.input : undefined });
-          const names = skillsNamedBy(part);
-          if (names.length) log.skillUses.set(part.id, { names, at });
+          for (const name of skillsNamedBy(part)) noteSkill('used', name, part.id);
         }
         const answer = readAnswer(log, line, { at, side, state });
         if (answer) {
@@ -364,8 +386,8 @@ async function readLog(path, inSubagentFolder, { wantedRoot, replay }) {
     return null;
   }
   if (wantedRoot && !root) return { skipped: true };
-  for (const answer of log.answers.values()) answer.wrote = wroteBy(log.written.get(answer.id), answer.output);
-  for (const [side, { front }] of sides) log.starts.set(side, startOf(front));
+  for (const answer of log.answers.values()) answer.written = log.written.get(answer.id);
+  for (const [side, { front }] of sides) log.fronts.set(side, front);
   return log;
 }
 
@@ -388,12 +410,14 @@ function readUser(line, { state, tools, replay }) {
     // The input was only needed for this one question.
     if (info) info.input = undefined;
   }
-  // Lines Claude Code writes itself are not something a person typed or pasted.
-  if (results.length || line.isMeta) return;
   if (line.isCompactSummary) {
+    state.summary = lengthOf(raw);
     if (!state.front.answer) state.front.compacted = true;
     return;
   }
+  state.aside += lengthOf(raw);
+  // Lines Claude Code writes itself are not something a person typed or pasted.
+  if (results.length || line.isMeta) return;
   const pictures = picturesIn(content);
   if (!state.front.answer && !state.front.prompt) state.front.prompt = { chars: lengthOf(raw), pictures };
   // A forked copy of this line gets a new id but remembers the old one, so both are known as the same paste.
@@ -413,22 +437,24 @@ function picturesIn(content) {
 // What a picture costs depends on the model that reads it, which shrinks it to its own limit first.
 const pictureCost = (pictures, model) => pictures.reduce((sum, size) => sum + pictureTokens(size, model), 0);
 
-/** How many characters the hook would have left of a result, or undefined when it would leave it alone. */
-function shortLength({ raw, input }, content) {
-  const text = typeof content === 'string'
-    ? content
-    : (Array.isArray(content) ? content : []).filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n');
-  if (!text) return undefined;
-  return shortenLogged({ tool: raw, input, text }) ?? undefined;
+/** The text of a message or a tool result, without its pictures and other parts. */
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => part.text).join('\n');
 }
 
-/** Turns what was waiting into what the answering model was sent, in estimated tokens. */
-function sized({ useId, tool, file, chars, pictures, shortChars }, model) {
-  const seen = pictureCost(pictures, model);
-  const item = { useId, tool, file, tokens: Math.round(chars / 4) + seen };
-  if (pictures.length) item.pictures = pictures;
-  if (shortChars !== undefined) item.short = Math.round(shortChars / 4) + seen;
-  return item;
+/** The name of the command a person typed, such as a skill run as /name. */
+function commandTyped(content) {
+  const text = textOf(content);
+  return COMMAND_LINE.test(text) ? COMMAND_NAME.exec(text)?.[1] : undefined;
+}
+
+/** How many characters the hook would have left of a result, or undefined when it would leave it alone. */
+function shortLength({ raw, input }, content) {
+  const text = textOf(content);
+  if (!text) return undefined;
+  return shortenLogged({ tool: raw, input, text }) ?? undefined;
 }
 
 // One answer is written as several lines that share an id and repeat the usage. Only the first
@@ -450,11 +476,13 @@ function readAnswer(log, line, { at, side, state }) {
     ...tokensOf(usage),
     side,
     compacted: state.compacted,
-    added: state.added.map((item) => sized(item, model)),
+    // Characters stay characters until the ratio has been measured. Pictures have their own rule.
+    added: state.added.map((item) => ({ ...item, pictureCost: pictureCost(item.pictures, model) })),
+    aside: state.aside,
+    summaryChars: state.compacted ? state.summary : 0,
   };
   log.answers.set(id, answer);
-  state.added = [];
-  state.compacted = false;
+  Object.assign(state, { added: [], compacted: false, aside: 0, summary: 0 });
   return answer;
 }
 
@@ -473,12 +501,75 @@ function countWritten(written, id, line, content) {
   });
 }
 
-/** The output by kind, in estimated tokens. Together they never exceed what the model reports it wrote. */
-function wroteBy({ replies = 0, thinking = 0, calls = 0 } = {}, output) {
-  const estimate = (replies + thinking + calls) / 4;
+/**
+ * The output by kind, in tokens. The model says how much of it was thinking, and the rest is shared between
+ * replies and tool calls by their length. Older logs don't say, so there all three are estimated from length.
+ * Together they never exceed what the model reports it wrote.
+ */
+function wroteBy({ replies = 0, thinking = 0, calls = 0 } = {}, { output, thought, ratio }) {
+  if (thought !== undefined) {
+    const exact = Math.min(thought, output);
+    const share = replies + calls ? (output - exact) / (replies + calls) : 0;
+    return { replies: Math.floor(replies * share), thinking: exact, calls: Math.floor(calls * share) };
+  }
+  const estimate = (replies + thinking + calls) / ratio;
   const scale = estimate > output ? output / estimate : 1;
-  const tokens = (chars) => Math.floor((chars / 4) * scale);
+  const tokens = (chars) => Math.floor((chars / ratio) * scale);
   return { replies: tokens(replies), thinking: tokens(thinking), calls: tokens(calls) };
+}
+
+const contextOf = (request) => request.input + request.write5m + request.write1h + request.read;
+const sumOf = (items, key) => items.reduce((sum, item) => sum + item[key], 0);
+
+/**
+ * How many characters make a token in these logs. Where a request mostly added tool results, the conversation
+ * grew by exactly those, so their characters divided by the growth is the answer. The answer before stays in
+ * the conversation whole, its thinking included: leaving thinking out gave much more scattered results.
+ */
+function measureRatio(requests) {
+  const latest = new Map(); // session -> the request before
+  const ratios = [];
+  for (const request of [...requests].sort((a, b) => a.at - b.at)) {
+    const before = latest.get(request.session);
+    latest.set(request.session, request);
+    // A first request, a compaction, a copy or a change between main and subagent isn't plain growth.
+    if (!before || request.compacted || request.previous || request.side !== before.side) continue;
+    const chars = sumOf(request.added, 'chars');
+    // Much other text in the same request, such as a typed prompt, would be counted as growth it didn't cause.
+    if (chars < RATIO_CHARS || request.aside > chars / 10) continue;
+    const growth = contextOf(request) - contextOf(before) - before.output - sumOf(request.added, 'pictureCost');
+    const ratio = chars / growth;
+    if (growth > 0 && ratio >= 1 && ratio <= 8) ratios.push(ratio);
+  }
+  if (ratios.length < RATIO_SAMPLES) return { charsPerToken: GUESSED_RATIO, ratioMeasured: false };
+  ratios.sort((a, b) => a - b);
+  const middle = (ratios[(ratios.length - 1) >> 1] + ratios[ratios.length >> 1]) / 2;
+  return { charsPerToken: Math.round(middle * 100) / 100, ratioMeasured: true };
+}
+
+/** The finished rows: every size of text in tokens, and the working numbers taken off. */
+function inTokens(requests, ratio) {
+  const starts = new Map(); // one object for all the rows of a conversation
+  const answerInTokens = ({ written, thought, aside, summaryChars, ...answer }) => ({
+    ...answer,
+    wrote: wroteBy(written, { output: answer.output, thought, ratio }),
+    ...(summaryChars && { summary: Math.round(summaryChars / ratio) }),
+  });
+  const itemInTokens = ({ chars, pictureCost: forPictures, pictures, shortChars, ...item }) => ({
+    ...item,
+    tokens: Math.round(chars / ratio) + forPictures,
+    ...(pictures.length && { pictures }),
+    ...(shortChars !== undefined && { short: Math.round(shortChars / ratio) + forPictures }),
+  });
+  return requests.map(({ front, added, previous, ...request }) => {
+    if (!starts.has(front)) starts.set(front, startOf(front, ratio));
+    return {
+      ...answerInTokens(request),
+      start: starts.get(front),
+      added: added.map(itemInTokens),
+      ...(previous && { previous: answerInTokens(previous) }),
+    };
+  });
 }
 
 // Claude Code notes some of what it puts in front of a conversation in "attachment" lines. Their shape is not
@@ -526,13 +617,16 @@ function readFrontPart(parts, attachment) {
  * What a conversation started with: everything sent with the first answer except what the person wrote.
  * Null when the logs don't show the start, for example when the first thing in them is a shortened history.
  */
-function startOf({ answer, prompt, parts, compacted }) {
+function startOf({ answer, prompt, parts, compacted }, ratio) {
   if (!answer || compacted) return null;
-  const context = answer.input + answer.write5m + answer.write1h + answer.read;
+  const context = contextOf(answer);
   if (!context) return null;
-  const asked = prompt ? Math.round(prompt.chars / 4) + pictureCost(prompt.pictures, answer.model) : 0;
-  const itemised = [...parts.values()].map(({ kind, name, chars, count }) => ({ kind, name, tokens: Math.round(chars / 4), ...(count && { count }) }));
-  return { tokens: Math.max(0, context - asked), parts: itemised.filter((part) => part.tokens > 0) };
+  const asked = prompt ? Math.round(prompt.chars / ratio) + pictureCost(prompt.pictures, answer.model) : 0;
+  const tokens = Math.max(0, context - asked);
+  // The parts are estimates and the total is exact, so together they are never allowed to exceed it.
+  const scale = Math.min(1, tokens / (sumOf([...parts.values()], 'chars') / ratio || 1));
+  const itemised = [...parts.values()].map(({ kind, name, chars, count }) => ({ kind, name, tokens: Math.floor((chars / ratio) * scale), ...(count && { count }) }));
+  return { tokens, parts: itemised.filter((part) => part.tokens > 0) };
 }
 
 /** The skills a tool call used: named outright, or by reading the file that describes one. */
@@ -544,13 +638,31 @@ function skillsNamedBy({ name, input }) {
   return [...new Set(found)];
 }
 
-/** Skill name -> times used between `since` and `until`. A copied call keeps its id, so it counts once. */
+/**
+ * Skill name -> times used between `since` and `until`. One use can show up in several ways: the call itself,
+ * the answers marked as made with that skill, and the list kept after a compaction. The call or typed command
+ * is counted. The others count only where no such use was logged, so that a used skill never looks unused.
+ */
 function countSkills(logs, since, until) {
-  const calls = new Map(logs.flatMap((log) => [...log.skillUses]));
+  const found = logs.flatMap((log) => log.skills);
+  const uses = new Map();
+  const covered = new Set();
+  const add = (key, { name, at }) => uses.set(key, { name, at: Math.max(at, uses.get(key)?.at ?? at) });
+  for (const use of found.filter((each) => each.route === 'used')) {
+    add(`${use.id}|${use.name}`, use);
+    covered.add(`${use.name}|${use.prompt}`).add(`${use.name}|${use.conversation}`);
+  }
+  for (const use of found.filter((each) => each.route === 'attributed')) {
+    if (covered.has(`${use.name}|${use.prompt}`)) continue;
+    add(`attributed|${use.name}|${use.prompt}`, use);
+    covered.add(`${use.name}|${use.conversation}`);
+  }
+  for (const use of found.filter((each) => each.route === 'invoked')) {
+    if (!covered.has(`${use.name}|${use.conversation}`)) add(`invoked|${use.name}|${use.conversation}`, use);
+  }
   const times = new Map();
-  for (const { names, at } of calls.values()) {
-    if (!(at >= since && at <= until)) continue;
-    for (const name of names) times.set(name, (times.get(name) ?? 0) + 1);
+  for (const { name, at } of uses.values()) {
+    if (at >= since && at <= until) times.set(name, (times.get(name) ?? 0) + 1);
   }
   return times;
 }
@@ -567,6 +679,8 @@ function tokensOf(usage) {
     output: number(usage.output_tokens),
     fast: usage.speed === 'fast',
     geo: typeof usage.inference_geo === 'string' ? usage.inference_geo : '',
+    // Left out when the log doesn't say, so that a later line without it keeps an earlier one's figure.
+    ...(usage.output_tokens_details?.thinking_tokens >= 0 && { thought: usage.output_tokens_details.thinking_tokens }),
   };
 }
 
@@ -602,7 +716,7 @@ function countOnce(logs) {
         fresh.push(file ? { ...item, file } : item);
       }
       // Every row of one conversation shares the same start, taken from the file's own first answer.
-      const row = { session, project: log.project, ...answer, start: log.starts.get(answer.side), added: fresh };
+      const row = { session, project: log.project, ...answer, front: log.fronts.get(answer.side), added: fresh };
       // A subagent has its own file, but belongs to the conversation that started it.
       row.conversation = answer.side && answer.conversation ? answer.conversation : name;
       if (copied) row.previous = copied;

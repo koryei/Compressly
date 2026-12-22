@@ -188,6 +188,8 @@ main { min-width: 0; min-height: 0; overflow: auto; }
 .stack .start-other, .legend .start-other { background: var(--map-3); box-shadow: inset 0 0 0 1px var(--map-1); }
 .startsize { font: 300 40px/1.1 Newsreader, serif; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .startsize small { font-family: Hanken, sans-serif; letter-spacing: 0; }
+.lowsizes { max-width: 62ch; margin-top: 18px; }
+.legend small { margin-left: 4px; }
 .legend li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 4ch; gap: 12px; align-items: center; min-height: 30px; }
 .legend i { width: 14px; height: 14px; }
 .legend data { white-space: nowrap; }
@@ -209,12 +211,14 @@ main { min-width: 0; min-height: 0; overflow: auto; }
 .hotfiles code { overflow-wrap: anywhere; color: var(--ink); }
 .hotfiles data { white-space: nowrap; }
 .hotfiles data small { margin-right: 4px; }
-/* "What if?": one box per change. A change that costs more is outlined and written in red, so it can't pass for a win. */
+/* "What if?": one card per change. A change that costs more is outlined and written in red, so it can't pass for a win. */
 .scenarios { display: grid; gap: 8px; }
-.scenarios li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 16px 20px; border: 1px solid var(--edge); overflow-wrap: anywhere; }
+.scenarios > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 16px 20px; border: 1px solid var(--edge); overflow-wrap: anywhere; }
 .scenariohead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; }
 .scenarios .amount { font: 300 26px/1.15 Newsreader, serif; font-variant-numeric: tabular-nums; }
-.scenarios .dearer { border-color: var(--bad); } .scenarios .dearer .amount { color: var(--bad); }
+.scenarios > .dearer { border-color: var(--bad); } .scenarios .dearer .amount { color: var(--bad); }
+.scenarios ul { display: grid; gap: 14px; margin: 4px 0; } .scenarios ul li { display: grid; gap: 6px; }
+.scenarios h4 { font-size: 14px; font-weight: 550; }
 .scenarios .catch { color: var(--soft); font-size: 13px; max-width: 70ch; }
 .squares { display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 2px; max-width: 478px; }
 .squares i { aspect-ratio: 1; }

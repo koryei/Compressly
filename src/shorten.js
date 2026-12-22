@@ -1,898 +1,520 @@
-// Cut what an AI reads, without losing anything. A single tool result over 12,000 characters
-// can be most of a context window, and most of it is repeated noise: a progress bar redrawn
-// hundreds of times, four thousand passing test names, a page's menu. This module answers with
-// a smaller version that points at the complete original, which the caller saves first.
+// Makes a very large tool result smaller before an AI reads it. The caller saves the complete
+// original first; what we return says where it is.
 //
-// Being wrong here is worse than doing nothing: an agent that acts on a result with lines
-// missing makes a worse decision than one that pays for a large result. So every path starts
-// from "leave it alone" and only a shape we can read exactly is changed. Nothing here touches
-// a file, a clock or the network, and every loop is linear in the size of the input.
+// The rule that matters: the reader must always be able to tell what is missing. In logs and pages
+// every line is either there word for word and in order, or inside a mark that gives its line
+// numbers. Whenever we can't promise that, the answer is null and the result is left as it was.
+// Nothing here touches a file, a clock or the network, and every pattern runs in linear time.
 
 export const FULL_COPY = '{{compressly-full-copy}}';
 
 const SMALLEST = 12_000; // below this a result is cheap enough to send whole
 const MUST_SAVE = 0.25; // we only replace a result when at least this share goes away
-const PAGE_LIMIT = 16_000; // a page above this is cut and given an outline
-const PAGE_KEEP = 12_000; // how much of a page survives the cut
-const PAGE_OUTLINE_FEWEST = 3_000; // a cut that leaves out less than this is not worth making
-const LONG_LINE = 1_000; // a single line wider than this is cut in the middle
-const LONG_STRING = 1_500; // a string field this long, inside a list, is cut
-const LONG_STRING_KEEP = 1_000;
-const MOST_HEADINGS = 60;
-
-// ---------------------------------------------------------------- the way in
 
 /**
- * The one function the hook calls. `tool` is Claude Code's own tool name, `input` is what the
- * tool was asked to do and `response` is the result in its own shape.
+ * The function the hook calls. `tool` is Claude Code's own tool name, `input` is what the tool was
+ * asked to do and `response` is the result in its own shape.
  * -> null (leave it alone) or { response, before, after, kind }.
  */
 export function shorten({ tool, input, response } = {}) {
   try {
-    if (typeof tool !== 'string') return null;
-    const kind = kindOf(tool);
+    const kind = tool === 'Bash' ? 'log' : tool === 'WebFetch' ? 'page' : String(tool).startsWith('mcp__') ? 'data' : null;
     if (!kind) return null;
-
     const text = fullText({ tool, response });
-    if (text.length < SMALLEST) return null;
-    // A result that already points at a full copy is one we made: shortening it again would
-    // throw away the pointer to the real thing.
-    if (text.includes(FULL_COPY)) return null;
+    // A text that already holds our placeholder or our marks could not be marked without confusion.
+    if (text.length < SMALLEST || text.includes(FULL_COPY) || /\[\.\.\. [\d,]+ lines? [a-z ]{0,20}left out/.test(text)) return null;
 
-    const made = kind === 'log' ? shortenLog({ input, response, text })
-      : kind === 'page' ? shortenPage({ response, text })
-        : shortenData({ tool, response, text });
-    if (!made) return null;
-
-    if (made.after >= made.before) return null;
-    if (made.after > made.before * (1 - MUST_SAVE)) return null;
-    // Last look before we hand it back: somebody has to be able to find the original.
-    if (!fullText({ tool, response: made.response }).includes(FULL_COPY)) return null;
-
-    return { response: made.response, before: made.before, after: made.after, kind };
+    const before = text.length;
+    const made = kind === 'log' ? shortenLog(input, response, text)
+      : kind === 'page' ? shortenPage(response, text)
+        : shortenData(tool, response, before);
+    if (!made || made.after > before * (1 - MUST_SAVE)) return null;
+    return { response: made.response, before, after: made.after, kind };
   } catch {
-    // Any surprise at all means we say nothing and the caller sends the result untouched.
-    return null;
+    return null; // any surprise at all means the result goes through untouched
   }
 }
 
-/** The complete text of a result, which is what the caller saves and what our numbers count. */
+/** The complete text of a result: what the caller saves, and what our numbers count. */
 export function fullText({ tool, response } = {}) {
   try {
-    if (typeof tool !== 'string') return '';
-    if (tool === 'Bash') return bashText(response);
-    if (tool === 'WebFetch') return pageText(response);
-    if (tool.startsWith('mcp__')) return dataText(response);
-    return '';
+    if (tool === 'Bash') {
+      const { stdout, stderr } = response;
+      if (typeof stdout !== 'string' || typeof stderr !== 'string') return '';
+      if (!stderr) return stdout;
+      return `${stdout}${stdout && !stdout.endsWith('\n') ? '\n' : ''}[stderr]\n${stderr}`;
+    }
+    if (tool === 'WebFetch') {
+      const page = typeof response === 'string' ? response : response?.result;
+      return typeof page === 'string' ? page : '';
+    }
+    if (!tool.startsWith('mcp__')) return '';
+    if (typeof response === 'string') return response;
+    return response.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n');
   } catch {
     return '';
   }
 }
 
-/**
- * The same rules for a result as it appears in a log, where all we have is plain text.
- * -> the number of characters of the shortened text, or null.
- */
+/** The same rules for a result as it appears in a log, as plain text. -> characters afterwards, or null. */
 export function shortenLogged({ tool, input, text } = {}) {
-  try {
-    if (typeof text !== 'string') return null;
-    const response = loggedShape(tool, text);
-    if (response === null) return null;
-    const made = shorten({ tool, input, response });
-    if (!made) return null;
-    return fullText({ tool, response: made.response }).length;
-  } catch {
-    return null;
-  }
+  if (typeof text !== 'string') return null;
+  const response = tool === 'Bash' ? { stdout: text, stderr: '' } : tool === 'WebFetch' ? { result: text } : text;
+  return shorten({ tool, input, response })?.after ?? null;
 }
 
-function kindOf(tool) {
-  if (tool === 'Bash') return 'log';
-  if (tool === 'WebFetch') return 'page';
-  if (tool.startsWith('mcp__')) return 'data';
-  return null;
-}
-
-function loggedShape(tool, text) {
-  if (tool === 'Bash') return { stdout: text, stderr: '', interrupted: false, isImage: false, noOutputExpected: false };
-  if (tool === 'WebFetch') return { result: text };
-  if (typeof tool === 'string' && tool.startsWith('mcp__')) return text;
-  return null;
-}
-
-// ---------------------------------------------------------------- small helpers
+// ---------------------------------------------------------------- shared
 
 /** 48120 -> '48,120'. Written out because toLocaleString is slow to load. */
-function comma(number) {
-  const digits = String(Math.trunc(number));
-  let out = '';
-  for (let i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 === 0) out += ',';
-    out += digits[i];
-  }
-  return out;
-}
+const comma = (number) => String(number).replace(/\B(?=(\d{3})+$)/g, ',');
 
-function countNewlines(text) {
-  let count = 0;
-  let at = text.indexOf('\n');
-  while (at !== -1) {
-    count++;
-    at = text.indexOf('\n', at + 1);
-  }
-  return count;
-}
+const mark = (from, to, what = '') => `[... ${comma(to - from + 1)} ${from === to ? 'line' : 'lines'} ${what}left out: ${from}-${to} ...]`;
 
-function present(value) {
-  return value !== undefined && value !== null && value !== '';
-}
-
-/** The one plain first line every shortened text begins with. */
-function noteFor({ before, after, extra = '' }) {
-  const tail = extra ? ` ${extra}` : '';
-  return `[Compressly shortened this result from ${comma(before)} to ${comma(after)} characters.`
-    + ` Nothing was lost: the full copy is at ${FULL_COPY}. Read the part you need from there.${tail}]`;
-}
-
-/**
- * The note states the size of the text it sits in, so the two depend on each other. We guess,
- * measure, and repeat until the two agree, which takes a round or two. `separate` means the
- * parts are separate keys of the result rather than one text joined by newlines.
- */
-function withNote({ before, extra = '', extraChars = 0, separate = false, build }) {
-  const measure = (parts) => (separate
-    ? parts.reduce((sum, part) => sum + part.length, 0)
-    : parts.join('\n').length) + extraChars;
-  let size = 0;
-  let parts = [];
+/** Puts the note on a result. The note states the size of what it sits in, so we measure until the two agree. */
+function noted(tool, before, leftOut, build) {
+  let after = 0;
+  let response;
   for (let round = 0; round < 8; round++) {
-    parts = build(noteFor({ before, after: size, extra }));
-    const total = measure(parts);
-    if (total === size) break;
-    size = total;
+    response = build(`[Compressly shortened this result from ${comma(before)} to ${comma(after)} characters. ${leftOut} `
+      + `The full copy is at ${FULL_COPY}. Open it before relying on, or writing back, anything marked as left out.]`);
+    const size = fullText({ tool, response }).length;
+    if (size === after) break;
+    after = size;
   }
-  return { parts, size: measure(parts) };
+  return { response, after };
 }
 
-// ---------------------------------------------------------------- Bash: build, test and download logs
-
-const WRAPPERS = new Set(['sudo', 'time', 'env', 'command', 'nohup']);
-// Parts of a command that print nothing worth keeping, so they neither make a log nor read.
-const HARMLESS = new Set(['cd', 'echo', 'printf', 'export', 'set', 'unset', 'source', 'true', 'false', 'sleep', 'mkdir', 'rm', 'cp', 'mv', 'touch', 'wait', 'exit', 'test', 'tee']);
-const HARMLESS_GIT = new Set(['status', 'add', 'commit', 'push', 'pull', 'fetch', 'clone', 'checkout', 'switch']);
-// Shell words that are grammar, not programs.
-const SHELL_WORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', 'case', 'esac', 'function', 'return', '!']);
-
-// These read the machine's files when they appear, so their output is content on purpose and
-// cutting it would make the agent ask again. `head` and friends are added by hand, because at
-// the end of a pipe they trim somebody else's output instead of reading a file.
-const HARD_READERS = new Set(['cat', 'sed', 'awk', 'nl', 'jq', 'xxd', 'od', 'strings', 'diff', 'rg', 'grep', 'ag', 'find', 'ls', 'tree']);
-const SOFT_READERS = new Set(['head', 'tail', 'bat', 'less', 'more']);
-const INTERPRETERS = new Set(['python', 'python2', 'python3', 'ruby', 'perl', 'node', 'nodejs', 'deno', 'bun', 'php', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
-// A one-liner reads whatever it likes; a script file is a program whose output is a log.
-const ONE_LINER = new Set(['-c', '-e', '-p', '--eval', '--print', '-']);
-const MODULES_THAT_BUILD = /^(pytest|unittest|build|pip)/;
-const GIT_READERS = new Set(['show', 'diff', 'grep', 'blame', 'cat-file', 'archive', 'whatchanged']);
-
-// Programs whose whole job is to print a log, a build or a download.
-const LOG_MAKERS = new Set([
-  'npm', 'pnpm', 'yarn', 'npx', 'bunx', 'make', 'cmake', 'ninja', 'cargo', 'go', 'rustc',
-  'gcc', 'g++', 'clang', 'clang++', 'pytest', 'tox', 'pip', 'pip3', 'uv', 'poetry', 'tsc',
-  'eslint', 'jest', 'vitest', 'mocha', 'playwright', 'cypress', 'gradle', 'gradlew', 'mvn',
-  'dotnet', 'swift', 'xcodebuild', 'journalctl', 'terraform', 'wrangler', 'vercel', 'apt',
-  'apt-get', 'brew', 'dnf', 'composer', 'bundle', 'rake', 'rspec', 'mix', 'curl', 'wget',
-]);
-// ... except when the subcommand is one that prints content instead.
-const PRINTS_CONTENT = new Map([
-  ['npm', new Set(['view', 'info', 'ls', 'list', 'pack', 'why', 'outdated'])],
-  ['pnpm', new Set(['view', 'info', 'ls', 'list', 'pack', 'why', 'outdated'])],
-  ['yarn', new Set(['view', 'info', 'ls', 'list', 'pack', 'why', 'outdated'])],
-  ['cargo', new Set(['metadata', 'tree'])],
-  ['go', new Set(['doc', 'list', 'env'])],
-  ['pip', new Set(['show', 'list', 'freeze'])],
-  ['pip3', new Set(['show', 'list', 'freeze'])],
-]);
-const CONTAINERS = new Set(['docker', 'docker-compose', 'podman']);
-const CONTAINER_LOGS = new Set(['build', 'logs', 'compose', 'pull', 'up']);
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const PUNCTUATION_ONLY = /^[^A-Za-z0-9]+$/;
-const ONLY_DIGITS = /^[0-9]+$/;
-// One line that reads like something worth keeping. Strong lines are failures; soft lines are
-// the summaries that say how the run as a whole went.
-const STRONG = /\b(error|errors|fatal|exception|panic|traceback|failed|failing|failure|not ok|aborted|denied|timeout|timed out|refused|cannot|could not)\b|^\s*(FAIL|ERR|ERROR|npm error)|✗|✘|×/i;
-const SOFT = /\b(warnings?|warn|summary|passed|passing|total|duration)\b/i;
-
-// How hard we squeeze when the first plan is still too big. Even the tightest plan keeps a
-// couple of lines around each failure, because a failure is the one thing never worth losing.
-const LEVELS = [
-  { first: 40, last: 60, around: 2, most: 120, line: LONG_LINE },
-  { first: 30, last: 45, around: 2, most: 60, line: LONG_LINE },
-  { first: 20, last: 30, around: 1, most: 20, line: 600 },
-  { first: 12, last: 20, around: 1, most: 10, line: 400 },
-  { first: 6, last: 12, around: 1, most: 10, line: 300 },
-  { first: 3, last: 6, around: 0, most: 10, line: 200 },
-];
-
-function bashText(response) {
-  if (!response || typeof response !== 'object') return '';
-  if (typeof response.stdout !== 'string') return '';
-  if (typeof response.stderr !== 'string') return '';
-  if (response.stderr === '') return response.stdout;
-  const sep = response.stdout === '' || response.stdout.endsWith('\n') ? '' : '\n';
-  return `${response.stdout}${sep}[stderr]\n${response.stderr}`;
+/** A text as numbered lines. The empty piece after a final new line is not a line of the file. */
+function linesOf(text) {
+  const lines = text.split('\n');
+  const ended = lines.length > 1 && lines.at(-1) === '';
+  if (ended) lines.pop();
+  return { lines: lines.map((line) => line.replace(/\r+$/, '')), end: ended ? '\n' : '' };
 }
 
-/** A Bash result we understand: two strings and no sign that Claude Code kept it elsewhere. */
-function bashShape(response) {
-  if (!response || typeof response !== 'object' || Array.isArray(response)) return false;
-  if (typeof response.stdout !== 'string' || typeof response.stderr !== 'string') return false;
-  if (response.isImage || response.interrupted) return false;
-  // Claude Code already saved this result as a file, so there is a better pointer than ours.
-  if (present(response.persistedOutputPath) || present(response.backgroundTaskId)) return false;
-  return true;
+// ---------------------------------------------------------------- Bash: build, test and install logs
+
+// Deliberately broad. A false alarm costs a few characters; a missed failure misleads the reader.
+const FAILURE = new RegExp([
+  'error|err!|^ {0,8}ERR\\b|exception|fail|fatal|panic|traceback|abort|killed|segmentation fault|core dumped|undefined reference',
+  'denied|refused|time[ds]?[ -]?out|cannot|can\'t|could ?n[o\']t|unable|not found|missing|conflict|rejected|not ok',
+  'destroyed|replaced|deleted|[✖✗✘✕×●]',
+  'exit(?:ed)?(?: with)?(?: code| status)?[ :=]{0,3}-?[1-9]',
+  '(?:expected|actual|got|want) ?:',
+  '\\d{1,9} {1,3}warnings?|warnings? ?[:=] ?[1-9]',
+  '^E {3}', // pytest's explanation lines
+].join('|'), 'i');
+// How the run as a whole went: a label and its number alone (not "test 4 ok"), or "12 passed".
+const TOTALS = /^[ \t]{0,8}(?:[#ℹ] ?)?(?:tests?|test (?:suites|files)|suites|snapshots|pass(?:ed)?|skipped|todo|cancelled|total|duration(?:_ms)?|time)\b[ :]{0,8}\d[\d.,]{0,12} ?(?:ms|s)?[ \t]{0,8}$|\d{1,9} (?:passed|passing|skipped|pending|failing|tests?\b)|^[ \t]{0,8}Tests:/i;
+// What a redrawn progress line is made of: a percentage, a counter, a size, a bar or a spinner.
+const PROGRESS = /\d ?%|\d ?\/ ?\d|\d ?[KMG]i?B\b|[=#>.█▓▒░-]{3}|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
+
+/** A line redrawn with carriage returns shows only its last state, unless something earlier in it matters. */
+function lastRedraw(line) {
+  if (!line.includes('\r')) return line;
+  const pieces = line.split('\r');
+  const last = pieces.pop();
+  return pieces.every((piece) => !piece.trim() || (PROGRESS.test(piece) && !FAILURE.test(piece))) ? last : line;
 }
 
-function shortenLog({ input, response, text }) {
-  if (!bashShape(response)) return null;
-  if (!commandMakesLog(input?.command)) return null;
+// The opening and the end of a log that are kept, from roomy to tight.
+const ROOM = [[30, 40], [15, 25], [5, 10]];
 
-  const outLines = response.stdout.split('\n').map((line, i) => ({ n: i + 1, text: line }));
-  const stderr = response.stderr;
-  const hugeError = stderr.length >= SMALLEST;
-  // The `[stderr]` marker is a line of the full copy too, so it carries a line number and the
-  // gaps either side of it keep counting in one series.
-  const errStart = hugeError ? 1 + countNewlines(text.slice(0, text.length - stderr.length)) : 0;
-  const errLines = hugeError ? stderr.split('\n').map((line, i) => ({ n: errStart + i, text: line })) : [];
-  const errEntries = hugeError ? [{ n: errStart - 1, text: '[stderr]' }, ...errLines] : [];
-  const unchanged = hugeError ? 0 : stderr === '' ? 0 : '[stderr]\n'.length + stderr.length;
-
-  const before = text.length;
-  let best = null;
-  for (const level of LEVELS) {
-    const outBody = renderKept(outLines, choose(outLines, level), level.line);
-    const errBody = hugeError ? renderKept(errEntries, keepMarker(choose(errLines, level)), level.line) : '';
-    const next = withNote({
-      before,
-      extra: 'The line numbers below count lines in the full copy.',
-      extraChars: unchanged,
-      separate: true,
-      build: (note) => (hugeError ? [`${note}\n${outBody}`, errBody] : [`${note}\n${outBody}`]),
-    });
-    if (next.size >= before) continue;
-    if (!best || next.size < best.after) {
-      best = {
-        response: hugeError
-          ? { ...response, stdout: next.parts[0], stderr: next.parts[1] }
-          : { ...response, stdout: next.parts[0] },
-        before,
-        after: next.size,
-      };
-    }
-    if (next.size <= SMALLEST) break;
+/** Opening, end, totals, and every failure with two lines around it. Everything else becomes numbered marks. */
+function cutLog({ lines, end }, first, [head, tail]) {
+  const keep = lines.map((line, i) => i < head || i >= lines.length - tail || TOTALS.test(line));
+  lines.forEach((line, i) => {
+    if (!FAILURE.test(line)) return;
+    for (let near = Math.max(0, i - 2); near <= Math.min(lines.length - 1, i + 2); near++) keep[near] = true;
+  });
+  const out = [];
+  let dropped = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (keep[i]) { out.push(lines[i]); continue; }
+    let to = i;
+    while (to + 1 < lines.length && !keep[to + 1]) to++;
+    // A single short line is cheaper to keep than to describe.
+    if (to === i && lines[i].length < 40) out.push(lines[i]);
+    else { out.push(mark(first + i, first + to)); dropped += to - i + 1; }
+    i = to;
   }
-  if (!best || best.after > SMALLEST) return null;
-  return best;
+  return { text: out.join('\n') + end, dropped };
 }
 
-/** The `[stderr]` marker always stays, so its line numbers keep meaning something. */
-function keepMarker(chosen) {
-  const keep = new Set([0]);
-  for (const index of chosen) keep.add(index + 1);
-  return keep;
-}
+function shortenLog(input, response, text) {
+  const { stdout, stderr } = response;
+  // Claude Code kept it elsewhere, it never finished, or it is a picture: not ours to touch.
+  if (response.isImage || response.interrupted || response.persistedOutputPath || response.backgroundTaskId) return null;
+  if (commandKind(input?.command) !== 'log') return null;
 
-/** Which lines of one stream to send: the opening, the closing, and anything that looks wrong. */
-function choose(lines, level) {
-  const count = lines.length;
-  const keep = new Set();
-  for (let i = 0; i < Math.min(level.first, count); i++) keep.add(i);
-  for (let i = Math.max(0, count - level.last); i < count; i++) keep.add(i);
-  if (level.most === 0) return keep;
+  const prepare = (stream) => {
+    const { lines, end } = linesOf(stream);
+    return { lines: lines.map(lastRedraw), end, redrawn: lines.some((line) => lastRedraw(line) !== line) };
+  };
+  const out = prepare(stdout);
+  // A short error stream stays exactly as it is.
+  const err = stderr.length > 2_000 ? prepare(stderr) : null;
+  const errStart = text.slice(0, text.length - stderr.length).split('\n').length;
 
-  // The budget is counted in spots, so a log where every line looks important cannot swallow
-  // it whole: we spend it on failures first and on summaries with whatever is left.
-  const widest = level.around * 2 + 1;
-  let room = Math.max(1, Math.floor(level.most / widest));
-  const failures = pick(firstMatch(lines, STRONG), room);
-  for (const spot of failures) addWindow(keep, spot, level.around, count);
-  room -= failures.length;
-  if (room > 0) {
-    const summaries = firstMatch(lines, SOFT).filter((spot) => !STRONG.test(lines[spot].text));
-    for (const spot of pick(summaries, room)) addWindow(keep, spot, level.around, count);
+  for (const room of ROOM) {
+    const main = cutLog(out, 1, room);
+    const errors = err && cutLog(err, errStart, room);
+    const dropped = main.dropped + (errors?.dropped ?? 0);
+    const redraws = out.redrawn || err?.redrawn ? ' Redrawn progress lines show their last state.' : '';
+    const made = noted('Bash', text.length, `${comma(dropped)} lines were left out; each mark gives their numbers in the full copy.${redraws}`,
+      (note) => ({ ...response, stdout: `${note}\n${main.text}`, stderr: errors ? errors.text : stderr }));
+    if (made.after <= SMALLEST) return made;
   }
-  return keep;
+  return null; // the failures alone are too long to send: better all of it than some of it
 }
 
-function firstMatch(lines, pattern) {
-  const spots = [];
-  for (let i = 0; i < lines.length; i++) if (pattern.test(lines[i].text)) spots.push(i);
-  return spots;
+// ---------------------------------------------------------------- Bash: is this surely a log?
+
+// Parts of a command that print nothing anyone would need back.
+const HARMLESS = new Set(['cd', 'echo', 'export', 'set', 'true', 'sleep', 'mkdir']);
+const WRAPPERS = new Set(['sudo', 'time', 'env', 'nohup', 'timeout']);
+// Programs that build, test or install. '*' means whatever they are asked; a list names the subcommands.
+const BUILDERS = {
+  pytest: '*', tox: '*', make: '*', cmake: '*', ninja: '*', gradle: '*', gradlew: '*', mvn: '*', xcodebuild: '*',
+  tsc: '*', eslint: '*', jest: '*', vitest: '*', mocha: '*', rspec: '*',
+  cargo: ['build', 'test', 'check', 'clippy', 'install'], go: ['build', 'test', 'vet', 'install'],
+  dotnet: ['build', 'test', 'restore'], swift: ['build', 'test'], pip: ['install'], pip3: ['install'], uv: ['sync'],
+  poetry: ['install'], bundle: ['install'], composer: ['install'], rake: ['test'], terraform: ['init'],
+  apt: ['install', 'update', 'upgrade'], 'apt-get': ['install', 'update', 'upgrade'], brew: ['install', 'update', 'upgrade'],
+  docker: ['build', 'pull', 'buildx'], 'docker-compose': ['build', 'pull', 'up'],
+};
+const NPX = new Set(['jest', 'vitest', 'tsc', 'eslint', 'playwright', 'mocha', 'cypress', 'next', 'vite']);
+// A script or script name that says what it is: "run-tests.sh", "build:prod". Not "latest".
+const NAMED = /(?:^|[-_.:])(?:tests?|build|lint|check|typecheck|compile|install|ci)(?:$|[-_.:])/i;
+// Options that turn a builder into something that prints content to be read.
+const PRINTS = /^--(?:print|show|list|dry-run|help|collect|json|version)/i;
+
+/** 'log', 'harmless', or null when we can't be sure. Every part of the command has to pass. */
+function commandKind(command, depth = 0) {
+  const parts = typeof command === 'string' && command.length < 20_000 && depth < 3 ? commandParts(command) : null;
+  if (!parts?.length) return null;
+  const kinds = parts.map((part) => partKind(part, depth));
+  if (kinds.includes(null)) return null;
+  return kinds.includes('log') ? 'log' : 'harmless';
 }
 
-/**
- * At most `room` of these lines. When there are more failures than we can afford, the earliest
- * and the last ones are kept: the first failure usually explains the rest, and the last one is
- * what the person was waiting for.
- */
-function pick(spots, room) {
-  if (spots.length <= room) return spots;
-  const front = Math.ceil(room / 2);
-  const back = room - front;
-  return [...spots.slice(0, front), ...spots.slice(spots.length - back)];
-}
-
-function addWindow(keep, spot, around, count) {
-  const from = Math.max(0, spot - around);
-  const to = Math.min(count - 1, spot + around);
-  for (let i = from; i <= to; i++) keep.add(i);
-}
-
-/** Lines kept, with a marker wherever lines were dropped so the numbers stay honest. */
-function renderKept(entries, keep, widest) {
-  const pieces = [];
-  let index = 0;
-  while (index < entries.length) {
-    if (keep.has(index)) {
-      pieces.push(oneLine(entries[index].text, widest));
-      index++;
-      continue;
-    }
-    const from = index;
-    while (index < entries.length && !keep.has(index)) index++;
-    const dropped = index - from;
-    // One missing line is cheaper to keep than to describe: the mark would be longer.
-    pieces.push(dropped === 1
-      ? oneLine(entries[from].text, widest)
-      : `[... ${comma(dropped)} lines left out: ${comma(entries[from].n)}-${comma(entries[index - 1].n)} ...]`);
-  }
-  return pieces.join('\n');
-}
-
-/**
- * One line, cut down to `widest`. A progress bar redraws itself with carriage returns, so only
- * the last state is worth reading; a line wider than any person reads is cut in the middle,
- * where the interesting ends are kept and the middle goes.
- */
-function oneLine(line, widest) {
-  const rewrite = line.lastIndexOf('\r');
-  const flat = rewrite === -1 ? line : line.slice(rewrite + 1);
-  if (flat.length <= widest) return flat;
-  const edge = Math.max(1, Math.floor(widest / 2));
-  const gone = flat.length - edge * 2;
-  return `${flat.slice(0, edge)}[... ${comma(gone)} characters left out of this line ...]${flat.slice(flat.length - edge)}`;
-}
-
-/**
- * Is this command one whose output is a log we may cut? Every part of it has to be either a
- * log maker or something that prints nothing, and at least one part has to make a log. A part
- * we do not recognise gives the whole command up, and so does any reading anywhere in it,
- * including after a pipe: `npm test | grep FAIL` was filtered on purpose.
- */
-function commandMakesLog(command) {
-  if (typeof command !== 'string') return false;
-  const text = command.trim();
-  if (text === '') return false;
-  // A quote we cannot pair means we might split the command in the wrong place, and a wrong
-  // split could hide a reader.
-  if (countOf(text, "'") % 2 === 1 || countOf(text, '"') % 2 === 1) return false;
-  if (/(^|[\s;|&])xargs\b/.test(text)) return false; // it runs programs we cannot see
-  const heredoc = text.includes('<<');
-
-  let log = false;
-  for (const part of splitCommands(text)) {
-    const kind = partKind(part, heredoc);
-    if (kind === 'read' || kind === 'no') return false;
-    if (kind === 'log') log = true;
-  }
-  return log;
-}
-
-/** What one part of a command does: 'log', 'harmless', 'read' or 'no' (unknown). */
-function partKind(part, heredoc) {
-  const words = part.text.split(/[ \t]+/).filter(Boolean);
-  const program = programOf(words);
-  if (!program) return 'harmless';
-  const name = program.word.slice(program.word.lastIndexOf('/') + 1);
-  const rest = program.rest;
-  const sub = rest.find((word) => !word.startsWith('-')) || '';
-
-  if (INTERPRETERS.has(name)) {
-    if (heredoc || rest.some((word) => ONE_LINER.has(word))) return 'read';
-    // `python -m pytest` builds; `python -m some_module` we cannot judge.
-    const at = rest.indexOf('-m');
-    if (at !== -1) return MODULES_THAT_BUILD.test(rest[at + 1] || '') ? 'log' : 'no';
-    return 'log'; // a script file, whatever it is called
-  }
-  if (name === 'git') {
-    if (HARMLESS_GIT.has(sub)) return 'harmless';
-    if (GIT_READERS.has(sub)) return 'read';
-    if (sub === 'log' && rest.some((word) => word === '-p' || word === '-u' || word.startsWith('--patch'))) return 'read';
-    return 'no';
-  }
-  if (HARD_READERS.has(name)) return 'read';
-  if (name === 'head' || name === 'tail') return part.piped ? 'harmless' : 'read';
-  if (SOFT_READERS.has(name)) return part.piped ? 'no' : 'read';
-  if (CONTAINERS.has(name)) return CONTAINER_LOGS.has(sub) ? 'log' : 'no';
-  if (name === 'kubectl') return sub === 'logs' ? 'log' : 'no';
-  if (PRINTS_CONTENT.has(name)) {
-    const content = PRINTS_CONTENT.get(name);
-    if (content.has(sub)) return 'no';
-    if (sub === 'audit' && rest.includes('--json')) return 'no';
-    return 'log';
-  }
-  if (LOG_MAKERS.has(name)) return 'log';
-  if (HARMLESS.has(name)) return 'harmless';
-  // A file descriptor left over from splitting on `2>&1` is not a program.
-  if (ONLY_DIGITS.test(name)) return 'harmless';
-  // A path we do not know is most likely a script of the person's own.
-  if (program.word.includes('/')) return 'log';
-  return 'no';
-}
-
-function countOf(text, character) {
-  let count = 0;
-  let at = text.indexOf(character);
-  while (at !== -1) {
-    count++;
-    at = text.indexOf(character, at + 1);
-  }
-  return count;
-}
-
-/** Split on the characters that start a new command, keeping track of what follows a pipe. */
-function splitCommands(command) {
+/** A command split where the shell would split it, quotes respected. Null when it runs things we can't see. */
+function commandParts(command) {
+  if (/`|\$\(|<<|<\(/.test(command)) return null;
   const parts = [];
-  let current = '';
+  let words = [];
+  let word = null;
+  let quote = '';
   let piped = false;
+  let toFile = false; // the word after > or < is a file name, not something that runs
+  const endWord = () => {
+    if (word === null) return;
+    if (toFile) toFile = false;
+    else words.push(word);
+    word = null;
+  };
+  const endPart = (pipe) => {
+    endWord();
+    if (words.length) parts.push({ words, piped });
+    words = [];
+    piped = pipe;
+  };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
-    if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '\r' || ch === '(' || ch === ')') {
-      parts.push({ text: current, piped });
-      piped = ch === '|';
-      current = '';
+    if (quote) {
+      if (ch === quote) quote = '';
+      else word += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      word ??= '';
+    } else if (ch === '\\') {
+      const next = command[++i] ?? '';
+      if (next !== '\n') word = (word ?? '') + next;
+    } else if (ch === '#' && word === null) {
+      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
+    } else if (ch === '>' || ch === '<' || (ch === '&' && command[i + 1] === '>')) {
+      if (/^\d$/.test(word)) word = null; // the 2 in 2>&1
+      endWord();
+      while ('>&'.includes(command[i + 1] ?? 'x')) i++;
+      toFile = true;
+    } else if (';&|()\n'.includes(ch)) {
+      const doubled = (ch === '&' || ch === '|') && command[i + 1] === ch;
+      endPart(ch === '|' && !doubled);
+      if (doubled) i++;
+    } else if (ch === ' ' || ch === '\t') {
+      endWord();
     } else {
-      current += ch;
+      word = (word ?? '') + ch;
     }
   }
-  parts.push({ text: current, piped });
+  if (quote) return null;
+  endPart(false);
   return parts;
 }
 
-/** The program a piece of command runs, after the wrappers and settings in front of it. */
-function programOf(words) {
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    if (WRAPPERS.has(word)) continue;
-    if (SHELL_WORDS.has(word)) continue;
-    if (ASSIGNMENT.test(word)) continue;
-    if (word.startsWith('-')) continue;
-    if (PUNCTUATION_ONLY.test(word)) continue;
-    return { word, rest: words.slice(i + 1) };
+function partKind({ words, piped }, depth) {
+  let at = 0;
+  while (at < words.length) {
+    if (/^[A-Za-z_]\w*=/.test(words[at])) at++;
+    else if (WRAPPERS.has(words[at])) {
+      at++;
+      while (/^(-|\d)/.test(words[at] ?? '')) at++; // the wrapper's own options
+    } else break;
   }
-  return null;
+  const [program, ...args] = words.slice(at);
+  if (program === undefined) return 'harmless';
+  if (HARMLESS.has(program)) return 'harmless';
+  const name = program.slice(program.lastIndexOf('/') + 1);
+  if (name === 'head' || name === 'tail') return piped ? 'harmless' : null;
+
+  const plain = args.filter((arg) => !/^[-+]/.test(arg));
+  const [sub = '', second = ''] = plain;
+  const log = (yes) => (yes ? 'log' : null);
+  const script = (file) => log(NAMED.test(file.slice(file.lastIndexOf('/') + 1)));
+  const inner = (rest) => (rest.length ? partKind({ words: rest, piped }, depth + 1) : null);
+  const after = (word) => args.slice(args.indexOf(word) + 1);
+
+  if (depth > 2) return null;
+  if (['bash', 'sh', 'zsh', 'dash'].includes(name)) {
+    const c = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
+    return c >= 0 ? commandKind(args[c + 1], depth + 1) : script(sub);
+  }
+  if (name === 'python' || name === 'python3') {
+    if (args.some((arg) => /^-[a-zA-Z]*c/.test(arg))) return null;
+    const m = args.indexOf('-m');
+    if (m < 0) return script(sub);
+    const rest = args.slice(m + 2);
+    if (args[m + 1] === 'pip') return log(rest.find((arg) => !arg.startsWith('-')) === 'install');
+    return log(['pytest', 'unittest', 'build'].includes(args[m + 1]) && !rest.some((arg) => PRINTS.test(arg)));
+  }
+  if (name === 'node') {
+    if (args.some((arg) => /^(-[a-z]*[ep]|--eval|--print)/.test(arg))) return null;
+    return args.includes('--test') ? 'log' : script(sub);
+  }
+  if (name === 'npx' || name === 'bunx') return log(NPX.has(sub) && !args.some((arg) => PRINTS.test(arg)));
+  if ((name === 'uv' || name === 'poetry') && sub === 'run') return inner(after('run'));
+  if (name === 'bundle' && sub === 'exec') return inner(after('exec'));
+  if (args.some((arg) => PRINTS.test(arg))) return null;
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(name)) {
+    if (sub === 'run' || sub === 'run-script') return log(NAMED.test(second));
+    if (sub === 'exec' || sub === 'dlx' || sub === 'x') return log(NPX.has(second));
+    return log(sub === 'i' || sub === 't' || NAMED.test(sub) || (name === 'yarn' && !sub));
+  }
+  if (name === 'uv' && sub === 'pip') return log(second === 'install');
+  if (name === 'docker' && sub === 'exec') {
+    let rest = after('exec');
+    while (rest[0]?.startsWith('-')) rest = rest.slice(/^(-e|-w|-u|--env|--workdir|--user)$/.test(rest[0]) ? 2 : 1);
+    return inner(rest.slice(1)); // the first word left names the container
+  }
+  if (name === 'docker' && sub === 'compose') {
+    let rest = after('compose');
+    while (rest[0]?.startsWith('-')) rest = rest.slice(/^(-f|-p|--file|--project-name|--profile|--env-file)$/.test(rest[0]) ? 2 : 1);
+    return log(['build', 'pull', 'up'].includes(rest[0]));
+  }
+  if (name === 'make' && args.some((arg) => /^-[a-z]*[np]/.test(arg))) return null;
+  if (Object.hasOwn(BUILDERS, name)) return log(BUILDERS[name] === '*' || BUILDERS[name].includes(sub));
+  // A script of the person's own, run by its path, only when its name says what it does.
+  return program.includes('/') || /\.(sh|py|js|mjs|ts|rb)$/.test(program) ? script(name) : null;
 }
 
 // ---------------------------------------------------------------- WebFetch: a page of markdown
 
-function pageText(response) {
-  if (typeof response === 'string') return response;
-  if (response && typeof response === 'object' && !Array.isArray(response) && typeof response.result === 'string') return response.result;
-  return '';
-}
+const PAGE_LIMIT = 16_000; // a page above this is cut and given an outline
+const PAGE_KEEP = 12_000; // how much of a page survives the cut
+const MENU = 8; // this many link-only lines in a row are a menu
+const LINK_ONLY = /^[ \t]*(?:[-*+] +)?\[[^\][]*\]\([^()]*\)[ \t]*$/;
+const isLink = (line) => line.length < 2_000 && LINK_ONLY.test(line);
 
-const PICTURE_ONLY = /^\s*(?:!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>|\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\))\s*$/i;
-const TAG_ONLY = /^\s*<\/?[a-z][a-z0-9-]*(\s[^>]*)?\/?>\s*$/i;
-const LINK_ONLY = /^\s*(?:[-*+]\s+)?(?:\[[^\]]*\]\([^)]*\)|<a\b[^>]*>.*<\/a>)\s*$/i;
-// A line that is nothing but browser chrome. The wording has to start the line, because a page
-// explaining cookies is full of the word "cookie" and those sentences are the page.
-const CHROME = /^\s*(?:skip to (?:the )?(?:main )?content|accept all(?: cookies)?|manage (?:your )?(?:cookie )?(?:preferences|settings|consent)|(?:we|this (?:site|website)|our site) uses? cookies\b.*|subscribe to our newsletter)\s*[.!:]?\s*$/i;
-const HEADING = /^#{1,6}\s+\S|<h[1-6][\s>]/i;
-const TAGS = ['script', 'style', 'svg', 'noscript'];
-
-function shortenPage({ response, text }) {
-  const shape = pageShape(response);
-  if (!shape) return null;
-
-  const lines = text.split('\n').map((line, i) => ({ n: i + 1, text: line }));
-  const lower = text.toLowerCase();
-  const closed = new Set(TAGS.filter((tag) => lower.includes(`</${tag}`)));
-  const kept = collapseBlanks(dropRepeats(dropLinkRuns(cleanLines(lines, closed))));
-  const page = kept.map((line) => line.text).join('\n');
-
-  let body = page;
-  let rest = [];
-  let leftOut = 0;
-  if (page.length > PAGE_LIMIT) {
-    const cut = cutPage(kept);
-    if (page.length - cut.size >= PAGE_OUTLINE_FEWEST) {
-      body = cut.body;
-      rest = cut.rest;
-      leftOut = text.length - cut.size;
-    }
-  }
-
-  const outline = rest.length === 0 ? [] : outlineOf(rest, leftOut);
-  const before = text.length;
-  const made = withNote({ before, build: (note) => [`${note}\n${body}`, ...outline] });
-  if (made.size > before * (1 - MUST_SAVE)) return null;
-
-  const next = made.parts.filter((part) => part !== '').join('\n');
-  return {
-    response: typeof response === 'string' ? next : { ...response, result: next },
-    before,
-    after: next.length,
-  };
-}
-
-function pageShape(response) {
-  if (typeof response === 'string') return true;
-  if (response && typeof response === 'object' && !Array.isArray(response) && typeof response.result === 'string') return true;
-  return false;
-}
-
-/**
- * Script, style and svg leftovers, and single tag lines, are not page content. Inside a code
- * fence every line is content, whatever it looks like: a sample that mentions `<style>` is the
- * page's point. A tag is only treated as opening a block when the page closes it somewhere, so
- * one stray mention cannot swallow the rest.
- */
-function cleanLines(lines, closed) {
-  const kept = [];
-  let skipping = '';
-  let fence = false;
-  for (const line of lines) {
-    const lower = line.text.toLowerCase();
-    if (countOf(lower, '```') % 2 === 1) fence = !fence;
-    if (skipping) {
-      if (lower.includes(`</${skipping}`)) skipping = '';
-      continue;
-    }
-    if (fence) {
-      kept.push(line);
-      continue;
-    }
-    const opened = TAGS.find((tag) => closed.has(tag) && lower.includes(`<${tag}`));
-    if (opened) {
-      if (!lower.includes(`</${opened}`)) skipping = opened;
-      continue;
-    }
-    if (TAG_ONLY.test(line.text)) continue;
-    if (PICTURE_ONLY.test(line.text)) continue;
-    if (CHROME.test(line.text)) continue;
-    kept.push(line);
-  }
-  return kept;
-}
-
-/**
- * Four or more lines in a row that are only links are a menu, not the page: they go, but they
- * leave a mark with their line numbers, because a menu is still a list of where things are.
- * On an index page the links are the content, so when they are most of the text none of them go.
- */
-function dropLinkRuns(lines) {
-  let total = 0;
-  let linked = 0;
-  for (const line of lines) {
-    total += line.text.length;
-    if (LINK_ONLY.test(line.text)) linked += line.text.length;
-  }
-  if (total > 0 && linked * 2 > total) return lines;
-
-  const kept = [];
-  let index = 0;
-  while (index < lines.length) {
-    if (!LINK_ONLY.test(lines[index].text)) {
-      kept.push(lines[index]);
-      index++;
-      continue;
-    }
-    let end = index;
-    while (end < lines.length && LINK_ONLY.test(lines[end].text)) end++;
-    const run = lines.slice(index, end);
-    if (run.length < 4) kept.push(...run);
-    else kept.push({ n: run[0].n, text: linkMark(run) });
-    index = end;
-  }
-  return kept;
-}
-
-function linkMark(run) {
-  const count = run.length;
-  return `[... ${comma(count)} lines of links left out: ${comma(run[0].n)}-${comma(run[count - 1].n)} ...]`;
-}
-
-/** A block that appears word for word a second time adds nothing the first copy did not. */
-function dropRepeats(lines) {
-  const seen = new Set();
-  const kept = [];
-  let block = [];
-  const flush = () => {
-    const key = block.map((line) => line.text.trim()).join('\n');
-    if (key.length > 60 && seen.has(key)) {
-      block = [];
-      return;
-    }
-    if (key.length > 60) seen.add(key);
-    for (const line of block) kept.push(line);
-    block = [];
-  };
-  for (const line of lines) {
-    if (line.text.trim() === '') flush();
-    else block.push(line);
-  }
-  flush();
-  return kept;
-}
-
-/** Three blank lines in a row say nothing that one does not. */
-function collapseBlanks(lines) {
-  const kept = [];
-  let blanks = 0;
-  for (const line of lines) {
-    if (line.text.trim() === '') {
-      blanks++;
-      if (blanks > 2) continue;
-    } else {
-      blanks = 0;
-    }
-    kept.push(line);
-  }
-  return kept;
-}
-
-/**
- * The opening of the page, cut at a line end and never in the middle of an open code fence,
- * which would make the rest read as prose.
- */
-function cutPage(lines) {
-  let size = 0;
-  let count = 0;
-  let fence = false;
-  for (const line of lines) {
-    const add = line.text.length + 1;
-    if (count > 0 && size + add > PAGE_KEEP) break;
-    size += add;
-    count++;
-    if (countOf(line.text, '```') % 2 === 1) fence = !fence;
-  }
-  const keptLines = lines.slice(0, count);
-  let body = keptLines.map((line) => line.text).join('\n');
-  if (fence) body += '\n```';
-  return { body, size, rest: lines.slice(count) };
-}
-
-/** What is left of the page, as a list of headings the reader can jump to in the full copy. */
-function outlineOf(rest, leftOut) {
-  const headings = [];
-  for (const line of rest) {
-    if (!HEADING.test(line.text)) continue;
-    headings.push(line);
-    if (headings.length > MOST_HEADINGS) break;
-  }
-  const head = `[... ${comma(Math.max(0, leftOut))} characters left out. What follows, by line number in the full copy:]`;
-  const rows = headings.slice(0, MOST_HEADINGS).map((line) => {
-    const title = line.text.trim().replace(/\s+/g, ' ').slice(0, 100);
-    return `  ${comma(line.n)}  ${title}`;
+/** For each line: is it part of a code block, and is the block still open after it? */
+function fences(lines) {
+  let open = '';
+  return lines.map((line) => {
+    const fence = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    const inside = open !== '' || fence !== undefined;
+    if (fence && !open) open = fence;
+    else if (fence && fence[0] === open[0] && fence.length >= open.length) open = '';
+    return { inside, stillOpen: open !== '' };
   });
-  const more = headings.length > MOST_HEADINGS ? [`  [... and more headings, one per section]`] : [];
-  return [head, ...rows, ...more];
 }
 
-// ---------------------------------------------------------------- MCP: a list of records as JSON
+/** Menus become a mark, then a long page is cut. Code blocks are never touched or cut in half. */
+function shortenPage(response, text) {
+  const { lines } = linesOf(text);
+  const code = fences(lines);
+  const menuLine = (i) => !code[i].inside && isLink(lines[i]);
+  const linked = lines.reduce((sum, line, i) => sum + (menuLine(i) ? line.length : 0), 0);
+
+  const pieces = []; // { text, from, to } with line numbers counting from 1
+  for (let i = 0; i < lines.length; i++) {
+    let to = i;
+    while (menuLine(to) && to + 1 < lines.length && menuLine(to + 1)) to++;
+    // On an index page the links are the content, so when they are most of it they all stay.
+    if (menuLine(i) && to - i + 1 >= MENU && linked * 2 <= text.length) {
+      pieces.push({ text: mark(i + 1, to + 1, 'of links '), from: i + 1, to: to + 1 });
+      i = to;
+    } else {
+      for (let line = i; line <= to; line++) pieces.push({ text: lines[line], from: line + 1, to: line + 1 });
+      i = to; // the whole run is dealt with, so a long index page is not scanned again from every line
+    }
+  }
+
+  let kept = pieces;
+  let rest = [];
+  if (pieces.reduce((sum, piece) => sum + piece.text.length + 1, 0) > PAGE_LIMIT) {
+    let size = 0;
+    let count = 0;
+    let keptSize = 0;
+    for (let i = 0; i < pieces.length && size <= PAGE_KEEP; i++) {
+      size += pieces[i].text.length + 1;
+      if (size <= PAGE_KEEP && !code[pieces[i].to - 1].stillOpen) { count = i + 1; keptSize = size; }
+    }
+    if (keptSize < PAGE_KEEP / 2) return null; // one huge block or line: there is no good place to cut
+    kept = pieces.slice(0, count);
+    rest = outline(lines, code, pieces[count].from);
+  } else if (!pieces.some((piece) => piece.to > piece.from)) return null;
+
+  const body = [...kept.map((piece) => piece.text), ...rest].join('\n');
+  return noted('WebFetch', text.length, 'Menus of links or the end of the page were left out; each mark gives the line numbers in the full copy.',
+    (note) => (typeof response === 'string' ? `${note}\n${body}` : { ...response, result: `${note}\n${body}` }));
+}
+
+/** What was cut off, as one mark and the headings inside it with their line numbers. */
+function outline(lines, code, from) {
+  const headings = [];
+  for (let i = from - 1; i < lines.length; i++) {
+    if (!code[i].inside && /^#{1,6} /.test(lines[i])) headings.push(`  ${i + 1}  ${lines[i].slice(0, 100)}`);
+  }
+  return [mark(from, lines.length), ...(headings.length ? ['Headings in the part left out, by line number:'] : []),
+    ...headings.slice(0, 60), ...(headings.length > 60 ? [`  and ${headings.length - 60} more headings`] : [])];
+}
+
+// ---------------------------------------------------------------- MCP: records as JSON
 
 // A caller that may write this content back needs it exactly as it came.
 const KEEP_WHOLE = /read|artifact|doc|file|download|export|html|source|code/i;
+const LONG_TEXT = 1_500;
+const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isEmpty = (value) => value === null || value === ''
+  || (typeof value === 'object' && Object.keys(value).length === 0);
+const LEFT_OUT = {
+  empties: 'empty fields (null, "", [] or {}) deep inside records',
+  twins: 'HTML copies of plain text fields',
+  repeats: 'identical repeats of a record (marked same_as_above)',
+  cuts: 'the middle of long texts in lists',
+};
 
-function dataText(response) {
-  if (typeof response === 'string') return response;
-  if (!Array.isArray(response)) return '';
-  const texts = [];
-  for (const block of response) {
-    if (block && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string') texts.push(block.text);
+function shortenData(tool, response, before) {
+  if (KEEP_WHOLE.test(tool.slice(tool.lastIndexOf('__') + 2))) return null;
+  const blocks = typeof response === 'string' ? [{ type: 'text', text: response }] : response;
+  if (!Array.isArray(blocks) || !blocks.every(isRecord)) return null;
+
+  const ids = new Map();
+  const state = { seen: new Set(), left: new Set(), id: (shape) => ids.get(shape) ?? ids.set(shape, ids.size).size - 1 };
+  const slimmed = [];
+  for (const block of blocks) {
+    if (block.type !== 'text') { slimmed.push(null); continue; }
+    // Text that isn't JSON, or JSON we would write back differently, means hands off.
+    const json = JSON.parse(block.text);
+    if (!faithful(block.text)) return null;
+    slimmed.push(JSON.stringify(slim(json, state, { depth: 0, key: '', inList: false }).value));
   }
-  return texts.join('\n');
-}
+  if (!slimmed.some((next, i) => next !== null && next !== blocks[i].text)) return null;
 
-function toolPartOf(tool) {
-  const at = tool.lastIndexOf('__');
-  return at === -1 ? tool.slice('mcp__'.length) : tool.slice(at + 2);
-}
-
-function shortenData({ tool, response, text }) {
-  if (KEEP_WHOLE.test(toolPartOf(tool))) return null;
-
-  const slots = [];
-  if (typeof response === 'string') {
-    slots.push({ text: response });
-  } else if (Array.isArray(response)) {
-    for (const block of response) {
-      if (!block || typeof block !== 'object' || Array.isArray(block)) return null;
-      if (block.type !== 'text') continue;
-      if (typeof block.text !== 'string') return null;
-      slots.push({ text: block.text });
-    }
-  } else {
-    return null;
-  }
-  if (slots.length === 0) return null;
-
-  // Each text block has to be JSON on its own, or we have nothing we know how to read.
-  const parsed = [];
-  for (const slot of slots) {
-    // A key of this name is written to the object's prototype by plain assignment, so we would
-    // lose it. Leave the whole result alone rather than drop a field.
-    if (slot.text.includes('__proto__')) return null;
-    if (!numbersSurvive(slot.text)) return null;
-    try {
-      parsed.push({ text: slot.text, json: JSON.parse(slot.text) });
-    } catch {
-      return null;
-    }
-  }
-
-  const state = { seen: new Map(), empties: false, twins: false, repeats: false, cuts: false };
-  const rebuilt = parsed.map((slot) => {
-    const tidied = tidy(slot.json, state, false);
-    return { text: slot.text, next: JSON.stringify(tidied) };
+  const left = Object.keys(LEFT_OUT).filter((key) => state.left.has(key)).map((key) => LEFT_OUT[key]);
+  return noted(tool, before, left.length ? `Left out: ${left.join('; ')}.` : 'Only layout spacing was removed.', (note) => {
+    const next = blocks.map((block, i) => (slimmed[i] === null || slimmed[i] === block.text ? block : { ...block, text: `${note}\n${slimmed[i]}` }));
+    return typeof response === 'string' ? next[0].text : next;
   });
-  const changed = rebuilt.some((slot) => slot.next !== slot.text);
-  if (!changed) return null;
-
-  const before = text.length;
-  const made = withNote({
-    before,
-    extra: didThese(state),
-    build: (note) => rebuilt.flatMap((slot) => (
-      slot.next === slot.text ? [slot.text] : [`${note}\n${slot.next}`]
-    )),
-  });
-  if (made.size > before * (1 - MUST_SAVE)) return null;
-
-  const texts = rebuilt.map((slot, index) => (slot.next === slot.text ? slot.text : made.parts[index]));
-  let taken = 0;
-  const next = typeof response === 'string' ? texts[0] : response.map((block) => {
-    if (!block || typeof block !== 'object' || block.type !== 'text' || typeof block.text !== 'string') return block;
-    const replacement = texts[taken] ?? block.text;
-    taken++;
-    return { ...block, text: replacement };
-  });
-  return { response: next, before, after: made.size };
-}
-
-function empty(value) {
-  if (value === null || value === '') return true;
-  if (Array.isArray(value)) return value.length === 0;
-  if (typeof value === 'object') return Object.keys(value).length === 0;
-  return false;
 }
 
 /**
- * Every number in the text has to come back with the same value it went in with. A 64-bit id
- * is read as a float and written back with its last digits changed, which would hand an agent
- * the wrong record to write to; a number too large for a float comes back as null. Ordinary
- * decimals are fine, so a server that writes 1.0 instead of 1 costs nothing.
+ * False when reading and writing this JSON again would change it: a number with more digits than
+ * a float holds (ids), a key written twice, or `__proto__`.
  */
-function numbersSurvive(text) {
-  let i = 0;
-  let inString = false;
-  while (i < text.length) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === '\\') i += 2;
-      else {
-        if (ch === '"') inString = false;
-        i++;
-      }
-      continue;
+function faithful(text) {
+  if (text.includes('__proto__')) return false;
+  const open = [];
+  for (const [token, colon] of text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"([ \t\r\n]*:)?|[{}]|-?\d[\d.eE+-]*/g)) {
+    if (token === '{') open.push(new Set());
+    else if (token === '}') open.pop();
+    else if (colon !== undefined) {
+      const key = JSON.parse(token.slice(0, -colon.length));
+      if (open.at(-1).has(key)) return false;
+      open.at(-1).add(key);
+    } else if (token[0] !== '"') {
+      const value = Number(token);
+      if (token.replace(/\D/g, '').length >= 16 || !Number.isFinite(value) || (value === 0 && token[0] === '-')) return false;
     }
-    if (ch === '"') {
-      inString = true;
-      i++;
-      continue;
-    }
-    if ((ch >= '0' && ch <= '9') || ch === '-') {
-      const from = i;
-      while (i < text.length && NUMBER_CHARACTER.test(text[i])) i++;
-      if (!numberSurvives(text.slice(from, i))) return false;
-      continue;
-    }
-    i++;
   }
   return true;
 }
 
-const NUMBER_CHARACTER = /[0-9.eE+-]/;
-
-function numberSurvives(literal) {
-  // Up to fifteen digits always fit a float exactly; sixteen or more may not, and if it does
-  // not, the number we write back is a different number.
-  if (digitsIn(literal) >= 16) return false;
-  const value = Number(literal);
-  // Too large for a float: writing it back turns the field into null.
-  if (!Number.isFinite(value)) return false;
-  // Negative zero is written back as zero.
-  if (value === 0 && literal.startsWith('-')) return false;
-  return true;
-}
-
-function digitsIn(literal) {
-  let digits = 0;
-  for (const ch of literal) if (ch >= '0' && ch <= '9') digits++;
-  return digits;
-}
-
 /**
- * What was really done to this result, in the note's own words. Only what happened is named:
- * a note that mentions something we did not do is a note nobody can trust.
+ * A smaller copy of one value. `id` stands for the ORIGINAL value: two values get the same number
+ * only when they are deeply identical, without building ever longer strings to compare.
  */
-function didThese(state) {
-  const done = [];
-  if (state.empties) done.push('Empty fields (null, "", [] or {}) were left out');
-  if (state.twins) done.push('HTML copies of plain text were left out');
-  if (state.repeats) done.push('Records that repeated one above them now say same_as_above');
-  if (state.cuts) done.push('Long texts inside lists were cut');
-  return done.length === 0 ? '' : `${done.join('. ')}.`;
-}
-
-function filled(value) {
-  return typeof value === 'string' && value !== '';
-}
-
-/** An HTML copy of a field we already have as plain text is the same characters twice. */
-function htmlTwin(record, key) {
-  if (key === 'html') return filled(record.plain_text) || filled(record.text) || filled(record.markdown);
-  if (!key.endsWith('_html')) return false;
-  const base = key.slice(0, -'_html'.length);
-  return filled(record[base]) || filled(record[`${base}_text`]) || filled(record[`${base}_plain_text`]);
-}
-
-/**
- * The same records, without the parts that repeat. Everything that carries meaning - numbers,
- * booleans, ids, dates, cursors - is left exactly where it was.
- */
-function tidy(value, state, insideList) {
+function slim(value, state, { depth, key, inList }) {
   if (Array.isArray(value)) {
-    // A single item is a record somebody asked for by name, so its text stays whole.
-    const list = value.length >= 3 && value.every((item) => item && typeof item === 'object' && !Array.isArray(item));
-    return value.map((item) => tidy(item, state, list));
+    const list = inList || (value.length >= 3 && value.every(isRecord));
+    const items = value.map((item) => slim(item, state, { depth: depth + 1, key, inList: list }));
+    return { value: items.map((item) => item.value), id: state.id(`[${items.map((item) => item.id)}`) };
   }
-  if (typeof value === 'string') {
-    if (!insideList || value.length <= LONG_STRING) return value;
-    state.cuts = true;
-    const gone = value.length - LONG_STRING_KEEP;
-    return `${value.slice(0, LONG_STRING_KEEP)} [... ${comma(gone)} characters left out, see the full copy]`;
+  if (!isRecord(value)) {
+    const id = state.id(JSON.stringify(value));
+    if (!inList || typeof value !== 'string' || value.length <= LONG_TEXT) return { value, id };
+    state.left.add('cuts');
+    return { value: middleOut(value), id };
   }
-  if (!value || typeof value !== 'object') return value;
+  const fields = Object.entries(value).map(([name, held]) => [name, held, slim(held, state, { depth: depth + 1, key: name, inList })]);
+  const id = state.id(`{${fields.map(([name, , made]) => `${JSON.stringify(name)}:${made.id}`)}`);
 
-  const record = {};
-  for (const [key, held] of Object.entries(value)) {
-    if (empty(held)) {
-      state.empties = true;
-      continue;
+  if (typeof value.id === 'string' || typeof value.id === 'number') {
+    const same = `${id} ${key}`;
+    // A single record was asked for by name, so only repeats inside lists are pointed back.
+    // A record of one or two fields is shorter than the note that would point back to it.
+    if (inList && fields.length > 2 && state.seen.has(same)) {
+      state.left.add('repeats');
+      const name = typeof value.name === 'string' ? { name: value.name } : typeof value.title === 'string' ? { title: value.title } : {};
+      return { value: { id: value.id, ...name, same_as_above: true }, id };
     }
-    // Only inside a list: a single record may be read, edited and written back, and then its
-    // formatting has to still be there.
-    if (insideList && htmlTwin(value, key)) {
-      state.twins = true;
-      continue;
-    }
-    record[key] = tidy(held, state, insideList);
+    state.seen.add(same);
   }
+  const out = {};
+  for (const [name, held, made] of fields) {
+    // Near the top, "nothing here" is often the answer itself: results: [], next_cursor: null.
+    if (depth > 2 && isEmpty(held)) state.left.add('empties');
+    else if (inList && isHtmlTwin(value, name)) state.left.add('twins');
+    else out[name] = made.value;
+  }
+  return { value: out, id };
+}
 
-  // A record that already appeared in full, identically, only needs to point at itself.
-  const id = record.id;
-  if (typeof id === 'string' || typeof id === 'number') {
-    const mark = JSON.stringify(record);
-    const first = state.seen.get(id);
-    if (first === undefined) state.seen.set(id, mark);
-    else if (first === mark) {
-      state.repeats = true;
-      const stub = { id: record.id };
-      if (typeof record.name === 'string') stub.name = record.name;
-      else if (typeof record.title === 'string') stub.title = record.title;
-      stub.same_as_above = true;
-      return stub;
-    }
-  }
-  return record;
+/** The start and end of a long text. The end is often where the point is. */
+function middleOut(text) {
+  // Never between the two halves of one character.
+  const whole = (at) => (/[\uDC00-\uDFFF]/.test(text[at]) ? at - 1 : at);
+  const from = whole(700);
+  const to = whole(text.length - 300);
+  return `${text.slice(0, from)} [... ${comma(to - from)} characters left out of this text, see the full copy ...] ${text.slice(to)}`;
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const even = (text) => text.replace(/\s+/g, ' ').trim();
+
+/** True when an HTML field says exactly what a plain field beside it already says. */
+function isHtmlTwin(record, name) {
+  const base = name === 'html' ? null : name.endsWith('_html') ? name.slice(0, -'_html'.length) : undefined;
+  const html = record[name];
+  // Links and pictures carry addresses that the plain text does not have.
+  if (base === undefined || typeof html !== 'string' || /<(a|img|iframe|video)\b/i.test(html)) return false;
+  const text = even(html
+    .replace(/<\/?(?:p|div|br|li|ul|ol|h\d|tr|td|table|blockquote|pre)\b[^<>]*>/gi, ' ')
+    .replace(/<\/?[a-z][^<>]*>/gi, '')
+    .replace(/&(#x?[0-9a-f]{1,6}|[a-z]{2,6});/gi, (whole, code) => {
+      if (code[0] !== '#') return ENTITIES[code.toLowerCase()] ?? whole;
+      return String.fromCodePoint(Number(code[1].toLowerCase() === 'x' ? `0${code.slice(1)}` : code.slice(1)));
+    }));
+  const plain = base === null ? [record.plain_text, record.text, record.markdown]
+    : [record[base], record[`${base}_text`], record[`${base}_plain_text`]];
+  return text !== '' && plain.some((other) => typeof other === 'string' && even(other) === text);
 }

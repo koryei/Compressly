@@ -8,7 +8,8 @@ const WIDTH = 78;
 const PARTS = [
   ['read', 'Reading the conversation again'],
   ['write', 'Saving new content to reuse later'],
-  ['output', "The model's replies and thinking"],
+  // Output is not only words: most of it is the commands and edits the model writes.
+  ['output', 'What the model wrote: replies, thinking, commands'],
   ['input', 'Other text sent to the model'],
   ['unlisted', 'Calls Claude Code logs only as a total'],
 ];
@@ -65,6 +66,27 @@ const tokenRow = (label, tokens) => `  ${label.padEnd(50)} ${`~${plain(tokens)}`
 /** The same row for an amount that is a rough upper limit, said so where the money is. */
 const limitRow = (label, dollars) => `  ${label.padEnd(50)} ${`up to ${money(dollars)}`.padStart(13)}`;
 
+// Text sizes depend on how many characters these models spend on a token. The log reader measures that from the
+// person's own conversations when there are enough of them, and otherwise falls back to four.
+const SIZE_LOW = 'Token sizes are likely low: these logs hold too little to measure them, so every text size here assumes 4 characters per token.';
+
+/**
+ * The one line about how sure the text sizes are, or nothing when an older report doesn't say. The bill also says
+ * so when they were measured, because that is the better case and worth naming.
+ */
+function sizeLine(source, paint, { measured = false } = {}) {
+  const ratio = Number(source.charsPerToken);
+  let text = '';
+  if (source.ratioMeasured === false) text = SIZE_LOW;
+  else if (measured && source.ratioMeasured === true) {
+    text = `Token sizes are measured from how your own conversations grew${Number.isFinite(ratio) && ratio > 0 ? `: ${ratio.toFixed(1)} characters per token here` : ''}.`;
+  }
+  return text ? wrap(text, '  ').map(paint.quiet) : [];
+}
+
+// Enough named rules files and servers to be useful on one screen, and no more.
+const NAMED_LIMIT = 5;
+
 /**
  * What every conversation starts with: one line per kind of thing that is sent again with every request.
  * Rules files and MCP servers are named, because their names are how a person finds and changes them.
@@ -74,10 +96,10 @@ function startRows(start) {
   const parts = Array.isArray(start.parts) ? start.parts : [];
   const total = (kind) => parts.filter((part) => part.kind === kind).reduce((sum, part) => sum + part.tokens, 0);
   const add = (label, tokens) => { if (tokens > 0) rows.push(tokenRow(label, tokens)); };
-  const named = (kind, label, limit = 5) => {
+  const named = (kind, label) => {
     const found = parts.filter((part) => part.kind === kind && part.tokens > 0).sort((a, b) => b.tokens - a.tokens);
-    for (const part of found.slice(0, limit)) rows.push(tokenRow(`${label}${part.name ? name(part.name) : '(not named)'}`, part.tokens));
-    if (found.length > limit) rows.push(`  and ${plain(found.length - limit)} more`);
+    for (const part of found.slice(0, NAMED_LIMIT)) rows.push(tokenRow(`${label}${part.name ? name(part.name) : '(not named)'}`, part.tokens));
+    if (found.length > NAMED_LIMIT) rows.push(`  and ${plain(found.length - NAMED_LIMIT)} more`);
   };
   add('Skills list', total('skills'));
   named('rules', 'Rules file: ');
@@ -107,6 +129,7 @@ export function describeBill(bill, paint) {
     `Last ${bill.days === 1 ? 'day' : `${bill.days} days`}: ${count(bill.requests, 'request')} in ${count(bill.sessions, 'session')}, ${day(bill.from)} to ${day(bill.to)}.`,
     '',
     ...wrap("On a Pro, Max or Ultra plan this isn't what you paid, but the same waste uses up your limits."),
+    ...sizeLine(bill, paint, { measured: true }),
   ];
 
   rows.push(...heading('Where it went'));
@@ -114,7 +137,10 @@ export function describeBill(bill, paint) {
 
   if (bill.start) {
     rows.push(...heading('What every conversation starts with'));
-    rows.push(...wrap(`${count(bill.start.sessions, 'conversation')} start with a median of ${count(bill.start.tokens, 'token')}, from ${count(bill.start.smallest, 'token')} to ${count(bill.start.largest, 'token')}. That is ${money(bill.start.dollars)}, ${percent(bill.start.share)} of the bill, paid again on every request.`, '  '));
+    const started = `${count(bill.start.sessions, 'conversation')} ${bill.start.sessions === 1 ? 'starts' : 'start'}`;
+    rows.push(...wrap(`${started} with a median of ${count(bill.start.tokens, 'token')}:`, '  '));
+    rows.push(...wrap(`from ${count(bill.start.smallest, 'token')} to ${count(bill.start.largest, 'token')}, which is ${money(bill.start.dollars)}, ${percent(bill.start.share)} of the bill.`, '  '));
+    rows.push(...wrap('That start is sent again with every request, so it is paid for many times.', '  '));
     rows.push(...startRows(bill.start));
     rows.push(...wrap('See what can go with: compressly shrink --diet (it changes nothing by itself).', '  '));
   }
@@ -126,7 +152,7 @@ export function describeBill(bill, paint) {
       rows.push(...wrap(`${count(item.results, 'result')}, ~${count(item.tokens, 'token')}.`, '    ').map(paint.quiet));
     }
     if (bill.pictures?.count) {
-      rows.push(limitRow('Pictures', bill.pictures.dollars), ...wrap(`${count(bill.pictures.count, 'picture')}, ~${count(bill.pictures.tokens, 'token')}.`, '    ').map(paint.quiet));
+      rows.push(...wrap(`Pictures are part of the rows above: ${plain(bill.pictures.count)} of them, ~${count(bill.pictures.tokens, 'token')}, up to ${money(bill.pictures.dollars)}.`, '  '));
     }
     rows.push(...wrap("Each is the most that tool's results could have cost: written once, then read again until a compaction. They overlap with the habits below, so don't add them up.", '  '));
   }
@@ -134,8 +160,12 @@ export function describeBill(bill, paint) {
   if (bill.outputs) {
     rows.push(...heading('What the AI wrote'));
     const wrote = bill.parts?.output ?? 0;
-    for (const [part, label] of WROTE) rows.push(amountRow(label, bill.outputs[part], wrote ? bill.outputs[part] / wrote : 0));
-    rows.push(...wrap('Worked out from how long each kind of text was, so it is an estimate.', '  '));
+    for (const [part, label] of WROTE) {
+      const dollars = bill.outputs[part] ?? 0;
+      if (part === 'other' && !(dollars > 0)) continue; // the logs accounted for all of it
+      rows.push(amountRow(label, dollars, wrote ? dollars / wrote : 0));
+    }
+    rows.push(...wrap('The split between answers and commands is worked out from how long each was. Thinking is Claude Code\'s own count.', '  '));
   }
 
   const measured = bill.waste.filter((entry) => entry.kind === 'measured');
@@ -205,16 +235,25 @@ export function describeBill(bill, paint) {
  */
 export function describeSimulation(sim, paint) {
   const days = sim.days === 1 ? 'day' : `${sim.days} days`;
+  // A request with no list price here can't be replayed in dollars. It counts as nothing, so the screen says how
+  // many there were, and says plainly when they were all of them.
+  const unpriced = sim.unpriced ?? 0;
+  const priced = sim.dollars > 0;
   const rows = [
     paint.star(`What your own last ${days} would have cost with one change`),
-    `${count(sim.requests, 'request')} in the logs, ${day(sim.from)} to ${day(sim.to)}, ${money(sim.dollars)} at API list prices, one request at a time.`,
+    `${count(sim.requests, 'request')} in the logs, ${day(sim.from)} to ${day(sim.to)}${priced ? `, ${money(sim.dollars)} at API list prices, one request at a time.` : ', none of them with a list price here.'}`,
     ...wrap("It is what the logs list request by request, so it can be a little under the bill: a call Claude Code only records as a whole conversation can't be replayed.", ''),
-    '',
-    ...wrap("Each row below changes one thing on your own logs and prices them again. They overlap, so don't add them up. Each is a rough upper limit, not a promised saving.", ''),
+    ...sizeLine(sim, paint),
   ];
+  if (unpriced && priced) rows.push(...wrap(`${count(unpriced, 'request')} had no list price here, so they count as nothing in these figures.`, '  ').map(paint.quiet));
+  rows.push('', ...wrap("Each row below changes one thing on your own logs and prices them again. They overlap, so don't add them up. These are estimates from your logs, not promised savings.", ''));
 
   const scenarios = Array.isArray(sim.scenarios) ? sim.scenarios : [];
-  if (!scenarios.length) rows.push('', ...wrap('None of these changes applied to your logs, so there is nothing to show.', '  '));
+  if (!scenarios.length) {
+    rows.push('', ...wrap(priced
+      ? 'None of these changes applied to your logs, so there is nothing to show.'
+      : `None of the ${count(unpriced, 'request')} in this period has a list price here, so they can't be replayed in dollars.`, '  '));
+  }
   for (const scenario of scenarios) {
     const less = scenario.difference >= 0;
     rows.push(
@@ -239,10 +278,10 @@ export function describeDiet(diet, paint) {
   const heading = (text) => ['', paint.star(text)];
   // The plan says how things are now; applying it, or taking it back, only changes the last lines.
   const mode = ['apply', 'applied'].includes(diet.mode) ? 'applied' : ['undo', 'undone'].includes(diet.mode) ? 'undone' : 'plan';
-  const days = diet.days === 1 ? 'day' : `${diet.days} days`;
   const skills = diet.skills ?? { installed: 0, listed: 0, tokens: 0, unused: [], used: [], saves: { tokens: 0, dollars: 0 } };
   const unused = Array.isArray(skills.unused) ? skills.unused : [];
   const saves = skills.saves ?? { tokens: 0, dollars: 0 };
+  const tooNew = skills.tooNew?.length ?? 0;
   const rules = Array.isArray(diet.rules) ? diet.rules : [];
   const servers = Array.isArray(diet.servers) ? diet.servers : [];
   const rows = [paint.star('The diet: what every Claude Code conversation starts with')];
@@ -250,6 +289,7 @@ export function describeDiet(diet, paint) {
   if (diet.start) {
     rows.push(...wrap(`A conversation starts with about ${count(diet.start.tokens, 'token')} before you type anything. The skills, rules files and MCP servers below are the part you can change; most of the rest is Claude Code's own.`, ''));
   } else rows.push(...wrap("Your logs don't show what a conversation starts with, so the sizes below are measured from the files on this computer.", ''));
+  rows.push(...sizeLine(diet, paint));
 
   rows.push(...heading('Skills'));
   rows.push(`  ${plain(skills.installed)} installed, ${plain(skills.listed)} in Claude's list, about ${count(skills.tokens, 'token')} of descriptions.`);
@@ -262,7 +302,18 @@ export function describeDiet(diet, paint) {
       : saves.unknown ? "I can't tell what hiding them would take off: these logs don't say how long Claude's list was."
         : "Hiding them would take nothing off: Claude Code caps this list at about 1% of its context window, so the skills used more fill the room with their own descriptions.", '  '));
     if (diet.activeDays < 14) rows.push(...wrap(`The logs hold only ${count(diet.activeDays, 'day')} of AI work, so a skill you use once a month would look unused. To leave some alone, add --keep name,name.`, '  '));
-  } else rows.push(...wrap('Every skill appears in the logs, so there is nothing to hide.', '  '));
+  } else {
+    const hidden = diet.applied ?? 0;
+    const kept = Array.isArray(diet.kept) ? diet.kept : [];
+    rows.push(...wrap(
+      !skills.installed ? 'No skills are installed here, so there is nothing to hide.'
+        : tooNew ? 'No skill is ready to hide yet.'
+          : kept.length ? `Every skill these logs never show in use is one you asked to keep (--keep ${kept.map(name).join(', ')}), so there is nothing to hide.`
+            : hidden ? `${count(hidden, 'skill')} ${hidden === 1 ? 'is' : 'are'} already hidden, and every other skill appears in the logs, so there is nothing to hide.`
+              : !skills.listed ? "None of your skills is in Claude's list, so there is nothing to hide."
+                : "Every skill in Claude's list appears in the logs, so there is nothing to hide.", '  '));
+  }
+  if (tooNew) rows.push(...wrap(`${count(tooNew, 'skill')} ${tooNew === 1 ? 'was' : 'were'} added too recently to judge: fewer than 3 days of AI work since. Left alone.`, '  '));
 
   rows.push(...heading('Rules files'));
   if (!rules.length) rows.push(...wrap('None were found.', '  '));
@@ -288,19 +339,26 @@ export function describeDiet(diet, paint) {
   if (mode === 'applied') {
     rows.push(...wrap(diet.hidden?.length
       ? `I hid ${count(diet.hidden.length, 'skill')} in ${diet.file}. No skill was moved or edited, and /name still works for every one of them.`
-      : `Nothing changed: the skills the logs never use are already hidden in ${diet.file}.`, ''));
-    rows.push(...wrap('To put them back: compressly shrink --diet --undo', ''));
+      : `Nothing changed: ${diet.applied
+        ? `${count(diet.applied, 'skill')} the logs never show in use ${diet.applied === 1 ? 'is' : 'are'} already hidden in ${diet.file}`
+        : 'no skill is both unused and here long enough to judge'}.`, ''));
+    if (diet.hidden?.length || diet.applied) rows.push(...wrap('To put them back: compressly shrink --diet --undo', ''));
   } else if (mode === 'undone') {
     rows.push(...wrap(diet.hidden?.length
       ? `${count(diet.hidden.length, 'skill')} ${diet.hidden.length === 1 ? 'is' : 'are'} listed again in ${diet.file}. Nothing else was touched.`
       : `Nothing changed: no skill in ${diet.file} was hidden by this command.`, ''));
-    rows.push(...wrap('To hide them again: compressly shrink --diet --apply', ''));
+    if (diet.hidden?.length) rows.push(...wrap('To hide them again: compressly shrink --diet --apply', ''));
   } else {
-    rows.push(
-      ...wrap('Nothing has changed. To hide the skills your logs never use:', ''),
-      '  compressly shrink --diet --apply',
-      ...wrap("That writes skillOverrides in Claude Code's own settings file. /name still works, and --diet --undo puts it back.", ''),
-    );
+    rows.push(...wrap(unused.length
+      ? 'Nothing has changed. To hide the skills your logs never use:'
+      : 'Nothing has changed, and there is nothing here to hide.', ''));
+    // With nothing to hide, the command that would change the settings is not suggested at all.
+    if (unused.length) {
+      rows.push(
+        '  compressly shrink --diet --apply',
+        ...wrap("That writes skillOverrides in Claude Code's own settings file. /name still works, and --diet --undo puts it back.", ''),
+      );
+    }
   }
   return rows.join('\n');
 }

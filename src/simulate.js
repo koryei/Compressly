@@ -4,6 +4,7 @@
 // A flattering number is worse than none. So a change that would have cost more says so, what each result
 // takes for granted is printed beside it, and the results are never added to each other.
 import { logFolders, readLogs } from './logs.js';
+import { checkDays } from './bill.js';
 import { frontCost } from './waste.js';
 import { pictureTokens, shrunk } from './images.js';
 import { PRICES_READ_ON, costOfRequest, ratesOf } from './prices.js';
@@ -13,7 +14,7 @@ const PAUSE = 60 * 60 * 1000; // longer than this away, and the "fresh" change s
 const SMALL_START = 25_000;
 const SMALL_PICTURE = 1_000; // pixels on the long edge
 const NOTE = 2_000; // tokens: the note that carries a task into a new conversation
-const SUMMARY = 5_000; // tokens written to summarise a conversation
+const SUMMARY = 5_000; // tokens written to summarise a conversation, when the logs hold none of your summaries
 const LIMITS = [150_000, 200_000, 300_000];
 const ASSUMED_GROWTH = 20_000; // the size after a summary, above the start, when the logs show no summary at all
 const ROOM = 20_000; // a limit this close to the size after a summary would summarise over and over
@@ -23,6 +24,7 @@ const contextOf = (request) => request.input + written(request) + request.read;
 const tokensAdded = (request) => request.added.reduce((sum, item) => sum + item.tokens, 0);
 const dollarsFor = (request) => costOfRequest(request)?.total ?? 0; // no price means it counts as nothing
 const comma = (number) => Math.round(number).toLocaleString('en-US');
+const money = (number) => `$${number.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // ---------------------------------------------------------------- changing one request
 
@@ -169,23 +171,44 @@ function smallerStart(cut) {
   };
 }
 
-/** After a long pause a new conversation starts: the start, a note, and whatever is new in that request. */
-function freshAfterPause(session) {
-  if (session[0].side) return null;
-  const sizes = session.map(contextOf).filter((size) => size > 0);
-  const base = session.find((request) => request.start)?.start.tokens ?? (sizes.length ? Math.min(...sizes) : 0);
-  let held = 0;
-  return (request, before) => {
-    if (request.compacted) held = 0;
-    if (!before || request.at - before.at <= PAUSE) return { row: withoutOld(request, held, base), forget: request.compacted };
-    // The note is one more request at the end of the old conversation, written while it is still cached.
-    const note = sideRequest(before, contextOf(before) - held, NOTE);
-    // What came in besides the last answer, which the note stands in for.
-    const arriving = Math.max(tokensAdded(request), contextOf(request) - contextOf(before) - before.output);
-    const size = base + NOTE + arriving;
-    held = contextOf(request) - size; // below zero when the real conversation was smaller than a new one
-    return { row: savedAfresh(request, before, size), extra: note, kicks: 1, forget: true };
+/**
+ * After a long pause a new conversation starts: the start, a note, and whatever is new in that request.
+ *
+ * The note is one more request at the end of the old conversation. Asked for before you leave, the old conversation
+ * is still cached and only has to be read. Asked for when you come back, it must first be saved again, which costs
+ * far more. That needs no foresight, so what it would have added is kept in `total.onReturn` and printed too.
+ */
+function freshAfterPause(since) {
+  const total = { onReturn: 0 };
+  const follow = (session) => {
+    if (session[0].side) return null;
+    const sizes = session.map(contextOf).filter((size) => size > 0);
+    const base = session.find((request) => request.start)?.start.tokens ?? (sizes.length ? Math.min(...sizes) : 0);
+    let held = 0;
+    return (request, before) => {
+      if (request.compacted) held = 0;
+      if (!before || request.at - before.at <= PAUSE) return { row: withoutOld(request, held, base), forget: request.compacted };
+      const old = contextOf(before) - held;
+      const note = sideRequest(before, old, NOTE);
+      if (request.at >= since && ratesOf(request)) {
+        // As much is still cached as your own return found, and the rest is saved the way that return saved it.
+        const asker = { ...before, input: 0, write5m: request.write5m, write1h: request.write1h, output: NOTE };
+        total.onReturn += dollarsFor(resized(asker, before, old, old - Math.min(request.read, old))) - note;
+      }
+      // What came in besides the last answer, which the note stands in for.
+      const arriving = Math.max(tokensAdded(request), contextOf(request) - contextOf(before) - before.output);
+      const size = base + NOTE + arriving;
+      held = contextOf(request) - size; // below zero when the real conversation was smaller than a new one
+      return { row: savedAfresh(request, before, size), extra: note, kicks: 1, forget: true };
+    };
   };
+  return { follow, total };
+}
+
+/** The same change with the note asked for on return, in words. `extra` is dollars more than you really spent. */
+function askedOnReturn(extra) {
+  const than = Math.abs(extra) < 0.005 ? 'about what you really spent' : `${money(Math.abs(extra))} ${extra > 0 ? 'more' : 'less'} than you really spent`;
+  return `Asked for when you come back instead, it would have cost ${than}.`;
 }
 
 /**
@@ -195,7 +218,7 @@ function freshAfterPause(session) {
  * `after` is what your own conversations looked like right after compacting: their usual size, and how much of it
  * was still read from the cache (the instructions and tools at the front don't change, so they aren't saved again).
  */
-function summariseAt(limit, after) {
+function summariseAt(limit, after, summary) {
   return (session) => {
     if (session[0].side) return null;
     const start = session.find((request) => request.start)?.start.tokens;
@@ -211,12 +234,12 @@ function summariseAt(limit, after) {
       if (earlier > limit) {
         held = contextOf(request) - size;
         const row = resized(request, before, size, size - (after?.cached ?? 0));
-        return { row, extra: sideRequest(before, earlier, SUMMARY), kicks: 1, forget: true };
+        return { row, extra: sideRequest(before, earlier, summary), kicks: 1, forget: true };
       }
       if (request.compacted) {
         // Skipped: this conversation carries on. Your real summary isn't among the listed requests, but the ones
         // made here are charged, so the one that now never happens is taken off at the same price.
-        const spared = sideRequest(before, contextOf(before), SUMMARY);
+        const spared = sideRequest(before, contextOf(before), summary);
         // After a break longer than the cache lives, the whole conversation is saved again.
         const arriving = before.output + tokensAdded(request);
         const now = earlier + arriving;
@@ -282,6 +305,12 @@ function afterCompaction(requests) {
   return { size, cached, smallest: Math.min(...sizes), largest: Math.max(...sizes) };
 }
 
+/** How long your own summaries were, going by the middle one, or null when the logs hold none. */
+function usualSummary(requests) {
+  const sizes = requests.filter((request) => request.compacted && !request.side && request.summary > 0).map((request) => request.summary);
+  return sizes.length ? median(sizes) : null;
+}
+
 /** What each main conversation in the period started with, or nothing for one whose first request isn't logged. */
 function startsInPeriod(sessions, since) {
   return sessions
@@ -289,8 +318,16 @@ function startsInPeriod(sessions, since) {
     .map((session) => session.find((request) => request.at >= since && request.start)?.start);
 }
 
+/**
+ * How far to trust the sizes of what is in a start. The logs give characters, turned into tokens with a ratio
+ * measured from your own logs. With too little to measure, the usual guess is used, and it runs low.
+ */
+const sizesAre = (ratioMeasured) => (ratioMeasured
+  ? 'These sizes are estimates.'
+  : 'These sizes are estimates, and likely low: there was too little in the logs to measure them from.');
+
 /** What a 25,000-token start asks of this person: how much of theirs is theirs to cut, and whether that is enough. */
-function reach(starts) {
+function reach(starts, ratioMeasured) {
   const lost = 'What is cut wouldn\'t be there when wanted.';
   const known = starts.filter((start) => start?.parts?.length);
   if (!known.length) return `${lost} These logs don't itemise the start, so whether you can get down to ${comma(SMALL_START)} tokens isn't known.`;
@@ -298,9 +335,10 @@ function reach(starts) {
   const yours = median(known.map((start) => partTokens(start, isYours)));
   const rest = size - yours;
   if (size <= SMALL_START) return `A typical conversation of yours already starts at about ${comma(size)} tokens, so only the bigger ones change. ${lost}`;
+  if (rest <= 0) return `${lost} The estimates of what is yours add up to your whole start, so they are too rough to say whether ${comma(SMALL_START)} is within reach.`;
   const split = `of the ${comma(size)} tokens a typical conversation of yours starts with, about ${comma(yours)} are yours to change (skills, rules files and MCP servers) and ${comma(rest)} are Claude Code's own or not itemised`;
-  if (rest > SMALL_START) return `${comma(SMALL_START)} is out of reach by trimming what is yours: ${split}. Read this as what a smaller start would be worth, not as something those changes can get you.`;
-  return `${split[0].toUpperCase()}${split.slice(1)}, so getting to ${comma(SMALL_START)} means cutting about ${comma(size - SMALL_START)} of yours. ${lost}`;
+  if (rest > SMALL_START) return `${comma(SMALL_START)} looks out of reach by trimming what is yours: ${split}. Read this as what a smaller start would be worth, not as something those changes can get you. ${sizesAre(ratioMeasured)}`;
+  return `${split[0].toUpperCase()}${split.slice(1)}, so getting to ${comma(SMALL_START)} means cutting about ${comma(size - SMALL_START)} of yours. ${lost} ${sizesAre(ratioMeasured)}`;
 }
 
 /** When to stop trusting the shortened copies, in words. `gain` and `reopening` are both dollars. */
@@ -315,10 +353,14 @@ function breakEven(gain, reopening) {
  * one as the logs list them. It leaves out what Claude Code only reports as a session total, such as the cost of
  * writing your real summaries, so it can be lower than the bill's total.
  */
-export function simulate(requests, { since = -Infinity } = {}) {
+export function simulate(requests, { since = -Infinity, ratioMeasured = false } = {}) {
   const sessions = groupByConversation(requests);
-  const dollars = requests.filter((request) => request.at >= since).reduce((sum, request) => sum + dollarsFor(request), 0);
+  const inPeriod = requests.filter((request) => request.at >= since);
+  const dollars = inPeriod.reduce((sum, request) => sum + dollarsFor(request), 0);
+  // With no price there is nothing to compare, so the screen needs to know why rows are missing.
+  const unpriced = inPeriod.filter((request) => !costOfRequest(request)).length;
   const usual = afterCompaction(requests);
+  const summary = usualSummary(requests);
   const scenarios = [];
 
   const attempt = (id, title, what, caveat, follow) => {
@@ -332,13 +374,13 @@ export function simulate(requests, { since = -Infinity } = {}) {
   const starts = startsInPeriod(sessions, since);
   const lean = starts.filter(Boolean).map((start) => partTokens(start, isSkillOrServer)).filter((tokens) => tokens > 0);
   attempt('lean', 'Start without the skill and MCP lists',
-    `Main conversations start without the skills list, the MCP servers' instructions and the names of their tools${lean.length ? `, about ${comma(median(lean))} tokens in a typical one` : ''}.`,
-    'This is everything those hold, so it is the most a diet could take off; whatever you still use would stay. Their sizes are estimates of what the logs itemise.',
+    `Main conversations start without the skills list, the MCP servers' instructions and the names of their tools${lean.length ? `, an estimated ${comma(median(lean))} tokens in a typical one` : ''}.`,
+    `This takes off everything those hold, which is more than a diet would: whatever you still use would stay. ${sizesAre(ratioMeasured)}`,
     smallerStart((start) => partTokens(start, isSkillOrServer)));
 
   attempt('start', 'Start each conversation smaller',
     `Every main conversation starts with at most ${comma(SMALL_START)} tokens of instructions and tool lists.`,
-    reach(starts),
+    reach(starts, ratioMeasured),
     smallerStart((start) => start.tokens - SMALL_START));
 
   attempt('pictures', 'Send smaller pictures',
@@ -352,36 +394,38 @@ export function simulate(requests, { since = -Infinity } = {}) {
     (gain) => `Claude sees less of each of these results. ${breakEven(gain, short.total.reopening)}`,
     short.follow);
 
+  const fresh = freshAfterPause(since);
   attempt('fresh', 'New conversation after a long pause',
-    `After more than an hour away, you start a new conversation with a ${comma(NOTE)}-token note on where you were.`,
-    'This assumes the old conversation wasn\'t needed again. Anything Claude would have to look up a second time isn\'t counted.',
-    freshAfterPause);
+    `Before you leave for more than an hour you ask for a ${comma(NOTE)}-token note, and you come back to a new conversation that starts from it.`,
+    (gain) => `This assumes you knew the break would be long and didn't need the old conversation again, and it doesn't count what Claude would have to look up a second time. ${askedOnReturn(fresh.total.onReturn - gain)}`,
+    fresh.follow);
 
   const downTo = usual ? `about ${comma(usual.size)} tokens, your usual size after compacting` : `${comma(ASSUMED_GROWTH)} tokens more than it started with, an assumed size`;
   // These results depend heavily on how much a summary keeps, so that is said beside them.
   const swing = usual
     ? `yours left between ${comma(usual.smallest)} and ${comma(usual.largest)} tokens`
     : 'here that size is assumed';
+  const length = summary ? `about ${comma(summary)} tokens, your usual length` : `${comma(SUMMARY)} tokens, an assumed length`;
   for (const limit of LIMITS) {
     attempt(`compact-${limit / 1000}`, `Compact at ${comma(limit)} tokens`,
-      `A main conversation is summarised once it passes ${comma(limit)} tokens, down to ${downTo}.`,
+      `A main conversation is summarised once it passes ${comma(limit)} tokens: the summary is ${length}, and the conversation carries on at ${downTo}.`,
       `What a summary loses, and reading files again afterwards, isn't counted, and your own compactions are repeated only where these hadn't already made the conversation smaller. The result swings widely with how much a summary keeps: ${swing}.`,
-      summariseAt(limit, usual));
+      summariseAt(limit, usual, summary ?? SUMMARY));
   }
 
-  return { dollars, scenarios };
+  return { dollars, unpriced, scenarios };
 }
 
 /** Reads this computer's Claude Code logs and replays the last `days` days of them. */
 export async function makeSimulation({ days = 30, now = Date.now(), env = process.env } = {}) {
-  if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('The number of days must be a whole number from 1 to 365.');
+  checkDays(days);
   const none = `I couldn't find any Claude Code sessions from the last ${days === 1 ? 'day' : `${days} days`}.`;
   const folders = logFolders(env);
   if (!folders.length) throw new Error(`${none} There is no Claude Code log folder on this computer.`);
 
   // A conversation that began before the period is followed from earlier, so it arrives at the right size.
   const since = now - days * DAY;
-  const { requests, unreadable, missingFiles } = await readLogs({ folders, since: since - days * DAY, until: now, replay: true });
+  const { requests, unreadable, missingFiles, ratioMeasured } = await readLogs({ folders, since: since - days * DAY, until: now, replay: true });
   const inPeriod = requests.filter((request) => request.at >= since);
   if (!inPeriod.length) throw new Error(none);
   const times = inPeriod.map((request) => request.at);
@@ -389,7 +433,7 @@ export async function makeSimulation({ days = 30, now = Date.now(), env = proces
   return {
     job: 'shrink', kind: 'simulate', status: 'done', days, pricesReadOn: PRICES_READ_ON,
     from: times.reduce((a, b) => Math.min(a, b)), to: times.reduce((a, b) => Math.max(a, b)), requests: inPeriod.length,
-    ...simulate(requests, { since }),
+    ...simulate(requests, { since, ratioMeasured }),
     skipped: { files: missingFiles, lines: unreadable },
   };
 }

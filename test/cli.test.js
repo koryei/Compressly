@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { runCli, pickProvider, HELP } from '../src/cli.js';
 import { makeProject, fakeModel, lines, SAMPLE } from './helpers.js';
 
+// The one pattern for a claim Compressly must never make, the same one the other screens are checked against.
+const BANNED = /sav(e|ed|ing)s? (you|money)|you saved|saved you|change model/i;
+
 process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
 
 const merge = { kind: 'duplicate', title: 'One total', why: 'Same loop twice.', commit: 'refactor: share the total', edits: [{ path: 'src/invoice.js', find: SAMPLE['src/invoice.js'].trim(), replace: "export { cartTotal as invoiceAmount } from './cart.js';" }] };
@@ -80,5 +83,5 @@ test('the help lists every AI-bill command and says what each one costs to run',
   assert.match(HELP, /Free: it changes\s+nothing until you add --apply, which changes a setting\./);
   assert.match(HELP, /THIS COSTS MONEY/);
   assert.match(HELP, /One of these at a time, and only with shrink/);
-  assert.doesNotMatch(HELP, /saved you|you saved|savings|change model/i);
+  assert.doesNotMatch(HELP, BANNED);
 });

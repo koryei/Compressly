@@ -70,8 +70,8 @@ test('lean start: the skill list and MCP servers come off, rules and Claude Code
   // 7,000 + 2,000 + 3,000: saved on the first request and the cold return, read on the two between.
   near(lean.difference, 12_000 * (SAVE + READ + READ + SAVE) / 1e6, 'saving');
   assert.equal(lean.changes, 1);
-  assert.match(lean.what, /about 12,000 tokens/);
-  assert.match(lean.catch, /the most a diet could take off/);
+  assert.match(lean.what, /estimated 12,000 tokens/);
+  assert.match(lean.catch, /more than a diet would/);
 });
 
 test('the 25,000 start says how much of yours it would take, and when it cannot be reached', () => {
@@ -83,7 +83,7 @@ test('the 25,000 start says how much of yours it would take, and when it cannot 
   // With 16,000 more of Claude Code's own, 39,000 would be left even with all of yours gone.
   const bigger = { tokens: 56_000, parts: [...ITEMISED.parts, { kind: 'system', name: '', tokens: 16_000 }] };
   const unreachable = catchFor(bigger);
-  assert.match(unreachable, /^25,000 is out of reach/);
+  assert.match(unreachable, /^25,000 looks out of reach/);
   assert.match(unreachable, /56,000 tokens .* about 17,000 are yours .* 39,000 are/);
   assert.match(catchFor(START), /isn't known/);
 });
@@ -115,6 +115,19 @@ test('new conversation after a pause: a smaller one, plus the note', () => {
   const note = (64_000 * READ + 2_000 * OUT) / 1e6;
   near(fresh.after, MIXED - usd(0, 66_000) + usd(0, 43_000) + note, 'after');
   assert.equal(fresh.changes, 1);
+  assert.match(fresh.what, /^Before you leave/);
+  // Asked for on return, the 64,000 are saved again in place of being read, which turns the saving into a loss.
+  const onReturn = fresh.after - note + (64_000 * SAVE + 2_000 * OUT) / 1e6;
+  assert.ok(onReturn > MIXED && fresh.after < MIXED);
+  assert.ok(fresh.catch.endsWith(`it would have cost $${(onReturn - MIXED).toFixed(2)} more than you really spent.`), fresh.catch);
+});
+
+test('a note asked for on return finds cached what your own return found cached', () => {
+  const requests = [request(0, 0, 200_000), request(120, 20_000, 181_000)];
+  const { fresh } = byId(simulate(requests, { since: T0 }));
+  const onReturn = fresh.after - (200_000 * READ + 2_000 * OUT) / 1e6 + (20_000 * READ + 180_000 * SAVE + 2_000 * OUT) / 1e6;
+  const spent = usd(0, 200_000) + usd(20_000, 181_000);
+  assert.ok(fresh.catch.endsWith(`cost $${Math.abs(onReturn - spent).toFixed(2)} ${onReturn > spent ? 'more' : 'less'} than you really spent.`), fresh.catch);
 });
 
 test('a change that would have cost more says so', () => {
@@ -158,6 +171,19 @@ test('your own compaction is not repeated when the conversation was already summ
   'after');
 });
 
+test('summaries are as long as yours were, both the replayed one and the one no longer needed', () => {
+  const requests = [...long(), request(4, 20_000, 35_000, { compacted: true, summary: 9_000 }), request(5, 55_000, 2_000)];
+  const compact = byId(simulate(requests, { since: T0 }))['compact-150'];
+  assert.match(compact.what, /about 9,000 tokens, your usual length/);
+  // Both summaries grow by the same 4,000 tokens written, so the total is what it was with 5,000.
+  const usual = byId(simulate(requests.map((row) => ({ ...row, summary: undefined })), { since: T0 }))['compact-150'];
+  assert.match(usual.what, /5,000 tokens, an assumed length/);
+  near(compact.after, usual.after, 'one more summary replayed, one fewer of yours');
+  // With no compaction of yours skipped, the longer summary is simply paid for.
+  const only = byId(simulate([...long(), request(4, 0, 1_000, { compacted: true, summary: 9_000, side: true, session: 'x' })], { since: T0 }));
+  assert.match(only['compact-150'].what, /assumed length/, 'a subagent\'s summary says nothing about yours');
+});
+
 test('a real compaction ends what a change was keeping out', () => {
   const requests = [
     request(0, 0, 50_000),
@@ -182,6 +208,23 @@ test('unpriced requests are followed but cost nothing on either side', () => {
   const result = simulate(requests, { since: T0 });
   near(result.dollars, MIXED - usd(0, 66_000), 'dollars');
   near(byId(result).start.difference, 15_000 * (SAVE + READ + READ) / 1e6, 'start');
+});
+
+test('requests without a price are counted, so an empty result can say why', () => {
+  const result = simulate(mixed().map((row) => ({ ...row, model: 'someone/else' })), { since: T0 });
+  assert.deepEqual(result, { dollars: 0, unpriced: 4, scenarios: [] });
+  assert.equal(simulate(mixed(), { since: T0 }).unpriced, 0);
+});
+
+test('sizes are called estimates, and likely low when they could not be measured', () => {
+  const requests = [request(0, 0, 60_000, { start: ITEMISED })];
+  for (const [ratioMeasured, low] of [[true, false], [false, true]]) {
+    const { lean, start } = byId(simulate(requests, { since: T0, ratioMeasured }));
+    for (const { catch: text } of [lean, start]) {
+      assert.match(text, /estimates/);
+      assert.equal(/likely low/.test(text), low, text);
+    }
+  }
 });
 
 test('when nothing can come out, the cost stays the same to the cent', () => {

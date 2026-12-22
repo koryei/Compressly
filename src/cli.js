@@ -207,7 +207,10 @@ async function compressCommand(values, { env, print }) {
 async function dietCommand(values, { env, paint, print }) {
   const { makeDiet, applyDiet, undoDiet } = await import('./diet.js');
   const ask = { env, days: daysOf(values), keep: values.keep };
-  const diet = clean(values.apply ? await applyDiet(ask) : values.undo ? await undoDiet({ env }) : await makeDiet(ask));
+  const plan = values.apply ? await applyDiet(ask) : values.undo ? await undoDiet({ env }) : await makeDiet(ask);
+  // The names asked to be kept travel with the plan, so the screen can say why nothing was hidden.
+  const kept = listOf(values.keep ?? '');
+  const diet = clean(kept.length ? { ...plan, kept } : plan);
   print(diet, () => describeDiet(diet, paint));
   return 0;
 }

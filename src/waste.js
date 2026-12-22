@@ -45,13 +45,13 @@ const WASTE = {
   output: {
     kind: 'ceiling',
     title: 'Very long command results and files',
-    why: 'A result over 5,000 tokens stays in the conversation and is read again on each later request. This is a rough upper limit, based on an estimate of its size.',
+    why: 'A result over 5,000 tokens stays in the conversation and is paid for again on each later request. This is a rough upper limit, based on an estimate of its size.',
     fix: 'Ask for the end of a long output instead of all of it, or only the part of a file you need. To have very large logs, web pages and data shortened before they are saved, run compressly shrink --compress on.',
   },
   pictures: {
     kind: 'ceiling',
     title: 'Pictures kept in the conversation',
-    why: 'A picture stays in the conversation and is read again with every request. The amount shown is a rough upper limit: everything the pictures cost, not what smaller ones would save.',
+    why: 'A picture stays in the conversation and is paid for again with every request. The amount shown is a rough upper limit: everything the pictures cost, not what smaller ones would save.',
     fix: 'Take smaller screenshots (about 1,000 px on the long edge is enough for most layouts), and crop to the part that matters.',
   },
 };
@@ -101,25 +101,39 @@ const sumOf = (numbers) => numbers.reduce((sum, number) => sum + number, 0);
 const plus = (sizes, key, tokens) => sizes.set(key, (sizes.get(key) || 0) + tokens);
 
 /**
- * Works out what results cost while they stay in one conversation: saved once, then read again on each later request.
+ * Dollars this request paid for `held` tokens of results already in the conversation. They are read from the saved
+ * copy as far as the reading goes. The rest was saved again, which happens when the saved copy expired, but only
+ * in the room the request had left after saving the `arriving` new results.
+ */
+function heldCost(request, rates, held, arriving) {
+  const read = Math.min(held, request.read);
+  const room = Math.max(0, written(request) + request.input - arriving);
+  const savedAgain = Math.min(held - read, room);
+  return (read * rates.read + savedAgain * savingRate(request, rates)) / 1e6;
+}
+
+/**
+ * Works out what results cost while they stay in one conversation: saved once, then paid for on each later request.
  * Files, tools and pictures all go through here, so their figures are always worked out the same way. Sizes are
- * estimates, so together they are never allowed to exceed what a request really saved or read.
+ * estimates, so together they are never allowed to exceed what a request really read, saved and sent.
  */
 function shelf(credit) {
   let held = new Map(); // what it is -> estimated tokens sitting in this conversation
-  const charge = (request, sizes, limit, rate) => {
+  // Each thing gets its part of the dollars in line with its size.
+  const share = (request, sizes, dollarsFor) => {
     const total = sumOf([...sizes.values()]);
     if (!total) return;
-    const scale = Math.min(1, limit / total);
-    for (const [key, tokens] of sizes) credit(key, tokens * scale * rate / 1e6, request);
+    const dollars = dollarsFor(total);
+    for (const [key, tokens] of sizes) credit(key, dollars * tokens / total, request);
   };
   return {
     empty: () => { held = new Map(); },
-    add(request, added) {
+    /** `added` is what this shelf counts among the new results; `arriving` is the size of all of them. */
+    add(request, added, arriving) {
       const rates = ratesOf(request);
       if (rates) {
-        charge(request, added, written(request) + request.input, savingRate(request, rates));
-        charge(request, held, request.read, rates.read);
+        share(request, added, (total) => Math.min(total, written(request) + request.input) * savingRate(request, rates) / 1e6);
+        share(request, held, (total) => heldCost(request, rates, total, arriving));
       }
       for (const [key, tokens] of added) plus(held, key, tokens);
     },
@@ -151,6 +165,7 @@ function followSession(requests, since, report, count) {
     const longResults = request.added.filter((result) => result.tokens > LONG_RESULT);
     const newResults = sumOf(longResults.map((result) => result.tokens));
     uncounted += longResults.length;
+    const arriving = sumOf(request.added.map((result) => result.tokens)); // every new result, long or short
 
     const rates = ratesOf(request); // an unpriced request still counts as history, but never as money
     if (rates) {
@@ -160,10 +175,9 @@ function followSession(requests, since, report, count) {
       if (request.compacted) spend('compaction', cost.write);
       spend('long', Math.max(0, request.read - LONG_CONTEXT) * rates.read / 1e6);
 
-      // Result sizes are estimates, so they are never allowed to exceed what the request really saved or read.
+      // Result sizes are estimates, so they are never allowed to exceed what the request really read, saved and sent.
       const savedNow = Math.min(newResults, written(request) + request.input) * savingRate(request, rates);
-      const readAgain = Math.min(heldResults, request.read) * rates.read;
-      const resultDollars = (savedNow + readAgain) / 1e6;
+      const resultDollars = savedNow / 1e6 + heldCost(request, rates, heldResults, arriving);
       spend('output', resultDollars, uncounted);
       if (resultDollars > 0) uncounted = 0;
     }
@@ -184,9 +198,9 @@ function followSession(requests, since, report, count) {
         plus(newFiles, item.file, item.tokens);
         count.file(request.project, item.file, { reads: 1, tokens: item.tokens });
       }
-      files.add(request, newFiles);
-      tools.add(request, newTools);
-      pictures.add(request, newKinds);
+      files.add(request, newFiles, arriving);
+      tools.add(request, newTools, arriving);
+      pictures.add(request, newKinds, arriving);
     }
     heldResults += newResults;
     if (written(request)) minutesKept = request.write1h > 0 ? 60 : 5;
@@ -255,7 +269,8 @@ function groupByConversation(requests) {
   return sessions;
 }
 
-const localDay = (at) => new Date(at).toDateString();
+/** The calendar day a moment falls on, where this computer is. The diet counts days the same way. */
+export const localDay = (at) => new Date(at).toDateString();
 const byDollars = (a, b) => b.dollars - a.dollars;
 
 /**

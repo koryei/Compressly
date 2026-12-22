@@ -420,3 +420,16 @@ test('what was written is split into parts that add up to the output cost', () =
   near(replies, 0.03); near(thinking, 0.05); near(calls, 0.06); near(other, 0.1);
   near(replies + thinking + calls + other, report.parts.output);
 });
+
+test('results still held when the saved copy expired are charged as saved again, within the room left', () => {
+  const report = analyse([
+    request({ write1h: 10_000, added: [{ tool: 'Read', tokens: 6000, file: 'src/a.js' }, { tool: 'Read', tokens: 4000, file: 'src/b.js' }] }),
+    // Back after an hour: only 2,000 is still read. Of the 6,000 saved, 1,000 is the new result, so 5,000 is left.
+    request({ at: minutes(61), read: 2000, write1h: 6000, added: [{ tool: 'Read', tokens: 1000 }] }),
+  ]);
+  near(report.files[0].dollars, 0.07224); // 6,000 x $8, then 0.6 of (2,000 x $0.20 + 5,000 x $8)
+  near(report.files[1].dollars, 0.04816);
+  near(report.tools[0].dollars, 0.1284); // both files, plus 1,000 x $8 for the new result
+  // The long-result ceiling holds only the 6,000: 2,000 read, and the other 4,000 fits in the room.
+  near(entry(report, 'output').dollars, 0.048 + 0.0324);
+});

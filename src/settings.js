@@ -5,9 +5,9 @@
 // The idea: before our first change we keep a copy of their file. Each feature keeps a small note of
 // what it added. When the last feature is switched off and the settings mean the same as that copy,
 // the copy goes back, byte for byte. If they edited the file themselves in between, their edits stay.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { chmod, copyFile, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -181,15 +181,18 @@ async function saveOriginal(file, bytes) {
 
 // ---------------------------------------------------------------- the lock
 
-const WAIT = 5_000;
+const WAIT = 5_000; // how long a command waits for its turn
+const EMPTY_AFTER = 3_000; // a lock with nothing in it this long was left by a command that failed to write it
+const STALE_AFTER = 60_000; // no change takes this long, whoever the number in the lock now belongs to
 
 /** Runs `work` while holding a lock file, so two Compressly commands take turns. */
 async function oneAtATime(work) {
   const lock = join(home(), 'settings.lock');
   await mkdir(home(), { recursive: true, mode: 0o700 });
+  const mine = `${process.pid} ${randomUUID()}`;
   const giveUpAt = Date.now() + WAIT;
-  while (!await claim(lock)) {
-    await clearIfAbandoned(lock);
+  while (!await claim(lock, mine)) {
+    await clearIfAbandoned(lock, mine);
     if (Date.now() > giveUpAt) {
       throw new Error(`Another Compressly command is changing the settings. Try again. If none is running, delete ${lock}`);
     }
@@ -198,43 +201,70 @@ async function oneAtATime(work) {
   try {
     return await work();
   } finally {
-    await rm(lock, { force: true });
+    // Only ours: if we were slow enough to be taken for abandoned, the lock is someone else's now.
+    if (await readIfThere(lock) === mine) await rm(lock, { force: true });
   }
 }
 
-/** Creates the lock file with our process number in it. False when someone else has it. */
-async function claim(lock) {
+/**
+ * Takes the lock, or says false when someone else has it. The text is written to a file of our own
+ * first and then linked into place, so a lock is never seen half made, even when the disk is full.
+ */
+async function claim(lock, mine) {
+  const draft = `${lock}.${mine.replace(' ', '.')}`;
   try {
-    await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+    await writeFile(draft, mine, { mode: 0o600 });
+    await link(draft, lock).catch(async (error) => {
+      if (error.code === 'EEXIST') throw error;
+      await writeFile(lock, mine, { flag: 'wx', mode: 0o600 }); // a disk that has no links
+    });
     return true;
   } catch (error) {
     if (error.code === 'EEXIST') return false;
     throw error;
+  } finally {
+    await rm(draft, { force: true });
   }
 }
 
 /** A command that was killed can't remove its lock. Only one waiting command at a time may do it instead. */
-async function clearIfAbandoned(lock) {
+async function clearIfAbandoned(lock, mine) {
   const clearing = `${lock}.clearing`;
-  if (!await claim(clearing)) {
+  if (!await claim(clearing, mine)) {
     // Left by a command killed in the middle of clearing, which takes well under this long.
-    if (Date.now() - (await stat(clearing).catch(() => null))?.mtimeMs > WAIT) await rm(clearing, { force: true });
+    if (await ageOf(clearing) > WAIT) await rm(clearing, { force: true });
     return;
   }
   try {
-    const holder = Number(await readIfThere(lock));
-    if (holder > 0 && !isRunning(holder)) await rm(lock, { force: true });
+    if (await isAbandoned(lock)) await rm(lock, { force: true });
   } finally {
     await rm(clearing, { force: true });
   }
 }
 
-function isRunning(pid) {
+async function isAbandoned(lock) {
+  const age = await ageOf(lock);
+  const holder = await readIfThere(lock);
+  if (holder === null) return false; // already gone
+  if (age > STALE_AFTER) return true;
+  if (!holder.trim()) return age > EMPTY_AFTER;
+  const pid = Number.parseInt(holder, 10);
+  return pid > 0 && !isOurProcess(pid);
+}
+
+/** How long since the file was written; 0 when it isn't there. A time in the future counts as old too. */
+async function ageOf(path) {
+  const info = await stat(path).catch(() => null);
+  return info ? Math.abs(Date.now() - info.mtimeMs) : 0;
+}
+
+/** False when nothing has this number, or it now belongs to another user, so it can't be our command. */
+function isOurProcess(pid) {
   try {
-    process.kill(pid, 0); // signal 0 sends nothing; it only asks whether the process exists
+    process.kill(pid, 0); // signal 0 sends nothing; it only asks whether we could signal that process
     return true;
-  } catch (error) {
-    return error.code !== 'ESRCH';
+  } catch {
+    return false;
   }
 }
 

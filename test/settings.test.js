@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -180,4 +180,59 @@ test('a lock left behind by a killed command is cleared', async () => {
   assert.equal((await setGuard('on', { env })).on, true);
   await assert.rejects(stat(lock), /ENOENT/);
   await rm(env.CLAUDE_CONFIG_DIR, { recursive: true });
+});
+
+/** A lock as some earlier command left it, `seconds` ago. */
+async function leftLock(text, seconds) {
+  process.env.COMPRESSLY_HOME = await temp();
+  const lock = join(process.env.COMPRESSLY_HOME, 'settings.lock');
+  await writeFile(lock, text);
+  const then = new Date(Date.now() - seconds * 1000);
+  await utimes(lock, then, then);
+  return lock;
+}
+
+test('an empty lock, an old one, or one holding a number that isn\'t ours does not block for good', async () => {
+  const cases = {
+    'empty, a few seconds old': ['', 4],
+    'empty, just made': ['', 0],
+    'older than a minute, held by a running process': [`${process.pid} x`, 120],
+    'dated in the future': [`${process.pid} x`, -3600],
+    'nonsense, older than a minute': ['nonsense', 90],
+  };
+  if (process.getuid?.() !== 0) cases['another user\'s process'] = ['1 x', 0];
+  for (const [name, [text, seconds]] of Object.entries(cases)) {
+    const lock = await leftLock(text, seconds);
+    const { env } = await claude('{}');
+    assert.equal((await setGuard('on', { env })).on, true, name);
+    await assert.rejects(stat(lock), /ENOENT/, name);
+  }
+});
+
+test('a lock held by a running command is waited for, then reported, never taken', async () => {
+  const lock = await leftLock(`${process.pid} someone-else`, 0);
+  const { env, read } = await claude('{}');
+  await assert.rejects(setGuard('on', { env }), /Another Compressly command.*settings\.lock/s);
+  assert.deepEqual([await read(), await readFile(lock, 'utf8')], ['{}', `${process.pid} someone-else`]);
+});
+
+test('the lock is never empty, and leaves nothing behind', async () => {
+  process.env.COMPRESSLY_HOME = await temp();
+  const { env } = await claude('{}');
+  let held;
+  await changeSettings({ env, owner: 'diet', async change() { held = await readFile(join(process.env.COMPRESSLY_HOME, 'settings.lock'), 'utf8'); } });
+  assert.match(held, new RegExp(`^${process.pid} [\\w-]{36}$`));
+  assert.deepEqual(await readdir(process.env.COMPRESSLY_HOME), []);
+});
+
+test('when the lock can\'t be written, as on a full disk, no lock is left to block the next command', { skip: process.platform === 'win32' }, async () => {
+  process.env.COMPRESSLY_HOME = await temp();
+  const { env, read } = await claude('{}');
+  const sentry = new URL('../src/sentry.js', import.meta.url).href;
+  const script = `process.on('SIGXFSZ', () => {}); const { setGuard } = await import('${sentry}'); await setGuard('on').catch((error) => console.log(error.code));`;
+  // `ulimit -f 0` lets files be created but not written to, which is what a full disk does.
+  const { stdout } = await promisify(execFile)('bash', ['-c', 'ulimit -f 0; exec "$0" --input-type=module -e "$1"', process.execPath, script], { env: { ...process.env, ...env } });
+  assert.equal(stdout.trim(), 'EFBIG');
+  assert.deepEqual([await read(), await readdir(process.env.COMPRESSLY_HOME)], ['{}', []]);
+  assert.equal((await setGuard('on', { env })).on, true);
 });
