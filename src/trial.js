@@ -2,12 +2,13 @@
 // the project already has, and grading each try with the project's own check. The limits are in guard.js.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import { git, runCheck } from './shell.js';
 import { INSTALLED, openCopy, locateIn } from './workshop.js';
 import { isSecretFile } from './repo.js';
-import { PROTECTED, addsEarlyExit, addsPower, checkTrialPath, isModelName, isTrialTest, removesTests, testsPassed, trialLaunch } from './guard.js';
+import { home } from './config.js';
+import { PROTECTED, addsEarlyExit, addsPower, checkTrialPath, holdsKey, isModelName, isShellScript, isTrialTest, removesTests, testsPassed, trialLaunch } from './guard.js';
 
 export const DEFAULT_MODELS = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'];
 const LOOK_AT = 60; // commits
@@ -16,6 +17,7 @@ const MOST_LINES = 300;
 const MOST_TASKS = 10;
 const MOST_DOLLARS = 100;
 const RUN_TIME = 30 * 60_000;
+const LEFT_BEHIND = 24 * 60 * 60_000;
 // Build output is never shared with a copy: the person's next build could pick up what a trial model wrote.
 const LINKED = INSTALLED.filter((name) => name !== 'target');
 const TRIED = ['solved', 'not solved'];
@@ -38,9 +40,11 @@ export function runClaude(args, { cwd, env, input, signal, command = 'claude' })
     const kill = () => { if (child.pid) try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } };
     signal?.addEventListener('abort', kill, { once: true });
     if (signal?.aborted) kill();
-    child.on('error', reject);
+    process.on('exit', kill); // a run nobody is watching would go on spending
+    child.on('error', (error) => { process.off('exit', kill); reject(error); });
     child.on('exit', kill);
     child.on('close', (code) => {
+      process.off('exit', kill);
       signal?.removeEventListener('abort', kill);
       resolve({ code: code ?? 1, stdout, stderr });
     });
@@ -117,7 +121,7 @@ async function carryOver(dir, changes, root, commit) {
       const before = await readFile(full, 'utf8').catch(() => '');
       const real = await git(root, ['cat-file', 'blob', `${commit}:${path}`]).catch(() => '');
       const after = content === null ? '' : content.toString('utf8');
-      if (content !== null && (removesTests(before, after) || addsEarlyExit(before, real, after))) { ignored.push(path); continue; }
+      if (content !== null && (isShellScript(after) || removesTests(before, after) || addsEarlyExit(before, real, after))) { ignored.push(path); continue; }
       sides.before.push(before);
       sides.real.push(real);
       sides.after.push(after);
@@ -168,6 +172,7 @@ export class Trial {
 
   /** Lets each model redo each task. This is the part that spends money. */
   start() {
+    if (process.platform === 'win32' && this.launch === runClaude) return Promise.reject(new Error("The trial can't run models on Windows yet, because a run couldn't be stopped safely there."));
     this.started ||= this.plan().then(() => this.tracked('running', () => this.runAll()));
     return this.started;
   }
@@ -212,7 +217,20 @@ export class Trial {
     }
   }
 
-  runCheck(dir) { return runCheck(dir, this.check, { signal: this.controller.signal }); }
+  runCheck(dir) { return runCheck(dir, this.check, { signal: this.controller.signal, hide: holdsKey }); }
+
+  /** Removes copies of this project that an earlier trial left behind, for example after a power cut. */
+  async clearOld() {
+    const work = join(home(), 'work');
+    for (const name of await readdir(work).catch(() => [])) {
+      if (!name.startsWith(`${this.project.name}-trial-`)) continue;
+      const dir = join(work, name);
+      const age = Date.now() - (await stat(dir).catch(() => ({ mtimeMs: Date.now() }))).mtimeMs;
+      if (age < LEFT_BEHIND) continue; // another trial may be using it right now
+      await rm(dir, { recursive: true, force: true });
+      await git(this.project.root, ['worktree', 'remove', '--force', dir]).catch(() => {});
+    }
+  }
 
   /** Recent commits that are small, change code and tests together, and touch nothing a model may not. */
   async *candidates() {
@@ -268,6 +286,7 @@ export class Trial {
   }
 
   async findTasks() {
+    await this.clearOld();
     for await (const task of this.candidates()) {
       if (this.stopped) break;
       const reason = await this.whyNot(task);

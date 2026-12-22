@@ -29,8 +29,10 @@ if (args[0] === 'mcp') {
   process.exit();
 }
 if (isJob(args[0])) {
-  // Ctrl+C stops the job, cleans up the separate copy and still reports what was finished.
-  const code = await runCli(args, { onRun: (run) => { for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => run.stop()); } });
+  // Closing the terminal also closes these, and an error from writing to them must not cut the clean-up short.
+  for (const pipe of [process.stdout, process.stderr]) pipe.on('error', () => {});
+  // Ctrl+C, or closing the terminal, stops the job, cleans up the separate copy and still reports what was finished.
+  const code = await runCli(args, { onRun: (run) => { for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => run.stop()); } });
   await new Promise((resolve) => process.stdout.write('', resolve)); // let a long result finish printing
   process.exit(code);
 }
@@ -45,7 +47,7 @@ console.log(`Compressly is open at ${app.url}\nPress Ctrl+C to close it.`);
 if (!args.includes('--no-open')) openWindow(app.url);
 
 let closing = false;
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => { if (closing) return; closing = true; await app.close(); process.exit(); });
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, async () => { if (closing) return; closing = true; await app.close(); process.exit(); });
 
 /** Opens its own window when Chrome is installed, and a normal browser tab when it isn't. */
 function openWindow(url) {

