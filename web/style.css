@@ -176,6 +176,7 @@ main { min-width: 0; min-height: 0; overflow: auto; }
 .stack .read, .legend .read { background: var(--ink); }
 .stack .write, .legend .write { background: repeating-linear-gradient(45deg, var(--ink) 0 2px, var(--map-2) 2px 6px); }
 .stack .output, .legend .output { background: var(--map-1); }
+.stack .unlisted, .legend .unlisted { background: repeating-linear-gradient(45deg, var(--soft) 0 1px, var(--map-3) 1px 6px); }
 .stack .input, .legend .input { background: repeating-linear-gradient(90deg, var(--soft) 0 2px, var(--map-3) 2px 5px); }
 .legend li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 4ch; gap: 12px; align-items: center; min-height: 30px; }
 .legend i { width: 14px; height: 14px; }

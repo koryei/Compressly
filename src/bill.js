@@ -14,16 +14,17 @@ export async function makeBill({ days = 30, now = Date.now(), env = process.env 
 
   // Logs are slow to read, so both periods are read in one go and split by time afterwards.
   const start = now - days * DAY;
-  const { requests } = await readLogs({ folders, since: start - days * DAY, until: now });
-  const current = requests.filter((request) => request.at >= start);
-  if (!current.length) throw new Error(none);
+  const { requests, records, unreadable, missingFiles } = await readLogs({ folders, since: start - days * DAY, until: now });
+  if (!requests.some((request) => request.at >= start)) throw new Error(none);
 
-  const report = analyse(current);
-  const earlier = analyse(requests.filter((request) => request.at < start));
+  const report = analyse(requests, { since: start, records });
+  const earlier = analyse(requests.filter((request) => request.at < start), {
+    since: start - days * DAY, records: records.filter((record) => record.at < start),
+  });
   let before = compare(report, earlier);
   // An empty earlier period often means the logs are gone, not that no work was done.
   if (!before.enough) before = { ...before, reason: `${before.reason} Claude Code deletes old logs after a while (30 days unless you change it).` };
-  return { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report, before };
+  return { job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report, before, skipped: { files: missingFiles, lines: unreadable } };
 }
 
 const WIDTH = 78;
@@ -32,6 +33,7 @@ const PARTS = [
   ['write', 'Saving new content to reuse later'],
   ['output', "The model's replies and thinking"],
   ['input', 'Other text sent to the model'],
+  ['unlisted', 'Calls Claude Code logs only as a total'],
 ];
 
 /** Something above zero is never shown as nothing. */
@@ -78,7 +80,7 @@ export function describeBill(bill, paint) {
   ];
 
   rows.push(...heading('Where it went'));
-  for (const [part, label] of PARTS) rows.push(amountRow(label, bill.parts[part], bill.dollars ? bill.parts[part] / bill.dollars : 0));
+  for (const [part, label] of PARTS) if (bill.parts[part] || part !== 'unlisted') rows.push(amountRow(label, bill.parts[part], bill.dollars ? bill.parts[part] / bill.dollars : 0));
 
   const measured = bill.waste.filter((entry) => entry.kind === 'measured');
   rows.push(...heading('Money spent redoing work (measured)'));
@@ -90,8 +92,8 @@ export function describeBill(bill, paint) {
 
   const ceilings = bill.waste.filter((entry) => entry.kind === 'ceiling');
   if (ceilings.length) {
-    rows.push(...heading('The most these habits could save'));
-    rows.push(...wrap("Each is an upper limit, and they overlap, so don't add them up.", '  '));
+    rows.push(...heading('Rough upper limits for each habit'));
+    rows.push(...wrap("Each is the most that habit is likely to have cost, not a promised saving. They overlap, so don't add them up.", '  '));
     for (const entry of ceilings) rows.push(...finding(entry, `Up to ${money(entry.dollars)} (${percent(entry.share)} of the bill)`));
   }
 
@@ -112,10 +114,11 @@ export function describeBill(bill, paint) {
 
   if (bill.unpriced.requests) {
     rows.push(...heading('Not priced'));
-    rows.push(...wrap(`${count(bill.unpriced.requests, 'request')} had no list price I can use (fast mode, for one), so no total above includes ${bill.unpriced.requests === 1 ? 'it' : 'them'}.`, '  '));
+    rows.push(...wrap(`${count(bill.unpriced.requests, 'request')} had no list price I can use (fast mode, for one). Only Claude Code's own total, where there is one, may include ${bill.unpriced.requests === 1 ? 'it' : 'them'}.`, '  '));
     rows.push(...wrap(`Models involved: ${bill.unpriced.models.map(name).join(', ')}`, '  '));
   }
 
+  if (bill.skipped.files || bill.skipped.lines) rows.push('', ...wrap(`This bill is incomplete: ${count(bill.skipped.files, 'log file')} and ${count(bill.skipped.lines, 'line')} couldn't be read.`));
   rows.push('', paint.quiet(`List prices read on ${bill.pricesReadOn}. Your logs stay on this computer.`));
   return rows.join('\n');
 }

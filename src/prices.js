@@ -19,6 +19,8 @@ price(['opus-5', 'opus-4-8', 'opus-4-7', 'opus-4-6', 'opus-4-5'], row(5, 6.25, 1
 price(['sonnet-5-6', 'sonnet-5-5'], row(2, 2.50, 4, 0.10, 10));
 price(['sonnet-5'], row(2, 2.50, 4, 0.20, 10));
 price(['sonnet-4-6', 'sonnet-4-5'], row(3, 3.75, 6, 0.30, 15));
+price(['sonnet-4'], row(3, 3.75, 6, 0.30, 15));
+price(['opus-4-1', 'opus-4'], row(15, 18.75, 30, 1.50, 75));
 price(['haiku-5-5'], HAIKU_SHORT);
 price(['haiku-4-5'], row(1, 1.25, 2, 0.10, 5));
 
@@ -32,7 +34,7 @@ export function priceOf(model, promptTokens) {
   return prices === HAIKU_SHORT && promptTokens > HAIKU_STEP ? HAIKU_LONG : prices;
 }
 
-/** The prices that apply to one request, including where it ran. Fast mode has its own price, which we don't have. */
+/** The prices that apply to one request, including where it ran. Fast mode has its own prices, which aren't in this table. */
 export function ratesOf(request) {
   if (request.fast) return null;
   const prices = priceOf(request.model, request.input + request.write5m + request.write1h + request.read);

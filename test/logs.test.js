@@ -176,6 +176,18 @@ test('nothing anyone wrote comes out of the reader', async (t) => {
   assert.doesNotMatch(JSON.stringify(found), /SECRET/);
 });
 
+test("Claude Code's own total is read, except from a fork, and a missing file is reported", async (t) => {
+  const total = { type: 'cost-state', modelUsage: { 'claude-opus-5-6': { costUSD: 2 } } };
+  const { records } = await read(t, { 'shop/one.jsonl': [answer('a', 1), { ...total, modelUsage: { 'claude-opus-5-6': { costUSD: 1 } } }, answer('b', 5), total], 'shop/two.jsonl': [answer('c', 1, { forkedFrom: {} }), total] });
+  assert.deepEqual(records, [{ conversation: 'one', from: ms(1), at: ms(5), models: { 'claude-opus-5-6': 2 } }]);
+});
+
+test('a new file that carries on from copied answers remembers the last of them', async (t) => {
+  const { requests } = await read(t, { 'shop/one.jsonl': [answer('a', 1), answer('b', 2)], 'shop/two.jsonl': [answer('a', 1), answer('b', 2), answer('c', 9)] });
+  assert.equal(requests.find((request) => request.id === 'c').previous.id, 'b');
+  assert.equal(requests.find((request) => request.id === 'a').previous, undefined);
+});
+
 test('text in place of a model name is not passed on', async (t) => {
   const odd = answer('a', 1);
   odd.message.model = 'my key is hunter2 /home/someone/private';

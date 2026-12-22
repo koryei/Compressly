@@ -40,14 +40,14 @@ async function cli(args, config, standIns) {
 const ONE = { input: 100_000, write: 200_000, read: 1_000_000, output: 50_000 };
 
 test('--bill --json adds up the period, keeps the earlier one apart and needs no key', async () => {
-  const config = await logs([...[42, 41, 40].map((daysAgo) => ({ ...ONE, daysAgo })), ...[2, 1, 0].map((daysAgo) => ({ ...ONE, daysAgo }))]);
+  const config = await logs([...[42, 41, 40].map((daysAgo) => ({ ...ONE, output: 0, daysAgo })), ...[2, 1, 0].map((daysAgo) => ({ ...ONE, daysAgo }))]);
   const { code, out } = await cli(['shrink', '--bill', '--json'], config);
   const bill = JSON.parse(out);
   assert.equal(code, 0);
   assert.deepEqual([bill.job, bill.kind, bill.status, bill.days, bill.requests], ['shrink', 'bill', 'done', 30, 3]);
   assert.ok(Math.abs(bill.dollars - 3.9) < 1e-9, `${bill.dollars}`);
   assert.equal(bill.before.enough, true);
-  assert.ok(Math.abs(bill.before.dollarsPerActiveDay[0] - 1.3) < 1e-9);
+  assert.ok(Math.abs(bill.before.dollarsPerActiveDay[0] - 0.8) < 1e-9);
   for (const field of ['pricesReadOn', 'sessions', 'activeDays', 'from', 'to', 'unpriced', 'parts', 'models', 'projects', 'waste', 'redone', 'redoneShare']) assert.ok(field in bill, field);
 });
 
@@ -58,6 +58,12 @@ test('conversation text and control codes never reach the terminal', async () =>
     assert.equal(code, 0);
     assert.doesNotMatch(out + err, /PLANTED|[\u001b\u0007\u202e]|\\u001b/);
   }
+});
+
+test('requests without a price are pointed out', async () => {
+  const config = await logs([ONE, { model: 'claude-opus-9', input: 5 }]);
+  const { out } = await cli(['shrink', '--bill'], config);
+  assert.match(out, /Not priced\n {2}1 request had no list price/);
 });
 
 test('the bill in words claims no savings and never adds the upper limits together', async () => {

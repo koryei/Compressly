@@ -79,20 +79,21 @@ One real example. This is **one computer over two days, not an average**:
 
 | | |
 |---|---|
-| Total | about $131, for 1,135 requests |
-| Reading the conversation again | 32% |
-| Saving new content to reuse later | 46% |
-| The model's replies and thinking | 22% |
+| Total | about $153, for 1,240 requests in 14 sessions |
+| Reading the conversation again | 29% |
+| Saving new content to reuse later | 41% |
+| The model's replies and thinking | 20% |
+| Calls Claude Code logs only as a total | 9% |
 | Spent redoing work (measured) | $7.09 (5%) |
-| Same Opus tokens at Sonnet prices | up to $60.43 (46%) less |
+| Same Opus tokens at Sonnet prices | up to $62.23 (41%) less |
 
-We checked the total against a separately written script on the same logs. A few minutes earlier, both said $125.54 for 1,071 requests, to the cent.
+We checked the total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there.
 
 How to read it:
 - **Dollars are API list prices.** On a Pro, Max or Ultra plan it is not what you paid.
 - **Measured** is money that paid for work you had already paid for once.
-- **The most it could be** is an upper limit for one habit. The limits overlap, so you can't add them up, and they are not promised savings.
-- **Who it helps.** On a $20 plan you save room in your limits, not thousands of dollars. Heavy API users have the most to gain, in proportion to what they spend. We promise no amount.
+- **Rough upper limits** show the most one habit is likely to have cost. They overlap, so you can't add them up, and they are not promised savings.
+- **Who it helps.** On a $20 plan, less waste means your limits last longer. It doesn't mean thousands of dollars. Heavy API users have the most to gain, in proportion to what they spend. We promise no amount.
 
 **The guard** warns you when you come back to a conversation of over 100,000 tokens that has been idle longer than Claude's cache (its cheap saved copy) lasts. Loading it again costs money. When you send a message in a terminal, it holds it once, and sending it again goes through. Otherwise it only shows a warning. To do this, `--guard on` adds two hooks (commands Claude Code runs by itself) to Claude Code's `settings.json` and saves a backup of that file beside it. `--guard off` removes them. Turn it off before you uninstall Compressly.
 

@@ -8,6 +8,7 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 
 // A model name is printed, so anything that doesn't look like one is not passed on.
 const MODEL_NAME = /^[\w.:@[\]-]{1,80}$/;
+const nameOf = (model) => (MODEL_NAME.test(model) ? model : 'unknown model');
 
 /** The "projects" folders that exist: the ones CLAUDE_CONFIG_DIR names, otherwise the two usual places. */
 export function logFolders(env = process.env) {
@@ -25,14 +26,17 @@ export function logFolders(env = process.env) {
 export async function readLogs({ folders, since = 0, until = Infinity }) {
   const logs = [];
   let unreadable = 0;
+  let missingFiles = 0;
   for (const { path, side } of await findLogs(folders, since)) {
     const log = await readLog(path, side);
-    if (!log) continue;
+    if (!log) { missingFiles++; continue; }
     logs.push(log);
     unreadable += log.unreadable;
   }
   const requests = countOnce(logs).filter((request) => request.at >= since && request.at <= until);
-  return { requests: requests.sort((a, b) => a.at - b.at), files: logs.length, unreadable };
+  // Claude Code also keeps a running total for each session. A fork's total may cover copied work, so it isn't used.
+  const records = logs.filter((log) => log.record && !log.forked).map((log) => log.record);
+  return { requests: requests.sort((a, b) => a.at - b.at), files: logs.length, unreadable, missingFiles, records };
 }
 
 /** Every log file that was written to after `since`, in a fixed order. A folder that vanishes is passed over. */
@@ -72,7 +76,7 @@ async function* linesOf(path) {
 
 /** What one file says, as numbers. Null if the file can't be read, so that the others still are. */
 async function readLog(path, inSubagentFolder) {
-  const log = { path, project: '', answers: new Map(), forked: false, first: Infinity, last: -Infinity, unreadable: 0 };
+  const log = { path, project: '', answers: new Map(), forked: false, first: Infinity, last: -Infinity, unreadable: 0, record: null };
   const toolNames = new Map(); // tool_use id -> tool name
   // What has happened since the last answer. A subagent's lines are kept apart from the main conversation's.
   const since = new Map([[false, { added: [], compacted: false }], [true, { added: [], compacted: false }]]);
@@ -99,7 +103,11 @@ async function readLog(path, inSubagentFolder) {
       const waiting = since.get(side);
       const content = Array.isArray(line.message?.content) ? line.message.content : [];
 
-      if (line.type === 'system' && line.subtype === 'compact_boundary') {
+      if (line.type === 'cost-state' && !inSubagentFolder) {
+        // It has no time of its own, so it covers everything logged up to here. The last one is the fullest.
+        const models = Object.entries(line.modelUsage || {}).filter(([, use]) => use?.costUSD > 0);
+        log.record = { conversation: basename(path, '.jsonl'), from: log.first, at: log.last, models: Object.fromEntries(models.map(([model, use]) => [nameOf(model), use.costUSD])) };
+      } else if (line.type === 'system' && line.subtype === 'compact_boundary') {
         waiting.compacted = true;
       } else if (line.type === 'user') {
         for (const part of content) {
@@ -135,7 +143,8 @@ function readAnswer(log, line, { at, side, waiting }) {
   }
   log.answers.set(id, {
     id,
-    model: MODEL_NAME.test(message.model) ? message.model : 'unknown model',
+    model: nameOf(message.model),
+    conversation: typeof line.sessionId === 'string' ? line.sessionId : '',
     at,
     ...tokensOf(usage),
     side,
@@ -182,8 +191,9 @@ function countOnce(logs) {
     let session = name;
     for (let copy = 2; sessions.has(session); copy++) session = `${name}#${copy}`;
     sessions.add(session);
+    let copied; // the last answer that was copied in, which the first new one carries on from
     for (const { added, ...answer } of log.answers.values()) {
-      if (answers.has(answer.id)) continue;
+      if (answers.has(answer.id)) { copied = answer; continue; }
       answers.add(answer.id);
       const fresh = [];
       for (const { useId, tool, tokens } of added) {
@@ -191,7 +201,12 @@ function countOnce(logs) {
         results.add(useId);
         fresh.push({ tool, tokens });
       }
-      requests.push({ session, project: log.project, ...answer, added: fresh });
+      const row = { session, project: log.project, ...answer, added: fresh };
+      // A subagent has its own file, but belongs to the conversation that started it.
+      row.conversation = answer.side && answer.conversation ? answer.conversation : name;
+      if (copied) row.previous = copied;
+      copied = undefined;
+      requests.push(row);
     }
   }
   return requests;

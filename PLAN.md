@@ -4,7 +4,7 @@
 
 **Goal.** Show people what their AI coding wastes, help them fix it, and check whether it worked. Shrink now covers two things: your code, and your AI bill. There are still exactly three jobs.
 
-**Why.** Compressly did not help a coding agent finish real changes (Part 1). Measured on the owner's own Claude Code logs (about two days, 1,027 requests, about $121 at API list prices, nearly all one session): re-reading the conversation 33%, new content saved to the cache 29%, output 21%, cache rebuilt after compaction 9%, cache rebuilt for other reasons 6%. Removing every byte of command output would save about 12%. The same tokens on Sonnet would cost 48% less. This is one computer and not an average, so it is never used as a promise.
+**Why.** Compressly did not help a coding agent finish real changes (Part 1). Measured on the owner's own Claude Code logs (about two days, 1,027 requests, about $121 at API list prices, nearly all one session): re-reading the conversation 33%, new content saved to the cache 29%, output 21%, cache rebuilt after compaction 9%, cache rebuilt for other reasons 6%. Removing every byte of command output would save about 12%. The same tokens on Sonnet would cost 48% less. This is one computer and not an average, so it is never used as a promise. A review later found that Claude Code's own totals were about 10% higher, because it doesn't log every call; the finished bill includes them ($153 for the same two days, by then 1,240 requests).
 
 ## What gets built
 | Command | What it does | Spends money? |
@@ -29,10 +29,11 @@
 ```js
 // src/logs.js
 export function logFolders(env = process.env)         // existing "projects" folders: each comma-separated CLAUDE_CONFIG_DIR, otherwise ~/.claude and ~/.config/claude
-export async function readLogs({ folders, since, until }) // times in ms -> { requests: Request[], files, unreadable }
+export async function readLogs({ folders, since, until }) // times in ms -> { requests: Request[], files, unreadable, missingFiles, records: [{ conversation, from, at, models }] } (records: Claude Code's own totals)
 // Request, sorted by time inside each session:
 { id, session, project, model, at,            // session = unique per log file; project = last part of the session's first cwd
   input, write5m, write1h, read, output,      // tokens
+  conversation, previous,                     // the main session; the last copied request when a new file carries on
   side,                                       // true for a subagent
   fast, geo,                                  // usage.speed === 'fast'; usage.inference_geo
   compacted,                                  // true if a compaction came right before it
@@ -42,9 +43,9 @@ export const PRICES_READ_ON = '2026-12-21'
 export function priceOf(model, promptTokens)          // -> { input, write5m, write1h, read, output } per million tokens, or null
 export function costOfRequest(request)                // -> { input, write, read, output, total } dollars, or null when not priced
 // src/waste.js   (pure: no files, no clock)
-export function analyse(requests) // -> Report
+export function analyse(requests, { since, records }) // -> Report. Requests before `since` only explain later ones
 { requests, sessions, activeDays, from, to, dollars, unpriced: { requests, models: [] },
-  parts: { read, write, output, input },      // dollars, adding up to dollars
+  parts: { read, write, output, input, unlisted },      // dollars, adding up to dollars
   models: [{ model, requests, dollars }],     // most expensive first
   projects: [{ project, dollars }],
   waste: [{ id, kind: 'measured'|'ceiling', dollars, share, count, title, why, fix }], // most expensive first; share is 0..1 of dollars
@@ -63,7 +64,7 @@ export function trialResult(trial); export function describeTrial(result, paint)
 Exit codes stay 0 finished, 1 could not finish, 2 wrong command.
 
 ## Waste rules
-Follow each session in time order. `context = input + write5m + write1h + read`. A **rewrite** is a request that is not the first, not after a compaction, whose context is at least 60% of the one before, and whose written tokens exceed context growth (never below 0) + the previous output + 20,000. Redone tokens = written - max(0, growth) - previous output, never below 0. Their cost is redone x (write price - read price), using the request's own mix of 5-minute and 1-hour writes.
+Follow each session in time order. `context = input + write5m + write1h + read`. A **rewrite** is a request that is not the first, not after a compaction, whose context is at least 60% of the one before, that read less than half of its context from the cache, and whose written tokens exceed context growth (never below 0) + the previous output + 20,000. Redone tokens = written - max(0, growth) - previous output, never below 0. Their cost is redone x (write price - read price), using the request's own mix of 5-minute and 1-hour writes.
 
 | id | kind | What counts |
 |---|---|---|
@@ -80,7 +81,7 @@ Follow each session in time order. `context = input + write5m + write1h + read`.
 2. A candidate counts only if the check **fails** with the parent's code plus the commit's tests, and **passes** at the commit itself. Stop at `tasks` valid ones. Nothing here costs money.
 3. For each task and model: a new detached copy at the parent commit, the commit's tests added, then `claude -p` with the commit message and "make these tests pass".
 4. Put the commit's tests back, run the check once more, record solved, dollars and seconds. Delete the copy.
-5. Rotate the model order per task. Never start a run when dollars spent + the per-run cap would pass the budget. Per-run cap = budget / (tasks x models). A run cut off by its cap or by a fault is shown as that, not as "failed the task".
+5. Rotate the model order per task. Never start a run when dollars spent + the per-run cap would pass the budget. Per-run cap = budget / (tasks x models). A run that hits its cap or is blocked counts as a try that didn't solve the task. A run broken by a fault doesn't count, and two in a row end the trial.
    Code that gains a power the real commit didn't need (network, other programs, deleting files) is never run, and is shown as blocked.
 6. `--yes` is needed to spend. The plan names the commits, the models and the most it can cost.
 
@@ -100,12 +101,12 @@ All in one checkout on `feat/ai-bill`. Agents edit only their own files and neve
 | R2 | Review: safety and privacy | high | nothing | all |
 
 ## Done means
-- [ ] `node --test` passes, and each new test can fail for a reason someone cares about.
-- [ ] The Receipt's total on real logs matches a separately written script within 1%.
-- [ ] No message text, tool input or result in any output, checked with planted markers.
-- [ ] Guard on, then off, leaves a settings file as it was; a broken settings file is never touched. Tested only on temporary files.
-- [ ] Trial tested with a stand-in for `claude`, leaving no worktree behind. A real paid trial is the owner's call.
-- [ ] The window looked at in a browser.
+- [x] `node --test` passes, and each new test can fail for a reason someone cares about.
+- [x] The Receipt's total on real logs matches a separately written script within 1% ($153.43 against $153.58).
+- [x] No message text, tool input or result in any output, checked with planted markers.
+- [x] Guard on, then off, leaves a settings file as it was; a broken settings file is never touched. Tested only on temporary files.
+- [x] Trial tested with a stand-in for `claude`, leaving no worktree behind. A real paid trial is the owner's call.
+- [x] The window looked at in a browser.
 - [ ] Pull request opened, not merged.
 
 ---

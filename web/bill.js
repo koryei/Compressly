@@ -11,6 +11,7 @@ const PARTS = [
   ['write', 'Saving new content'],
   ['output', 'The answers the AI wrote'],
   ['input', 'Text sent without saving'],
+  ['unlisted', 'Calls Claude Code logs only as a total'],
 ];
 
 /** Anything above nothing never shows as $0.00. */
@@ -24,6 +25,7 @@ function percent(share) {
   return `${Math.round(share * 100)}%`;
 }
 
+const day = (at) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const times = (n) => `${n.toLocaleString('en-US')} request${n === 1 ? '' : 's'}`;
 
 function chooser({ days, reading }, label) {
@@ -46,6 +48,7 @@ function total(bill) {
     ? `<p class="big">${money(bill.dollars)}</p>`
     : `<div class="big pixels" role="img" aria-label="${money(bill.dollars)}"><canvas data-sign></canvas><canvas data-total></canvas></div>`;
   return `<header class="sum">${amount}<p>at API list prices, last ${bill.days} days</p>
+    <p class="note">${day(bill.from)} to ${day(bill.to)}</p>
     <p class="note">On a plan this isn't what you paid, but the same waste uses up your limits.</p></header>`;
 }
 
@@ -65,9 +68,9 @@ function waste(bill, esc) {
   const ceilings = of('ceiling');
   return `<section><h2>Money spent redoing work</h2>
     ${measured.length ? `<p class="note">${money(bill.redone)} in total, ${percent(bill.redoneShare)} of the bill. This paid for work you had already paid for once.</p>
-    <ul class="findings measured">${measured.map((entry) => finding(entry, esc, false)).join('')}</ul>` : '<p class="note">None found in these logs.</p>'}</section>
-    ${ceilings.length ? `<section><h2>The most these habits could save</h2>
-    <p class="note">These are upper limits, not money you are sure to save. They overlap, so don't add them up.</p>
+    <ul class="findings measured">${measured.map((entry) => finding(entry, esc, false)).join('')}</ul>` : `<p class="note">None found${bill.unpriced.requests ? ' in the requests that have a price here' : ' in these logs'}.</p>`}</section>
+    ${ceilings.length ? `<section><h2>Rough upper limits for each habit</h2>
+    <p class="note">Each is the most that habit is likely to have cost, not a promised saving. They overlap, so don't add them up.</p>
     <ul class="findings ceilings">${ceilings.map((entry) => finding(entry, esc, true)).join('')}</ul></section>` : ''}`;
 }
 
@@ -90,7 +93,8 @@ function change(bill, esc) {
 
 function footnotes(bill, esc) {
   const { requests, models } = bill.unpriced;
-  return `<footer>${requests ? `<p>${times(requests)} had no price here, so they are not in the total. Some may be fast mode. Model${models.length === 1 ? '' : 's'}: ${models.map(esc).join(', ')}.</p>` : ''}
+  return `<footer>${requests ? `<p>${times(requests)} had no price here. Some may be fast mode. Only Claude Code's own total, where there is one, may include them. Model${models.length === 1 ? '' : 's'}: ${models.map(esc).join(', ')}.</p>` : ''}
+    ${bill.skipped.files || bill.skipped.lines ? `<p>This bill is incomplete: ${bill.skipped.files} log files and ${bill.skipped.lines} lines couldn't be read.</p>` : ''}
     <p>Prices were read on ${esc(bill.pricesReadOn)}.</p></footer>`;
 }
 

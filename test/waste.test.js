@@ -110,8 +110,9 @@ test('a model change is the reason even after a long break, and a long-context m
 
 test('saving only 20,000 more than the conversation grew is not a rewrite; one token more is', () => {
   // Grew by 2,000 after 1,000 of output, so up to 23,000 saved is ordinary.
-  assert.deepEqual(measured(analyse([first(), again({ write1h: 23_000, read: 79_000 })])), []);
-  const over = analyse([first(), again({ write1h: 23_001, read: 78_999 })]);
+  const small = first({ write1h: 30_000 });
+  assert.deepEqual(measured(analyse([small, again({ write1h: 23_000, read: 9000 })])), []);
+  const over = analyse([small, again({ write1h: 23_001, read: 8999 })]);
   near(over.redone, 0.1560078); // 20,001 x $7.80
 });
 
@@ -166,13 +167,13 @@ test('an unpriced request is part of the history but adds no money', () => {
   const report = analyse([
     request({ write1h: 10_000 }),
     request({ model: 'claude-opus-5-9', at: minutes(1), write1h: 100_000, output: 1000 }),
-    request({ at: minutes(2), read: 72_000, write1h: 30_000 }),
+    request({ at: minutes(2), read: 40_000, write1h: 62_000 }),
   ]);
-  // Only against the unpriced request is the third one a rewrite: 27,000 x $7.80.
+  // Only against the unpriced request is the third one a rewrite: 59,000 x $7.80.
   assert.deepEqual(measured(report), ['switch']);
-  near(report.redone, 0.2106);
+  near(report.redone, 0.4602);
   assert.deepEqual(report.unpriced, { requests: 1, models: ['claude-opus-5-9'] });
-  near(report.dollars, 0.08 + 0.2544);
+  near(report.dollars, 0.08 + 0.504);
   assert.equal(report.requests, 3);
   assert.deepEqual(report.models.map((model) => [model.model, model.requests]), [['claude-opus-5-6', 2]]);
 
@@ -230,8 +231,44 @@ test('findings are dearest first, only measured ones make up "redone", and the w
   for (const waste of report.waste) {
     near(waste.share, waste.dollars / report.dollars, waste.id);
     assert.doesNotMatch(`${waste.title}${waste.why}${waste.fix}`, /—/, waste.id);
-    if (waste.kind === 'ceiling') assert.match(waste.why, /most it could be/, waste.id);
+    if (waste.kind === 'ceiling') assert.match(waste.why, /rough upper limit/, waste.id);
   }
+});
+
+test('a period with unpriced requests is not compared, because it would look like a fall in cost', () => {
+  const days = (model) => analyse([0, 1, 2].map((day) => request({ model, at: START + day * 86_400_000, output: 1000 })));
+  assert.equal(compare(days('claude-opus-5-6'), days('claude-opus-5-6')).enough, true);
+  assert.equal(compare(days('claude-opus-6'), days('claude-opus-5-6')).enough, false);
+  assert.equal(compare(days('claude-opus-5-6'), days('claude-opus-6')).enough, false);
+});
+
+test('new text after going back a step is not called a second save', () => {
+  const back = request({ at: minutes(1), read: 120_000, write1h: 40_000 });
+  assert.deepEqual(measured(analyse([first({ write1h: 200_000 }), back])), []);
+});
+
+test('a costly return is found when it starts a new log file', () => {
+  const previous = first();
+  assert.deepEqual(measured(analyse([again({ session: 'new', previous })])), ['cold']);
+  assert.deepEqual(measured(analyse([again({ session: 'new' })])), []);
+});
+
+test('requests before the period explain what follows, but are not on the bill', () => {
+  const report = analyse([first(), request({ read: 100_000, at: minutes(20) }), again({ at: minutes(50) })], { since: minutes(10) });
+  assert.deepEqual(measured(report), ['lost']); // 30 minutes after a 1-hour save, so it had not expired
+  assert.equal(report.requests, 2);
+  near(report.dollars, 0.02 + 0.816);
+});
+
+test("what only Claude Code's own total knows is added once, and only for sessions inside the period", () => {
+  const chat = [first({ conversation: 's' }), request({ conversation: 's', side: true, session: 'helper', model: 'claude-haiku-4-5', input: 1000, at: minutes(1) })];
+  const record = { conversation: 's', from: START, at: minutes(2), models: { 'claude-opus-5-6[1m]': 1, 'claude-haiku-4-5': 0.001 } };
+  const report = analyse(chat, { since: START, records: [record] });
+  near(report.parts.unlisted, 0.18); // $1.00 less the $0.82 we can see
+  near(report.dollars, 1.001);
+  near(report.projects[0].dollars, 1.001);
+  assert.equal(report.sessions, 1);
+  near(analyse(chat, { since: START, records: [{ ...record, from: START - 1 }] }).parts.unlisted, 0);
 });
 
 test('days are counted by the local calendar', () => {
@@ -243,13 +280,14 @@ test('days are counted by the local calendar', () => {
 test('no requests gives an empty report with no NaN', () => {
   assert.deepEqual(analyse([]), {
     requests: 0, sessions: 0, activeDays: 0, from: null, to: null, dollars: 0, unpriced: { requests: 0, models: [] },
-    parts: { read: 0, write: 0, output: 0, input: 0 }, models: [], projects: [], waste: [], redone: 0, redoneShare: 0,
+    parts: { read: 0, write: 0, output: 0, input: 0, unlisted: 0 }, models: [], projects: [], waste: [], redone: 0, redoneShare: 0,
   });
 });
 
 test('two periods are compared only when both have 3 days of work', () => {
-  const now = { activeDays: 3, dollars: 9, redoneShare: 0.1 };
-  const before = { activeDays: 4, dollars: 20, redoneShare: 0.25 };
+  const unpriced = { requests: 0, models: [] };
+  const now = { activeDays: 3, dollars: 9, redoneShare: 0.1, unpriced };
+  const before = { activeDays: 4, dollars: 20, redoneShare: 0.25, unpriced };
   assert.deepEqual(compare(now, before), { enough: true, dollarsPerActiveDay: [5, 3], redoneShare: [0.25, 0.1] });
   for (const [a, b] of [[{ ...now, activeDays: 2 }, before], [now, { ...before, activeDays: 2 }]]) {
     const result = compare(a, b);
