@@ -1,7 +1,7 @@
 // A separate copy of the project where changes are tried. Your own folder is never edited.
 // Every accepted change becomes one commit on its own branch, so each can be undone alone.
-import { mkdir, readFile, writeFile, rm, symlink, lstat, realpath } from 'node:fs/promises';
-import { dirname, join, sep } from 'node:path';
+import { mkdir, mkdtemp, readFile, writeFile, rm, symlink, lstat, realpath } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import { git, runCheck } from './shell.js';
 import { home } from './config.js';
 import { checkPath, checkAdded } from './guard.js';
@@ -11,7 +11,51 @@ import { canRead, reads } from './syntax.js';
 
 const MOST_FILES = 1000;
 const MOST_READ = 40; // files looked at for broken code after each change
-const INSTALLED = ['node_modules', '.venv', 'venv', 'vendor', 'target'];
+export const INSTALLED = ['node_modules', '.venv', 'venv', 'vendor', 'target'];
+
+/** Links already installed packages in, so the check can run without downloading anything. */
+async function linkInstalled(from, to, names) {
+  for (const name of names) {
+    const there = await lstat(join(to, name)).catch(() => null);
+    const source = await lstat(join(from, name)).catch(() => null);
+    if (!there && source) await symlink(join(from, name), join(to, name));
+  }
+}
+
+/**
+ * A throwaway copy of the project as it was at one commit, on no branch. Closing it leaves nothing behind.
+ * The project's git hooks stay out of it, because a hook may change things in the person's own folder.
+ */
+export async function openCopy(project, commit, { installed = INSTALLED } = {}) {
+  const work = resolve(home(), 'work');
+  await mkdir(work, { recursive: true });
+  const dir = await mkdtemp(join(work, `${project.name}-trial-`));
+  const close = async () => {
+    // The folder goes first, so git is never run inside a copy that something else has written to.
+    await rm(dir, { recursive: true, force: true });
+    await git(project.root, ['worktree', 'remove', '--force', dir]).catch(() => {}); // fails only if it was never added
+  };
+  try {
+    await git(project.root, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-q', '--detach', dir, commit]);
+    await linkInstalled(project.root, dir, installed);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return { dir, close };
+}
+
+/** Makes sure a path really lands inside a copy, even if a folder in it is a link to somewhere else. */
+export async function locateIn(dir, path) {
+  const full = join(dir, path);
+  let folder = dirname(full);
+  while (!(await lstat(folder).catch(() => null))) folder = dirname(folder);
+  const base = await realpath(dir);
+  const real = await realpath(folder);
+  const link = await lstat(full).catch(() => null);
+  if ((real !== base && !real.startsWith(base + sep)) || link?.isSymbolicLink()) throw new Error('It points outside the project.');
+  return full;
+}
 
 export class Workshop {
   static async open(project, job) {
@@ -24,12 +68,7 @@ export class Workshop {
     shop.made = new Set(); // files added by earlier changes in this run
     await mkdir(dirname(shop.dir), { recursive: true });
     await git(project.root, ['worktree', 'add', '-q', '-b', shop.branch, shop.dir, project.head]);
-    for (const name of INSTALLED) {
-      // Already installed packages are linked in, so the check can run without downloading anything.
-      const there = await lstat(join(shop.dir, name)).catch(() => null);
-      const source = await lstat(join(project.root, name)).catch(() => null);
-      if (!there && source) await symlink(join(project.root, name), join(shop.dir, name));
-    }
+    await linkInstalled(project.root, shop.dir, INSTALLED);
     return shop;
   }
 
@@ -37,17 +76,7 @@ export class Workshop {
   async head() { return (await git(this.dir, ['rev-parse', 'HEAD'])).trim(); }
   async backTo(commit) { await git(this.dir, ['reset', '-q', '--hard', commit]); }
 
-  /** Makes sure a path really lands inside the copy, even if a folder in it is a link to somewhere else. */
-  async locate(path) {
-    const full = join(this.dir, path);
-    let folder = dirname(full);
-    while (!(await lstat(folder).catch(() => null))) folder = dirname(folder);
-    const base = await realpath(this.dir);
-    const real = await realpath(folder);
-    const link = await lstat(full).catch(() => null);
-    if ((real !== base && !real.startsWith(base + sep)) || link?.isSymbolicLink()) throw new Error('It points outside the project.');
-    return full;
-  }
+  locate(path) { return locateIn(this.dir, path); }
 
   /** Works out what one file looks like after one edit. Throws a plain reason when the edit doesn't fit. */
   edited(path, now, isNew, edit) {
