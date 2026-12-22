@@ -63,15 +63,15 @@ export function trialResult(trial); export function describeTrial(result, paint)
 Exit codes stay 0 finished, 1 could not finish, 2 wrong command.
 
 ## Waste rules
-Follow each session in time order. `context = input + write5m + write1h + read`. A **rewrite** is a request that is not the first, not after a compaction, whose context is at least 60% of the one before, and whose written tokens exceed context growth + the previous output + 20,000. Redone tokens = written - max(0, growth) - previous output, never below 0. Their cost is redone x (write price - read price), using the request's own mix of 5-minute and 1-hour writes.
+Follow each session in time order. `context = input + write5m + write1h + read`. A **rewrite** is a request that is not the first, not after a compaction, whose context is at least 60% of the one before, and whose written tokens exceed context growth (never below 0) + the previous output + 20,000. Redone tokens = written - max(0, growth) - previous output, never below 0. Their cost is redone x (write price - read price), using the request's own mix of 5-minute and 1-hour writes.
 
 | id | kind | What counts |
 |---|---|---|
-| `cold` | measured | A rewrite after a silence longer than the cache lives: 60 minutes if the request before wrote any 1-hour cache, otherwise 5 |
+| `cold` | measured | A rewrite after a silence longer than the cache lives: 60 minutes if the last request that saved anything used the 1-hour cache, otherwise 5 |
 | `switch` | measured | A rewrite where the model changed from the request before. Checked before `cold` |
 | `lost` | measured | Any other rewrite. Say plainly that the logs don't show why |
 | `compaction` | ceiling | Cache writes in the first request after a compaction |
-| `long` | ceiling | Read tokens above 150,000 of context, at the read price |
+| `long` | ceiling | Tokens read past the first 150,000, at the read price |
 | `output` | ceiling | Tool results over 5,000 tokens: written once, then read by each later request until a compaction. An estimate |
 | `model` | ceiling | Opus and Fable requests repriced at Sonnet 5.6. Points to `--trial` |
 
