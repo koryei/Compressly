@@ -107,7 +107,7 @@ All in one checkout on `feat/ai-bill`. Agents edit only their own files and neve
 - [x] Guard on, then off, leaves a settings file as it was; a broken settings file is never touched. Tested only on temporary files.
 - [x] Trial tested with a stand-in for `claude`, leaving no worktree behind. A real paid trial is the owner's call.
 - [x] The window looked at in a browser.
-- [ ] Pull request opened, not merged.
+- [x] Pull request opened, not merged (#13).
 
 ---
 
