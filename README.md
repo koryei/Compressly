@@ -85,7 +85,7 @@ Two real examples, from two computers of the same person. **They are not an aver
 | The model's replies and thinking | 23% | 20% |
 | Calls Claude Code logs only as a total | 6% | 9% |
 | Spent redoing work (measured) | $52.43 (9%) | $7.09 (5%) |
-| Upper limit: very long conversations | $84.43 (14%) | $15 (10%) |
+| Upper limit: very long conversations | $84.43 (14%) | about 10% |
 | Upper limit: Opus work at Sonnet prices | $65.84 (11%) | $62.23 (41%) |
 
 The laptop already did most of its work on Sonnet, so a cheaper model matters less there. Its biggest measured waste was $38.28, from conversations that expired during a pause, 49 times.
