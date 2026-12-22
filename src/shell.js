@@ -23,12 +23,13 @@ export async function runCheck(cwd, command, { again = true, ...options } = {}) 
   return { ...second, shaky: second.ok };
 }
 
-function runOnce(cwd, command, { timeout = 10 * 60_000, signal } = {}) {
+function runOnce(cwd, command, { timeout = 10 * 60_000, signal, hide = () => false } = {}) {
   return new Promise((resolve) => {
     const started = performance.now();
     const env = { ...process.env, CI: '1', NO_COLOR: '1' };
     for (const name of ['SUBQ_API_KEY', 'COMPRESSLY_API_KEY']) delete env[name]; // the project's code has no business with these
     delete env.NODE_TEST_CONTEXT;
+    for (const name of Object.keys(env)) if (hide(name)) delete env[name];
     const child = spawn(command, { cwd, env, shell: true, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     let reason = '';
@@ -42,10 +43,13 @@ function runOnce(cwd, command, { timeout = 10 * 60_000, signal } = {}) {
     };
     const timer = setTimeout(() => stop('timeout'), timeout);
     const onAbort = () => stop('stopped');
+    // If Compressly itself ends first, the check must not carry on without anyone watching it.
+    process.on('exit', onAbort);
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) onAbort();
     const finish = (ok) => {
       clearTimeout(timer);
+      process.off('exit', onAbort);
       signal?.removeEventListener('abort', onAbort);
       resolve({ ok: ok && !reason, reason, output: output.trim(), ms: Math.round(performance.now() - started) });
     };

@@ -5,12 +5,26 @@ import { resolve } from 'node:path';
 import { loadConfig, makeProvider } from './config.js';
 import { openProject, estimateTokens } from './repo.js';
 import { Run, JOBS } from './jobs.js';
+import { makeBill, describeBill } from './bill.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
 
   compressly ask "question"     Ask about the code and documents together
   compressly protect            Find security holes and leaked keys
   compressly shrink             Remove repeated, unused and slow code
+
+Shrink also works on your AI bill, three ways. These look at Claude Code, not your code.
+
+  compressly shrink --bill      What your AI coding cost and wasted. Free, private,
+                                needs no key: it only reads logs on this computer.
+                                Also lists other AI tools that T3 Code has counted.
+                                --days <n> sets the period (30 if you leave it out).
+  compressly shrink --guard on  Warn before an expensive resume in Claude Code.
+                                Also: off, status. Free, needs no key.
+  compressly shrink --trial     Redo your past commits with several models and test
+                                each one. THIS COSTS MONEY. It only shows the plan
+                                until you add --yes.
+                                --models <a,b>  --tasks <n>  --budget <dollars>
 
   compressly [folder]           Open the window instead
   compressly mcp                Let a coding agent use all three, over MCP
@@ -36,6 +50,8 @@ Exit codes: 0 finished, 1 could not finish, 2 wrong command.`;
 const OPTIONS = {
   in: { type: 'string' }, check: { type: 'string' }, focus: { type: 'string' },
   fix: { type: 'boolean' }, deep: { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+  bill: { type: 'boolean' }, days: { type: 'string' }, guard: { type: 'string' }, trial: { type: 'boolean' },
+  models: { type: 'string' }, tasks: { type: 'string' }, budget: { type: 'string' }, yes: { type: 'boolean' },
 };
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 const LABEL = { kept: 'Kept', undone: 'Undone', rejected: 'Blocked' };
@@ -96,8 +112,102 @@ function describe(raw, paint) {
   return rows.join('\n');
 }
 
+/** The same cleaning for every piece of text inside a result. */
+const clean = (result) => JSON.parse(JSON.stringify(result), (_, value) => (typeof value === 'string' ? safe(value) : value));
+
+/** What is wrong with the way --bill, --guard and --trial were asked for, or nothing. */
+function misuse(job, values, words) {
+  const uses = ['bill', 'guard', 'trial'].filter((use) => values[use] !== undefined);
+  if (uses.length > 1) return `Use one of --${uses.join(' and --')} at a time.`;
+  if (uses.length && job !== 'shrink') return `--${uses[0]} only works with shrink.`;
+  if (values.days !== undefined && !values.bill) return '--days only works with --bill.';
+  const extra = ['models', 'tasks', 'budget', 'yes'].find((option) => values[option] !== undefined);
+  if (extra && !values.trial) return `--${extra} only works with --trial.`;
+  // Saying nothing would let someone believe the answer was about the folder or words they gave.
+  if (values.bill || values.guard !== undefined) {
+    if (words.length || values.in || values.check || values.focus) return `--${uses[0]} is about all your Claude Code work, so it takes no folder, --in, --check or --focus.`;
+  }
+  if (values.trial && values.focus) return "--trial doesn't use --focus.";
+  if (values.guard !== undefined && !['on', 'off', 'status'].includes(values.guard)) return '--guard takes on, off or status.';
+  if (values.days !== undefined && !(/^\d+$/.test(values.days) && values.days >= 1 && values.days <= 365)) return '--days takes a whole number from 1 to 365.';
+  if (values.tasks !== undefined && !(/^\d+$/.test(values.tasks) && values.tasks >= 1)) return '--tasks takes a whole number, 1 or more.';
+  if (values.budget !== undefined && !(Number(values.budget) > 0 && Number.isFinite(Number(values.budget)))) return '--budget takes an amount in dollars, such as 5.';
+  if (values.models !== undefined && !listOf(values.models).length) return '--models takes model names separated by commas.';
+  return '';
+}
+
+const listOf = (text) => text.split(',').map((item) => item.trim()).filter(Boolean);
+
+async function billCommand(values, { env, paint, print }) {
+  const bill = clean(await makeBill({ days: values.days === undefined ? 30 : Number(values.days), env }));
+  print(bill, () => describeBill(bill, paint));
+  return 0;
+}
+
+async function guardCommand(values, { env, print }) {
+  const { setGuard } = await import('./sentry.js');
+  const guard = clean({ job: 'shrink', kind: 'guard', status: 'done', ...await setGuard(values.guard, { env }) });
+  const state = `The guard is ${guard.changed ? 'now ' : values.guard === 'status' ? '' : 'already '}${guard.on ? 'on' : 'off'}.`;
+  const meaning = guard.on ? 'Claude Code will warn you before an expensive resume.' : 'Turn it on with: compressly shrink --guard on';
+  print(guard, () => `${state} ${meaning}\nSettings file: ${guard.file}`);
+  return 0;
+}
+
+/** An argument written so that it can be pasted back into a terminal. */
+const quoted = (arg) => (/^[\w./:=,@-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`);
+
+/** Says what a trial is doing, one line for each thing that happens. */
+function trialProgress(note, check) {
+  const told = new Set();
+  const once = (id, text) => { if (!told.has(id)) { told.add(id); note(text); } };
+  const short = (commit) => commit.slice(0, 8);
+  return (state) => {
+    if (state.phase === 'planning') once('planning', `Looking for past commits to redo. This runs your check and costs nothing: ${check}`);
+    for (const task of state.tasks) once(`task ${task.commit}`, `Can be a task: ${short(task.commit)} ${task.title}`);
+    for (const task of state.dropped) once(`dropped ${task.commit}`, `Skipped ${short(task.commit)}: ${task.reason}`);
+    for (const run of state.runs) {
+      const id = `${run.task} ${run.model}`;
+      if (run.status === 'running') once(`start ${id}`, `${run.model} is redoing ${short(run.task)}. This spends money and can take a while.`);
+      else if (run.status !== 'waiting') once(`end ${id}`, `${run.model} on ${short(run.task)}: ${run.status}${run.reason ? `, ${run.reason}` : ''}`);
+    }
+  };
+}
+
+/** Without --yes this only plans, which spends nothing. */
+async function trialCommand(argv, values, words, { env, paint, note, print, onRun, standIns }) {
+  const { Trial, trialResult, describeTrial } = await import('./trial.js');
+  const config = await loadConfig();
+  const project = await openProject(resolve(values.in || words[0] || '.'));
+  const check = values.check || config.commands[project.root] || project.check;
+  if (!check) throw new Error('A trial needs a check to grade the work. Add one: --check "npm test"');
+  const trial = new Trial({
+    project, check, launch: standIns.launch, onChange: trialProgress(note, check),
+    models: values.models === undefined ? undefined : listOf(values.models),
+    tasks: values.tasks === undefined ? undefined : Number(values.tasks),
+    budget: values.budget === undefined ? undefined : Number(values.budget),
+  });
+  try {
+    onRun?.(trial);
+    await trial.plan();
+    const planned = clean(trialResult(trial));
+    if (trial.state.phase === 'planned' && !trial.state.tasks.length) throw new Error(planned.note);
+    if (!values.yes || trial.state.phase !== 'planned') {
+      const command = trial.state.phase === 'planned' ? `compressly ${[argv[0], '--yes', ...argv.slice(1)].map(quoted).join(' ')}` : undefined;
+      print({ ...planned, command }, () => `${describeTrial(planned, paint)}${command ? `\n\nTo run it:\n  ${safe(command)}` : ''}`);
+      return command ? 0 : 1;
+    }
+    // A fault part of the way through still prints the result, because money may already be spent.
+    await trial.start().catch(() => {});
+    const done = clean(trialResult(trial));
+    print({ ...done, error: trial.state.error ? safe(trial.state.error) : undefined }, () => describeTrial(done, paint));
+    return trial.state.phase === 'done' ? 0 : 1;
+  } finally {
+    await trial.close();
+  }
+}
+
 /** Runs one job and returns the exit code. */
-export async function runCli(argv, { out = process.stdout, err = process.stderr, env = process.env, onRun } = {}) {
+export async function runCli(argv, { out = process.stdout, err = process.stderr, env = process.env, onRun } = {}, standIns = {}) {
   const [job, ...rest] = argv;
   const wrong = (message) => { err.write(`${message}\nRun compressly --help to see what it can do.\n`); return 2; };
   let values;
@@ -109,14 +219,23 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   if (job !== 'ask' && words.length > 1) return wrong(`I don't know what to do with "${words[1]}".`);
   if (values.fix && job !== 'protect') return wrong('--fix only works with protect.');
   if (values.deep && job !== 'ask') return wrong('--deep only works with ask.');
+  const mistake = misuse(job, values, job === 'ask' ? [] : words);
+  if (mistake) return wrong(mistake);
 
   const colour = err.isTTY && !env.NO_COLOR;
   const paint = { star: (text) => (colour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text), quiet: (text) => (out.isTTY && !env.NO_COLOR ? `\x1b[2m${text}\x1b[0m` : text) };
   const note = (text) => err.write(`${paint.star('✦')} ${safe(text)}\n`);
-  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, status: 'failed', error: message }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
+  const kind = values.bill ? 'bill' : values.trial ? 'trial' : values.guard !== undefined ? 'guard' : undefined;
+  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, kind, status: 'failed', error: safe(message) }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
 
   let run;
   try {
+    // The bill and the guard need no model or project, so they come before both.
+    const print = (object, text) => out.write(`${values.json ? JSON.stringify(object, null, 2) : text()}\n`);
+    if (values.bill) return await billCommand(values, { env, paint, print });
+    if (values.guard !== undefined) return await guardCommand(values, { env, print });
+    if (values.trial) return await trialCommand(argv, values, words, { env, paint, note, print, onRun, standIns });
+
     const config = await loadConfig();
     const provider = pickProvider(config, env);
     const project = await openProject(resolve(values.in || (job === 'ask' ? '.' : words[0] || '.')));

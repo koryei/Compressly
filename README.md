@@ -16,7 +16,7 @@ It also made 34 minor points, and 2 that were wrong. [See all 81, and check them
 ## The three jobs
 - **Ask** answers questions about your code and documents together, and shows where each answer comes from.
 - **Protect** looks for security holes and leaked keys. Each problem points to the exact line, and you choose what to fix.
-- **Shrink** removes repeated, unused and slow code. Each change is tested with your project's own check, such as `npm test`. If the check fails, the change is undone. On a big project it goes over the code again, up to three times, until a pass finds little.
+- **Shrink** removes repeated, unused and slow code. Each change is tested with your project's own check, such as `npm test`. If the check fails, the change is undone. On a big project it goes over the code again, up to three times, until a pass finds little. Shrink also works on your [AI bill](#your-ai-bill): what your AI coding cost, and what it wasted.
 
 Use it in its own window, or from a terminal. Coding agents can use it too.
 
@@ -25,7 +25,7 @@ Use it in its own window, or from a terminal. Coding agents can use it too.
 [Watch the 80-second demo](brand/demo.mp4): a real run on Fastify, recorded as it happened. Only the first wait is sped up, and the timer on screen is real.
 
 ## Start
-You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install.
+You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install. The [AI bill](#your-ai-bill) needs no key.
 
 ```
 npm install -g github:koryei/Compressly
@@ -53,8 +53,59 @@ compressly shrink
 | `--deep` | Takes a separate look at every part of the project, then puts what matters first (ask). Each look sees the whole project and answers for a few of its files. Slower, and finds more: on Fastify one quick look listed 19 points and the full read 81 ([see them](examples/fastify)). |
 | `--fix` | Tries every fix that can be checked (protect) |
 | `--json` | Prints one JSON result |
+| `--bill` | Shows what your AI coding cost and wasted (shrink) |
+| `--days <n>` | Sets the period for `--bill`: 30 if you leave it out |
+| `--guard on`, `off` or `status` | Turns the warning before a costly return on or off (shrink) |
+| `--trial` | Tests models on your own past work. Costs money (shrink) |
+| `--models <a,b>` | Chooses the models for `--trial` |
+| `--tasks <n>` | Sets how many past commits `--trial` redoes: 3 if you leave it out |
+| `--budget <dollars>` | Sets the spending limit for `--trial`: 5 if you leave it out |
+| `--yes` | Lets `--trial` spend money |
 
 Your folder is never edited. Kept changes are saved on their own branch, and Compressly prints the command to merge it.
+
+## Your AI bill
+Shrink also looks at what you spend on AI coding. It looks for waste in [Claude Code](https://claude.com/claude-code). If you use [T3 Code](https://t3.codes), it also lists what your other AI tools used there.
+
+```
+compressly shrink --bill         what it cost and what was wasted
+compressly shrink --guard on     warn before a costly return
+compressly shrink --trial        test cheaper models on your own past work
+```
+
+**The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools and folders, never the text of your conversations, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
+
+Two real examples, from two computers of the same person. **They are not an average**, and they show how much bills differ:
+
+| | Laptop, 30 days | Home server, 2 days |
+|---|---|---|
+| Total | about $602, for 9,456 requests | about $153, for 1,240 requests |
+| Reading the conversation again | 38% | 29% |
+| Saving new content to reuse later | 34% | 41% |
+| The model's replies and thinking | 23% | 20% |
+| Calls Claude Code logs only as a total | 6% | 9% |
+| Spent redoing work (measured) | $52.43 (9%) | $7.09 (5%) |
+| Upper limit: very long conversations | $84.43 (14%) | about 10% |
+| Upper limit: Opus work at Sonnet prices | $65.84 (11%) | $62.23 (41%) |
+
+The laptop already did most of its work on Sonnet, so a cheaper model matters less there. Its biggest measured waste was $38.28, from conversations that expired during a pause, 49 times.
+
+We checked the home server's total with a separately written script that starts from Claude Code's own totals. It said $153.58, and the bill said $153.43. Claude Code doesn't log every call one by one: writing the summary when it compacts a conversation is one it leaves out. Where it keeps its own total for a session, the bill adds the rest from there. The laptop's total leaves out $6.65 that Claude Code had guessed for a model with no list price.
+
+**Other AI tools.** T3 Code keeps a usage summary for the tools it runs, such as Antigravity, OpenCode and Codex. The bill lists each one's requests, tokens and list price in its own section. Three limits:
+- It covers only the days you last looked at on T3 Code's Usage page. Open that page and choose a longer period to see more.
+- It is never added to the Claude Code total, because the days can differ.
+- It isn't checked for waste, and a tool that T3 Code can't count, such as Factory Droid, doesn't appear.
+
+How to read it:
+- **Dollars are API list prices.** On a Pro, Max or Ultra plan it is not what you paid.
+- **Measured** is money that paid for work you had already paid for once.
+- **Rough upper limits** show the most one habit is likely to have cost. They overlap, so you can't add them up, and they are not promised savings.
+- **Who it helps.** On a $20 plan, less waste means your limits last longer. It doesn't mean thousands of dollars. Heavy API users have the most to gain, in proportion to what they spend. We promise no amount.
+
+**The guard** warns you when you come back to a conversation of over 100,000 tokens that has been idle longer than Claude's cache (its cheap saved copy) lasts. Loading it again costs money. When you send a message in a terminal, it holds it once, and sending it again goes through. Otherwise it only shows a warning. To do this, `--guard on` adds two hooks (commands Claude Code runs by itself) to Claude Code's `settings.json` and saves a backup of that file beside it. `--guard off` removes them. Turn it off before you uninstall Compressly. It works on the computer where you turn it on, and only for Claude Code. It never holds a message in an app that runs Claude Code for you, such as T3 Code.
+
+**The trial** redoes commits from your project's own history with each model, in throwaway copies. The models can read and edit files but have no shell (they can't run commands). Your check grades each try. It needs Claude Code installed and signed in, and doesn't work on Windows yet. **It costs money**, and on a plan it uses up your limits. Without `--yes` it only shows the plan, and runs your check to find usable commits. No new run starts if it could pass the budget, though a run's last request can go a little over its share. A few commits are a small sample, so read it as a hint. **We have not yet run it with paid models**, so we have no results to show.
 
 ## For coding agents
 Your agent can use the same three jobs while it works, over MCP. In Claude Code:
@@ -113,12 +164,15 @@ A document can be wrong about code that sits far away from it, and the same job 
 
 ## What it will and won't do
 - It never edits your folder while it works. Changes are made in a separate copy and saved on their own branch, one commit each.
+- The only settings file it edits that isn't its own is Claude Code's, and only when you turn the guard on or off.
 - It never uploads to GitHub or changes your main branch.
 - It can't edit your tests, your project rules, your build files or anything outside the project, even if a file in the project tricks the model. Those limits are in the code.
 - Files that hold secrets are not read, and text that looks like a key is hidden before anything is sent.
 - **Your code is sent to the model provider you connect.** Only use it on code you're allowed to share with them.
 - **Only open projects you trust.** Your check command runs the changed code on your computer, the same way running your tests does. Compressly blocks changes that add network access or start other programs, but a list like that can't catch everything.
 - Passing tests only prove what the tests cover. Read the changes before you merge them.
+- **A trial runs your check on code a model wrote**, on your computer and with your permissions. Code that gains network access, starts programs, or writes or deletes files is not run, unless the real commit did the same, and keys in your environment are hidden from it. This is a list of patterns, not a sandbox. Code that gets past it could reach your real folder, your installed packages and your git hooks. Only run a trial if you accept that.
+- A trial sends your code to Anthropic through Claude Code. Files that hold secrets are removed from the copy, but a key written inside an ordinary file is not hidden.
 
 ## Using another model
 In the window, choose "Use another model instead". In a terminal, set `COMPRESSLY_BASE_URL`, `COMPRESSLY_MODEL` and `COMPRESSLY_API_KEY`. Any provider that offers an OpenAI-style chat address works, including one on your own computer.

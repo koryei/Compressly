@@ -13,13 +13,14 @@ import { git, runCheck } from './shell.js';
 import { testProvider } from './model.js';
 import { redact } from './guard.js';
 import { Run, JOBS } from './jobs.js';
+import { makeBill } from './bill.js';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
 // The published version. Compressly installs from GitHub, so that is where it looks for a newer one.
 const NEWEST = 'https://raw.githubusercontent.com/koryei/Compressly/main/package.json';
 const SAMPLE = 'https://github.com/fastify/fastify';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
-const PAGES = new Set(['app.js', 'brief.js', 'style.css', 'pixels.js', 'mark.svg', 'fonts/newsreader.woff2', 'fonts/hanken-grotesk.woff2', 'fonts/jetbrains-mono.woff2']);
+const PAGES = new Set(['app.js', 'brief.js', 'bill.js', 'style.css', 'pixels.js', 'mark.svg', 'fonts/newsreader.woff2', 'fonts/hanken-grotesk.woff2', 'fonts/jetbrains-mono.woff2']);
 
 const run = (file, args) => new Promise((resolve, reject) => execFile(file, args, { timeout: 5 * 60_000 }, (error, out, err) => (error ? reject(Object.assign(error, { err })) : resolve(out.trim()))));
 
@@ -35,10 +36,11 @@ async function pickFolder() {
   }
 }
 
-export async function startServer({ port = 0, version }) {
+export async function startServer({ port = 0, version, readBill = makeBill }) {
   const token = randomBytes(24).toString('hex');
   const app = { config: await loadConfig(), project: null, status: { state: 'unknown' }, run: null, starting: false, checking: null, update: { state: 'checking', version } };
   const listeners = new Set();
+  const bills = new Map(); // bills being read right now, by number of days
   let timer = null;
 
   const view = () => ({ ...publicConfig(app.config), project: app.project && summarise(app.project), command: command(), status: app.status, run: app.run?.view() || null, update: app.update });
@@ -148,6 +150,13 @@ export async function startServer({ port = 0, version }) {
       app.run.start();
     },
     async stop() { needRun().stop(); },
+    /** The AI bill needs no project and no model: it only reads Claude Code's logs on this computer. */
+    async bill({ days = 30 }) {
+      if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose a number of days from 1 to 365.');
+      // A second click while the logs are being read waits for the same answer.
+      if (!bills.has(days)) bills.set(days, readBill({ days }).finally(() => bills.delete(days)));
+      return bills.get(days);
+    },
     async undo({ id }) { await needRun().undo(id); },
     async fix({ id }) { await needRun().fix(id); },
     async finish() { endCheck(); await needRun().finish(); app.project = { ...app.project, branch: app.run.state.branch }; },
