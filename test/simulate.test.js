@@ -289,8 +289,26 @@ test('reading the logs: the same limits and errors as the bill, and no text in t
   const result = await makeSimulation({ days: 30, now: T0 + 24 * 60 * MINUTE, env: { HOME: home } });
   assert.equal(result.kind, 'simulate');
   assert.equal(result.requests, 2);
+  assert.equal(result.ratioMeasured, false);
   assert.ok(result.dollars > 0);
   assert.equal(result.from, T0 + MINUTE);
   assert.doesNotMatch(JSON.stringify(result), /PLANTED/);
   await assert.rejects(makeSimulation({ days: 1, now: T0 + 90 * 24 * 60 * MINUTE, env: { HOME: home } }), /last day\b/);
+});
+
+test('a compaction replaced before the period does not credit a spared summary inside it', () => {
+  // The conversation crosses 150,000 before `since`, so our synthetic summary was paid before the period.
+  // The real compaction happens right after `since`: crediting `-spared` without having paid the synthetic
+  // summary in the period would push `after` negative.
+  const since = T0 + 3 * MINUTE;
+  const requests = [
+    request(0, 0, 100_000, { output: 0 }),
+    request(1, 100_000, 60_000, { output: 0 }),
+    request(2, 160_000, 2_000, { output: 0 }),
+    request(3, 20_000, 35_000, { compacted: true, output: 0 }),
+  ];
+  const compact = byId(simulate(requests, { since }))['compact-150'];
+  assert.ok(compact.after >= 0, `expected non-negative after, got ${compact.after}`);
+  // The skipped real compaction reads the reduced context (55,000) + 0 new, and does NOT subtract `spared`.
+  near(compact.after, usd(55_000, 0, 0), 'no cross-boundary spared credit');
 });

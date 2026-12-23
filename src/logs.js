@@ -63,7 +63,8 @@ function canonical(path) {
 // a copy belongs to. A T3 Code scratch folder is named after the person's first words, so its name is never shown.
 function rolledUp(path) {
   const parts = path.split(/[\\/]/).filter(Boolean);
-  const find = (first, second) => parts.findIndex((part, i) => part === first && parts[i + 1] === second);
+  const lower = parts.map((part) => part.toLowerCase());
+  const find = (first, second) => lower.findIndex((part, i) => part === first && lower[i + 1] === second);
   if (find('.t3', 'scratch') !== -1) return 'T3 Code scratch';
   const t3 = find('.t3', 'worktrees');
   if (t3 !== -1 && parts[t3 + 2]) return parts[t3 + 2];
@@ -88,7 +89,8 @@ function mainRepo(root) {
 
 function projectName(root) {
   const repo = rolledUp(root) ? root : mainRepo(root) || root;
-  return rolledUp(repo) || (repo.split(/[\\/]/).filter(Boolean).pop() ?? '');
+  const raw = rolledUp(repo) || (repo.split(/[\\/]/).filter(Boolean).pop() ?? '');
+  return raw.replace(new RegExp(BAD_PATH.source, 'g'), '').trim();
 }
 
 /**
@@ -100,7 +102,7 @@ function projectFile(raw, cwd, root, prefix = '') {
   const api = isWin(root) ? win32 : posix;
   const rel = api.relative(root, api.resolve(cwd || root, raw));
   if (!rel || rel === '.' || rel.startsWith('..') || api.isAbsolute(rel)) return '';
-  const clean = (prefix ? `${prefix}/${rel}` : rel).replaceAll('\\', '/').replace(/^\.\//, '');
+  const clean = (prefix ? `${prefix}/${rel}` : rel).replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
   if (!clean || clean.length > 240 || BAD_PATH.test(clean) || clean.split('/').includes('..') || isSecretFile(clean)) return '';
   if (/(^|\/)\.t3\/scratch\//i.test(clean)) return ''; // the folder name there is the person's own words
   return clean;

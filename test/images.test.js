@@ -144,3 +144,40 @@ test('shrunk keeps the shape, never enlarges, and never drops a side below one p
   assert.deepEqual(shrunk([1000, 1000], 1), [1, 1]);
   assert.equal(shrunk(null, 100), null);
 });
+
+test('non-finite dimensions never hang or produce NaN', () => {
+  for (const bad of [[Infinity, 100], [100, Infinity], [NaN, 100], [100, -1], [100, 0]]) {
+    assert.equal(pictureTokens(bad, 'claude-opus-5-6'), 0, String(bad));
+    assert.equal(shrunk(bad, 1000), null, String(bad));
+  }
+  assert.equal(shrunk([800, 600], Infinity), null);
+  assert.equal(shrunk([800, 600], NaN), null);
+  assert.equal(shrunk([800, 600], 0), null);
+});
+
+test('MIME line-wrapped base64 over 64 KB still parses cleanly for PNG, GIF and WebP', () => {
+  const wrap76 = (text) => text.replace(/.{1,76}/g, '$&\n');
+  const pad = (b64) => Buffer.concat([Buffer.from(b64, 'base64'), Buffer.alloc(60_000, 0)]).toString('base64');
+  assert.deepEqual(pictureSize(wrap76(pad(png(1024, 768)))), [1024, 768]);
+  assert.deepEqual(pictureSize(wrap76(pad(gif(150, 103)))), [150, 103]);
+  assert.deepEqual(pictureSize(wrap76(pad(webpLossy(320, 200)))), [320, 200]);
+  assert.deepEqual(pictureSize(wrap76(jpeg(800, 600, { exif: 60_000 }))), [800, 600]);
+});
+
+test('malformed JPEG and WebP headers return null instead of bogus sizes', () => {
+  // JPEG SOF segment shorter than 7 bytes (length = 5) is corrupt.
+  assert.equal(pictureSize(picture([0xff, 0xd8, 0xff, 0xc0, 0, 5, 8, 1, 2])), null);
+  // JPEG EOI (0xd9) ends the image, so a fake SOF after EOI must be ignored.
+  assert.equal(pictureSize(picture([0xff, 0xd8, 0xff, 0xd9, 0xff, 0xc0, 0, 17, 8, ...be16(600), ...be16(800), 3, 1, 0, 0, 2, 0, 0, 3, 0, 0])), null);
+  // WebP VP8L requires 0x2f signature byte; VP8 lossy requires keyframe bit 0.
+  assert.equal(pictureSize(riff('VP8L', [0x00, 0x3f, 0xc1, 0x31, 0x00])), null);
+  assert.equal(pictureSize(riff('VP8 ', [0x01, 0, 0, 0x9d, 0x01, 0x2a, ...le16(320), ...le16(200)])), null);
+});
+
+test('Bedrock and Vertex version suffixes do not confuse the vision tier', () => {
+  assert.equal(pictureTokens([3840, 2160], 'anthropic.claude-opus-4-6-v1:0'), 1560);
+  assert.equal(pictureTokens([3840, 2160], 'anthropic.claude-sonnet-4-5-20250929-v1:0'), 1560);
+  assert.equal(pictureTokens([3840, 2160], 'claude-sonnet-4-5@20250929'), 1560);
+  assert.equal(pictureTokens([3840, 2160], 'anthropic.claude-opus-4-7-v1:0'), 4784);
+  assert.equal(pictureTokens([3840, 2160], 'claude-opus-4-7@20260101[1m]'), 4784);
+});

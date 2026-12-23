@@ -8,7 +8,7 @@ const TEXT = new Set('.md .mdx .txt .rst .json .yaml .yml .toml .ini .cfg .xml .
 const NAMED = new Set(['Dockerfile', 'Makefile', 'Justfile', 'Procfile', '.editorconfig', '.cursorrules', '.gitignore']);
 const SKIP = /(^|\/)(node_modules|vendor|third_party|dist|build|out|coverage|\.next|__snapshots__)\/|(\.min\.(js|css)|\.map|\.snap|\.lock)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|bun\.lock|go\.sum)$/;
 // Files that usually hold passwords or keys. They are never read, so they are never sent. Source code such as secrets.go is still read.
-const SECRET_FILE = /(^|\/)(\.env(\.(?!example$).*)?|id_(rsa|ed25519|ecdsa)|\.(netrc|npmrc|pypirc)|[^/]*(secret|credential|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|cfg|txt|xml)|.*\.(pem|key|p12|pfx|keystore|tfstate|tfvars))$/i;
+const SECRET_FILE = /(^|\/)([^/]*\.env(\.(?!example$).*)?|id_(rsa|ed25519|ecdsa)|\.(netrc|npmrc|pypirc)|[^/]*(secret|credential|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|cfg|txt|xml)|.*\.(pem|key|p12|pfx|keystore|tfstate|tfvars))$/i;
 const RULES = /(^|\/)(AGENTS\.md|CLAUDE\.md|GEMINI\.md|CONTRIBUTING\.md|\.cursorrules|\.editorconfig|\.github\/copilot-instructions\.md)$/i;
 const TEST = /(^|\/)(tests?|__tests__|specs?|e2e|fixtures)\/|[._-](test|spec)s?\.[a-z]+$|(^|\/)tests?([-_.][^/]*)?\.[cm]?[jt]sx?$|(^|\/)(test_[^/]*|conftest)\.py$/i;
 const MAX_FILE = 600_000;
