@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.matchMedia ??= () => ({ matches: false }); // the drawing code asks for this as it loads
-const { billScreen, billStatus } = await import('../web/bill.js');
+const { billScreen, billStatus, money } = await import('../web/bill.js');
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (letter) => `&#${letter.charCodeAt(0)};`);
 const entry = (id, kind, dollars) => ({ id, kind, dollars, share: dollars / 40, count: 1, title: id, why: 'why', fix: 'fix' });
@@ -149,4 +149,20 @@ test('a third is 33%, small sizes are warned about once, and the status copes wi
   assert.doesNotMatch(shown({ start, ratioMeasured: true }), /likely low/);
   for (const sim of [{}, { scenarios: [] }]) assert.match(billStatus({ sim }), /nothing to compare/);
   assert.match(billStatus({ sim: { scenarios: [replay(1)] } }), /1 change tried/);
+});
+
+test('negative amounts format cleanly, never throw in squares, keyless hides project links, and canvases are aria-hidden', () => {
+  assert.equal(money(-0.13), '-$0.13');
+  assert.equal(money(-0.001), '-<$0.01');
+  assert.doesNotThrow(() => replayOf([{ ...replay(45), after: -5, difference: 45 }]));
+
+  const files = [{ project: 'app', path: 'src/app.js', reads: 4, tokens: 12000, dollars: 0.42 }];
+  const project = { name: 'app', files: [{ path: 'src/app.js', code: true, test: false }] };
+  const keylessPage = billScreen({ days: 30, reading: false, error: '', project, hasProvider: false, bill: bill({ files }) }, esc);
+  assert.doesNotMatch(keylessPage, /data-act="file"/);
+  assert.doesNotMatch(keylessPage, /data-act="shrinkhot"/);
+  assert.match(keylessPage, /<code>src\/app\.js<\/code>/);
+
+  const page = shown();
+  assert.match(page, /<canvas data-sign aria-hidden="true"><\/canvas><canvas data-total aria-hidden="true"><\/canvas>/);
 });

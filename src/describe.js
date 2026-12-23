@@ -34,10 +34,11 @@ const dayName = (text) => day(`${text}T12:00:00`);
 const day = (at) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** Folder and model names come from the logs, so they are kept to one line of a sensible length. */
-const name = (text) => {
+const clip = (text, max) => {
   const flat = String(text).replace(/\s+/g, ' ').trim() || '(unknown)';
-  return flat.length > 48 ? `${flat.slice(0, 47)}…` : flat;
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
+const name = (text) => clip(text, 48);
 
 /** Keeps the filename intact when a path is long, trimming from the middle instead. */
 const filePath = (text) => {
@@ -98,7 +99,7 @@ function startRows(start) {
   const add = (label, tokens) => { if (tokens > 0) rows.push(tokenRow(label, tokens)); };
   const named = (kind, label) => {
     const found = parts.filter((part) => part.kind === kind && part.tokens > 0).sort((a, b) => b.tokens - a.tokens);
-    for (const part of found.slice(0, NAMED_LIMIT)) rows.push(tokenRow(`${label}${part.name ? name(part.name) : '(not named)'}`, part.tokens));
+    for (const part of found.slice(0, NAMED_LIMIT)) rows.push(tokenRow(`${label}${part.name ? clip(part.name, 50 - label.length) : '(not named)'}`, part.tokens));
     if (found.length > NAMED_LIMIT) rows.push(`  and ${plain(found.length - NAMED_LIMIT)} more`);
   };
   add('Skills list', total('skills'));
@@ -126,7 +127,7 @@ export function describeBill(bill, paint) {
   ];
   const rows = [
     paint.star(`Your Claude Code bill: ${money(bill.dollars)} at API list prices`),
-    `Last ${bill.days === 1 ? 'day' : `${bill.days} days`}: ${count(bill.requests, 'request')} in ${count(bill.sessions, 'session')}, ${day(bill.from)} to ${day(bill.to)}.`,
+    ...wrap(`Last ${bill.days === 1 ? 'day' : `${bill.days} days`}: ${count(bill.requests, 'request')} in ${count(bill.sessions, 'session')}, ${day(bill.from)} to ${day(bill.to)}.`, ''),
     '',
     ...wrap("On a Pro, Max or Ultra plan this isn't what you paid, but the same waste uses up your limits."),
     ...sizeLine(bill, paint, { measured: true }),
@@ -242,7 +243,7 @@ export function describeSimulation(sim, paint) {
   const priced = sim.dollars > 0;
   const rows = [
     paint.star(`What your own last ${days} would have cost with one change`),
-    `${count(sim.requests, 'request')} in the logs, ${day(sim.from)} to ${day(sim.to)}${priced ? `, ${money(sim.dollars)} at API list prices, one request at a time.` : ', none of them with a list price here.'}`,
+    ...wrap(`${count(sim.requests, 'request')} in the logs, ${day(sim.from)} to ${day(sim.to)}${priced ? `, ${money(sim.dollars)} at API list prices, one request at a time.` : ', none of them with a list price here.'}`, ''),
     ...wrap("It is what the logs list request by request, so it can be a little under the bill: a call Claude Code only records as a whole conversation can't be replayed.", ''),
     ...sizeLine(sim, paint),
   ];
@@ -267,7 +268,7 @@ export function describeSimulation(sim, paint) {
   }
 
   if (sim.skipped?.files || sim.skipped?.lines) rows.push('', ...wrap(`This is incomplete: ${count(sim.skipped.files, 'log file')} and ${count(sim.skipped.lines, 'line')} couldn't be read.`, '  '));
-  rows.push('', paint.quiet(`List prices read on ${sim.pricesReadOn}. Your logs and these numbers stay on this computer.`));
+  rows.push('', ...wrap(`List prices read on ${sim.pricesReadOn}. Your logs and these numbers stay on this computer.`, '').map(paint.quiet));
   return rows.join('\n');
 }
 
@@ -314,7 +315,11 @@ export function describeDiet(diet, paint) {
               : !skills.listed ? "None of your skills is in Claude's list, so there is nothing to hide."
                 : "Every skill in Claude's list appears in the logs, so there is nothing to hide.", '  '));
   }
-  if (tooNew) rows.push(...wrap(`${count(tooNew, 'skill')} ${tooNew === 1 ? 'was' : 'were'} added too recently to judge: fewer than 3 days of AI work since. Left alone.`, '  '));
+  if (tooNew) {
+    rows.push(...wrap(Number.isFinite(diet.activeDays) && diet.activeDays < 3
+      ? `The logs in this period hold fewer than 3 days of AI work, so ${count(tooNew, 'skill')} can't be judged yet. Left alone.`
+      : `${count(tooNew, 'skill')} ${tooNew === 1 ? 'was' : 'were'} added too recently to judge: fewer than 3 days of AI work since. Left alone.`, '  '));
+  }
 
   rows.push(...heading('Rules files'));
   if (!rules.length) rows.push(...wrap('None were found.', '  '));
@@ -330,7 +335,7 @@ export function describeDiet(diet, paint) {
     rows.push(...wrap('Their instructions and tool names go with every request. A result only joins the conversation when you use one.', '  '));
     for (const server of servers.slice(0, 10)) {
       const calls = server.calls ? count(server.calls, 'call') : 'no calls';
-      rows.push(`  ${name(server.name).padEnd(38)} ${`~${plain(server.tokens)} tokens`.padStart(16)}  ${calls}`);
+      rows.push(`  ${clip(server.name, 38).padEnd(38)} ${`~${plain(server.tokens)} tokens`.padStart(16)}  ${calls}`);
     }
     if (servers.length > 10) rows.push(`  and ${plain(servers.length - 10)} more`);
     rows.push(...wrap('Turn one off with: claude mcp remove <name> (or type /mcp)', '  '));

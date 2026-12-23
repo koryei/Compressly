@@ -277,3 +277,20 @@ test('an apply that changed nothing says why, and offers only what still works',
   assert.match(empty, /Nothing changed: no skill in \/home\/me\/\.claude\/settings\.json was hidden by this command\./);
   assert.doesNotMatch(empty, /--diet --apply/);
 });
+
+test('simulation and diet lines stay within 80 columns, and short periods explain why skills cannot be judged', () => {
+  const sim = describeSimulation(aSimulation([
+    { id: 'start', title: 'Start each conversation smaller', what: 'Every conversation starts smaller.', catch: 'Estimate.', changes: 1, dollars: 168.5, after: 150, difference: 18.5, share: 0.11 },
+  ], { requests: 1595, dollars: 168.5 }), paint);
+  for (const line of sim.split('\n')) assert.ok(line.length <= 80, `${line.length}: ${line}`);
+
+  const longServer = 'mcp-server-with-a-very-long-name-that-would-otherwise-overflow-eighty-columns';
+  const diet = describeDiet(aDiet({
+    activeDays: 1,
+    skills: { installed: 5, listed: 5, tokens: 900, unused: [], tooNew: ['old-a', 'old-b'], used: [], saves: { tokens: 0, dollars: 0 } },
+    servers: [{ name: longServer, tokens: 12345, calls: 1234 }],
+  }), paint);
+  for (const line of diet.split('\n')) assert.ok(line.length <= 80, `${line.length}: ${line}`);
+  assert.match(flat(diet), /The logs in this period hold fewer than 3 days of AI work, so 2 skills can't be judged yet\. Left alone\./);
+  assert.doesNotMatch(flat(diet), /added too recently/);
+});

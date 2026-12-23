@@ -1,26 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
 import { mkdir, readdir, readFile, stat, writeFile, utimes } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli } from '../src/cli.js';
 import { hotFilesForProject } from '../src/bill.js';
 import { planLooks } from '../src/prompts.js';
-import { makeProject, lines } from './helpers.js';
+import { makeProject, makeTempSync, lines } from './helpers.js';
 
 // The one pattern for a claim Compressly must never make. The same pattern is used in test/describe.test.js, so
 // no screen can drift away from it.
 const BANNED = /sav(e|ed|ing)s? (you|money)|you saved|saved you|change model/i;
 
-process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+process.env.COMPRESSLY_HOME = makeTempSync('compressly-home-');
 
 const HOUR = 60 * 60 * 1000;
 const SECRET = 'PLANTED-SECRET';
 
 /** A made-up log folder. Each request is one answer, `daysAgo` days old, with the tokens given. */
 async function logs(requests, { project = 'shop', said = SECRET } = {}) {
-  const config = mkdtempSync(join(tmpdir(), 'compressly-claude-'));
+  const config = makeTempSync('compressly-claude-');
   await mkdir(join(config, 'projects', 'p'), { recursive: true });
   const entries = requests.flatMap(({ daysAgo = 0, model = 'claude-sonnet-5-6', input = 0, write = 0, read = 0, output = 0 }, i) => {
     const timestamp = new Date(Date.now() - daysAgo * 24 * HOUR - (requests.length - i) * 1000).toISOString();
@@ -34,7 +32,7 @@ async function logs(requests, { project = 'shop', said = SECRET } = {}) {
   return config;
 }
 
-async function cli(args, config, standIns, home = mkdtempSync(join(tmpdir(), 'compressly-home-'))) {
+async function cli(args, config, standIns, home = makeTempSync('compressly-home-')) {
   const said = { out: '', err: '' };
   const pipe = (name) => ({ write: (text) => { said[name] += text; } });
   // No key and no connected model: these commands must not ask for either. HOME is a throwaway folder, so a
@@ -64,7 +62,7 @@ test('--bill lists most-read files within 80 columns and hotFilesForProject feed
     'test/unit.test.js': 'export const t = 1;\n',
     'README.md': '# hi\n',
   });
-  const config = mkdtempSync(join(tmpdir(), 'compressly-claude-'));
+  const config = makeTempSync('compressly-claude-');
   await mkdir(join(config, 'projects', 'p'), { recursive: true });
   const t0 = new Date(Date.now() - 60_000).toISOString();
   const t1 = new Date(Date.now() - 50_000).toISOString();
@@ -234,8 +232,8 @@ async function listing(folder) {
 }
 
 async function machine() {
-  const config = mkdtempSync(join(tmpdir(), 'compressly-claude-'));
-  const home = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+  const config = makeTempSync('compressly-claude-');
+  const home = makeTempSync('compressly-home-');
   await mkdir(join(config, 'projects', 'p'), { recursive: true });
   await mkdir(join(config, 'skills', 'deploy-notes'), { recursive: true });
   await writeFile(join(config, 'skills', 'deploy-notes', 'SKILL.md'), `---\nname: deploy-notes\ndescription: ${PLANTED} how to deploy\n---\n\n${PLANTED}\n`);
@@ -361,4 +359,29 @@ test('--compress says what it does, which setting it changes, and when it applie
   const off = await cli(['shrink', '--compress', 'off', '--json'], config, undefined, home);
   assert.equal(JSON.parse(off.out).on, false);
   assert.match((await cli(['shrink', '--compress', 'off'], config, undefined, home)).out, /is already off\./);
+  assert.match(on.out, /large picture opened with Read, it only adds a note of its token cost/);
+});
+
+test('piped stdout never gets ANSI colour codes even when stderr is a TTY, and invalid trial/undo flags exit 2', async () => {
+  const { config, home } = await machine();
+  const said = { out: '', err: '' };
+  const code = await runCli(['shrink', '--bill'], {
+    out: { isTTY: false, write: (text) => { said.out += text; } },
+    err: { isTTY: true, write: (text) => { said.err += text; } },
+    env: { CLAUDE_CONFIG_DIR: config, T3CODE_HOME: config, HOME: home },
+  });
+  assert.equal(code, 0);
+  assert.ok(!said.out.includes('\x1b['), 'stdout must not contain ANSI codes when out.isTTY is false');
+
+  for (const [args, reason] of [
+    [['shrink', '--diet', '--undo', '--days', '7'], /--undo takes no --days/],
+    [['shrink', '--trial', '--tasks', '11'], /from 1 to 10/],
+    [['shrink', '--trial', '--budget', '101'], /at most 100/],
+    [['shrink', '--trial', '--models', 'bad/model'], /isn't a model name/],
+    [['shrink', '--bill', '--simulate', '--diet'], /Use one of --bill, --simulate and --diet at a time\./],
+  ]) {
+    const res = await cli(args, config, undefined, home);
+    assert.equal(res.code, 2, args.join(' '));
+    assert.match(res.err, reason, args.join(' '));
+  }
 });

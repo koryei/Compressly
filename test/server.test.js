@@ -1,16 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import { startServer } from '../src/server.js';
 import { parseRemote } from '../src/repo.js';
 import { makeProvider, saveConfig, loadConfig } from '../src/config.js';
 import { pack } from '../src/prompts.js';
-import { lines, makeProject } from './helpers.js';
+import { lines, makeProject, makeTempSync } from './helpers.js';
 
-const home = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+const home = makeTempSync('compressly-home-');
 process.env.COMPRESSLY_HOME = home;
 
 test('only answers its own page, and keeps the settings private', async () => {
@@ -95,7 +94,7 @@ async function billApp(options) {
 
 test('the AI bill reads the logs with no project and no model, for this page only', async () => {
   // Made-up logs in a temporary folder. The real ones are never read.
-  const config = mkdtempSync(join(tmpdir(), 'compressly-claude-'));
+  const config = makeTempSync('compressly-claude-');
   mkdirSync(join(config, 'projects', 'shop'), { recursive: true });
   writeFileSync(join(config, 'projects', 'shop', 'one.jsonl'), lines({
     type: 'assistant', timestamp: new Date(Date.now() - 60_000).toISOString(), cwd: '/home/someone/shop',
@@ -130,6 +129,25 @@ test('two clicks share one read of the logs, and a number of days that makes no 
       for (const days of [0, 366, 1.5, 'all']) assert.match((await ask({ days }, undefined, action)).error, /from 1 to 365/);
     }
     assert.deepEqual(reads, { bill: 1, simulate: 1 });
+  } finally {
+    await app.close();
+  }
+});
+
+test('POST requires the header instead of ?key=, and enforces the 100,000-byte UTF-8 body cap', async () => {
+  const app = await startServer({ version: '0.1.0' });
+  const key = /content="([0-9a-f]{48})"/.exec(await (await fetch(app.url)).text())[1];
+  try {
+    // ?key= works for GET /api/events, never for POST /api/*.
+    assert.equal((await fetch(`${app.url}api/name?key=${key}`, { method: 'POST', body: '{"name":"Sam"}' })).status, 403);
+    const events = await fetch(`${app.url}api/events?key=${key}`);
+    assert.equal(events.status, 200);
+    await events.body.cancel();
+
+    // 40,000 3-byte UTF-8 characters = 120,000 bytes (> 100,000), even though string length is 40,000.
+    const big = JSON.stringify({ name: '€'.repeat(40_000) });
+    assert.ok(big.length < 100_000 && Buffer.byteLength(big) > 100_000);
+    assert.equal((await fetch(`${app.url}api/name`, { method: 'POST', headers: { 'x-compressly': key }, body: big })).status, 413);
   } finally {
     await app.close();
   }

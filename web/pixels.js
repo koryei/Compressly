@@ -2,7 +2,7 @@
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-function fit(canvas, width, height) {
+export function fit(canvas, width, height) {
   const scale = devicePixelRatio || 1;
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
@@ -46,7 +46,7 @@ const DIGITS = {
 };
 
 /** A number made of the same pixels as the map. It counts to its new value instead of jumping. */
-export function number(canvas, value, { size = 6, color = css('--ink') } = {}) {
+export function number(canvas, value, { size = 6, color = css('--ink'), decorative = false } = {}) {
   const gap = Math.max(1, Math.round(size / 6));
   const show = (amount) => {
     const glyphs = [...Math.round(amount).toLocaleString('en-US')].map((letter) => DIGITS[letter].split(' '));
@@ -59,8 +59,14 @@ export function number(canvas, value, { size = 6, color = css('--ink') } = {}) {
       left += (glyph[0].length + 1) * size;
     }
   };
-  canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', value.toLocaleString('en-US'));
+  if (decorative) {
+    canvas.removeAttribute('role');
+    canvas.removeAttribute('aria-label');
+    canvas.setAttribute('aria-hidden', 'true');
+  } else {
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', value.toLocaleString('en-US'));
+  }
   const from = canvas.value ?? value;
   canvas.value = value;
   cancelAnimationFrame(canvas.frame);

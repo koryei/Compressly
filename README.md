@@ -64,11 +64,11 @@ compressly shrink
 | `--guard on`, `off` or `status` | Turns idle shortening and the warning before a costly return on or off (shrink) |
 | `--trial` | Tests models on your own past work. Costs money (shrink) |
 | `--models <a,b>` | Chooses the models for `--trial` |
-| `--tasks <n>` | Sets how many past commits `--trial` redoes: 3 if you leave it out |
-| `--budget <dollars>` | Sets the spending limit for `--trial`: 5 if you leave it out |
+| `--tasks <n>` | Sets how many past commits `--trial` redoes (1 to 10): 3 if you leave it out |
+| `--budget <dollars>` | Sets the spending limit for `--trial` (up to 100): 5 if you leave it out |
 | `--yes` | Lets `--trial` spend money |
 
-Use one of `--bill`, `--simulate`, `--diet`, `--compress`, `--guard` and `--trial` at a time. None but `--trial` takes a folder, `--in`, `--check` or `--focus`.
+Use one of `--bill`, `--simulate`, `--diet`, `--compress`, `--guard` and `--trial` at a time. None of them takes `--focus`, and only `--trial` takes a folder, `--in` or `--check`.
 
 Your folder is never edited. Kept changes are saved on their own branch, and Compressly prints the command to merge it.
 
@@ -146,7 +146,7 @@ On those logs, 225 of the 238 installed skills Claude could pick from never show
 
 **The compress hook** shortens a very large result before it joins the conversation, where it would be paid for again on every later request. It works on results over 12,000 characters: long web pages, long lists of records from MCP servers, and build, test and install logs. The full copy is saved beside the conversation first, and Claude is told where it is, so it can read the whole thing when that matters. What was left out is marked, with line numbers in logs and pages. In a log, only lines of a kind that repeats many times are left out: a line that looks like a failure, or one unlike the rest, stays.
 
-It never shortens file reading, a failed command, or a result it doesn't recognise, and if the full copy can't be saved, nothing is shortened. `--compress off` puts the settings back exactly. It is opt-in, it needs no key, and it applies to conversations Claude Code starts after you turn it on. We watched it work in a real Claude Code session on Linux, with a stand-in for Anthropic's servers: a long test log went in shortened, with its failing line kept, and Claude could open the full copy. That test covered command output and an MCP server's records, not web pages, and we haven't tried it on Windows.
+It never shortens file reading, a failed command, or a result it doesn't recognise, and if the full copy can't be saved, nothing is shortened. For a large picture opened with `Read`, it only adds a note of its token cost; pictures are never changed. `--compress off` puts the settings back exactly. It is opt-in, it needs no key, and it applies to conversations Claude Code starts after you turn it on. We watched it work in a real Claude Code session on Linux, with a stand-in for Anthropic's servers: a long test log went in shortened, with its failing line kept, and Claude could open the full copy. That test covered command output and an MCP server's records, not web pages, and we haven't tried it on Windows.
 
 On those logs no Bash result qualified: nearly all the big ones were Claude reading files, which is left alone on purpose. What qualified was web pages and MCP results. The replay puts the idea at 1.1%, and that is gone if Claude reopens the full copy for about 30% of them.
 
