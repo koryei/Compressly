@@ -1,14 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { openProject } from '../src/repo.js';
 import { Run } from '../src/jobs.js';
 import { result, runCli } from '../src/cli.js';
-import { makeProject, fakeModel, lines } from './helpers.js';
+import { makeProject, makeTempSync, fakeModel, lines } from './helpers.js';
 
-process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+process.env.COMPRESSLY_HOME = makeTempSync('compressly-home-');
 
 // Unused helpers. Deleting such a file removes its lines without breaking the project's check.
 const dead = (name, howMany) => Array.from({ length: howMany }, (_, i) => `export function ${name}${i}(n) {\n  return n + ${i};\n}\n`).join('\n');

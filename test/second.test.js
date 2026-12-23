@@ -1,14 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { openProject } from '../src/repo.js';
 import { Run } from '../src/jobs.js';
-import { makeProject } from './helpers.js';
+import { makeProject, makeTempSync } from './helpers.js';
 
-process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+process.env.COMPRESSLY_HOME = makeTempSync('compressly-home-');
 
 /** A stand-in for SubQ with both models: one writes the answer, the other judges each point. */
 async function ask(answer, judge) {

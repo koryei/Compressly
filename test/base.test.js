@@ -1,14 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
 import { writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openProject } from '../src/repo.js';
 import { Run } from '../src/jobs.js';
-import { makeProject, fakeModel, SAMPLE } from './helpers.js';
+import { makeProject, makeTempSync, fakeModel, SAMPLE } from './helpers.js';
 
-process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+process.env.COMPRESSLY_HOME = makeTempSync('compressly-home-');
 
 const LONG = Array.from({ length: 4000 }, (_, i) => `export const value${i} = ${i};`).join('\n');
 const FILES = { ...SAMPLE, 'src/values.js': `${LONG}\n` };

@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readOthers } from '../src/others.js';
+
+const made = [];
+test.after(() => Promise.all(made.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 const since = new Date(2026, 11, 10, 12).getTime();
 const until = new Date(2026, 11, 21, 12).getTime();
@@ -16,6 +19,7 @@ const period = (sinceDay, untilDay, ...buckets) => ({ summary: { sinceDay, until
 
 async function read(...entries) {
   const home = mkdtempSync(join(tmpdir(), 'compressly-t3-'));
+  made.push(home);
   await mkdir(join(home, 'userdata'));
   await writeFile(join(home, 'userdata', 'usage-summary-cache-v1.json'), JSON.stringify({ version: 1, entries }));
   return readOthers({ since, until, env: { T3CODE_HOME: home } });

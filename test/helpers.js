@@ -1,9 +1,26 @@
 // A small project with known problems, and a stand-in model that answers from a script.
+import { after } from 'node:test';
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, writeFile, realpath } from 'node:fs/promises';
+import { mkdtempSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, realpath, rm } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+const tempDirs = [];
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
+
+export async function makeTemp(prefix = 'compressly-test-') {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+export function makeTempSync(prefix = 'compressly-home-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
 
 export const SAMPLE = {
   'package.json': '{"name":"sample","type":"module","scripts":{"test":"node --test"}}\n',
@@ -15,7 +32,7 @@ export const SAMPLE = {
 };
 
 export async function makeProject(files = SAMPLE) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'compressly-test-')));
+  const root = await realpath(await makeTemp('compressly-test-'));
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), text);
