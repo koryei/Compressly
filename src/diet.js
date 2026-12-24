@@ -102,6 +102,11 @@ export async function makeDiet({ days = 30, now = Date.now(), env = process.env,
   };
 }
 
+/** How many skills this command is hiding now. Reads two small files and no logs. */
+export async function hiddenSkills(env = process.env) {
+  return (await ours(env, await overridesNow(env))).length;
+}
+
 /** Hides every skill the logs never show in use. Refuses when the logs can't judge, changing nothing. */
 export async function applyDiet({ env = process.env, keep, days = 30, now = Date.now() } = {}) {
   checkDays(days);

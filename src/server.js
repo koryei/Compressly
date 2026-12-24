@@ -15,6 +15,7 @@ import { redact } from './guard.js';
 import { Run, JOBS } from './jobs.js';
 import { makeBill, hotFilesForProject, checkDays } from './bill.js';
 import { makeSimulation } from './simulate.js';
+import { flip } from './switch.js';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
 // The published version. Compressly installs from GitHub, so that is where it looks for a newer one.
@@ -50,11 +51,12 @@ async function pickFolder() {
   }
 }
 
-export async function startServer({ port = 0, version, readBill = makeBill, readSimulation = makeSimulation }) {
+export async function startServer({ port = 0, version, readBill = makeBill, readSimulation = makeSimulation, flipSwitch = flip }) {
   const token = randomBytes(24).toString('hex');
   const app = { config: await loadConfig(), project: null, status: { state: 'unknown' }, run: null, starting: false, checking: null, update: { state: 'checking', version } };
   const listeners = new Set();
   let timer = null;
+  let switched = Promise.resolve();
 
   const view = () => ({ ...publicConfig(app.config), project: app.project && summarise(app.project), command: command(), status: app.status, run: app.run?.view() || null, update: app.update });
   const command = () => (app.project ? app.config.commands[app.project.root] ?? app.project.check : '');
@@ -167,6 +169,12 @@ export async function startServer({ port = 0, version, readBill = makeBill, read
     // The AI bill and its "What if?" need no project and no model: they only read Claude Code's logs on this computer.
     bill: overDays(readBill),
     simulate: overDays(readSimulation),
+    // One at a time: a second click waits for the first instead of changing the settings halfway through it.
+    switch({ mode }) {
+      const next = switched.then(() => flipSwitch(mode));
+      switched = next.catch(() => {});
+      return next;
+    },
     async undo({ id }) { await needRun().undo(id); },
     async fix({ id }) { await needRun().fix(id); },
     async finish() { endCheck(); await needRun().finish(); app.project = { ...app.project, branch: app.run.state.branch }; },

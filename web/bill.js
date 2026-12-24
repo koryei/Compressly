@@ -67,6 +67,37 @@ function total(bill) {
     <p class="note">On a plan this isn't what you paid, but the same waste uses up your limits.</p></header>`;
 }
 
+/** The one switch, straight under the total: what it does, and what changed since it was turned on. */
+function helpers({ helpers: state, flipping, flipError }, esc) {
+  if (!state && !flipping && !flipError) return '';
+  const waiting = flipping ? 'aria-busy="true" aria-disabled="true"' : '';
+  const button = (mode, look, label) => `<button class="${look}" data-act="flip" data-mode="${mode}" data-keep="flip" ${waiting}>${flipping ? 'One moment' : label}</button>`;
+  const error = flipError ? `<p class="warnline">${esc(flipError)}</p>` : '';
+  if (!state) return `<section><h2>Send less, automatically</h2>${flipping ? '<p class="note">Checking your settings.</p>' : ''}${error}</section>`;
+  if (!state.on) {
+    return `<section><h2>Send less, automatically</h2>
+      <p>One switch makes Claude Code shorten very large results, look after long conversations you leave idle, and stop listing skills you never use.</p>
+      <p class="note">It changes Claude Code's settings, never your files or your model. You can turn it off again here.</p>
+      <div class="row">${button('on', 'main', 'Turn it on')}</div>${error}</section>`;
+  }
+  const { hidden } = state.skills;
+  return `<section><h2>Send less, automatically: on</h2>
+    <p>Very large results are shortened, with the full copy kept. You get a warning before a costly return to an old conversation.${hidden ? ` ${count(hidden)} unused skill${hidden === 1 ? ' is' : 's are'} left out of Claude's list.` : ''}</p>
+    ${state.progress ? sinceThen(state) : ''}
+    <div class="row">${button('off', 'second', 'Turn it off')}</div>${error}</section>`;
+}
+
+function sinceThen({ since, progress: { enough, daysNeeded, before, after } }) {
+  if (!enough) {
+    return `<p class="note">${before.days < daysNeeded
+      ? `The logs hold too little from before ${day(since)} to compare with.`
+      : `A before and after appears once there are ${daysNeeded} days of AI work since ${day(since)}. So far: ${after.days}.`}</p>`;
+  }
+  const row = (label, key, how) => `<li><span>${label}</span><data>${[before, after].map((side) => (side[key] === null ? 'no data' : how(side[key]))).join(' before, ')} since</data></li>`;
+  return `<ul class="top5">${row('Tokens a conversation starts with', 'startTokens', count)}${row('Cost of 100 requests, list prices', 'per100', money)}${row('Share spent redoing work', 'redoneShare', percent)}</ul>
+    <p class="note">Turned on ${day(since)}. This shows what changed, not why: your work differs from week to week.</p>`;
+}
+
 function split(bill) {
   const parts = PARTS.map(([id, name, hint]) => ({ id, name, hint, dollars: bill.parts[id] })).filter((part) => part.dollars > 0);
   return `<section><h2>Where it went</h2>
@@ -293,7 +324,7 @@ function lowSizes({ ratioMeasured, start, tools, files }) {
 function receipt(view, esc) {
   const { bill } = view;
   const again = `${chooser(view, 'Read again')}${view.error ? `<p class="warnline">${esc(view.error)}</p>` : ''}`;
-  return `<h1 class="sr">AI bill</h1>${total(bill)}${again}
+  return `<h1 class="sr">AI bill</h1>${total(bill)}${again}${helpers(view, esc)}
     ${bill.dollars ? split(bill) : ''}${lowSizes(bill)}${startsWith(bill, esc)}
     <div class="pair">${fills(bill, esc)}${wrote(bill)}</div>
     ${bill.dollars ? waste(bill, esc) : ''}${whatIf(view, esc)}
@@ -305,7 +336,8 @@ function receipt(view, esc) {
 export const billScreen = (view, esc) => (view.bill ? receipt(view, esc) : intro(view, esc));
 
 /** One line for screen readers when something changes. */
-export function billStatus({ reading, bill, simulating, sim }) {
+export function billStatus({ reading, bill, simulating, sim, flipping }) {
+  if (flipping) return 'Checking the switch.';
   if (reading) return 'Reading your logs.';
   if (simulating) return 'Replaying your logs.';
   if (sim) {

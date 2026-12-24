@@ -166,3 +166,22 @@ test('negative amounts format cleanly, never throw in squares, keyless hides pro
   const page = shown();
   assert.match(page, /<canvas data-sign aria-hidden="true"><\/canvas><canvas data-total aria-hidden="true"><\/canvas>/);
 });
+
+test('the switch offers one button, shows only real comparisons, and escapes its errors', () => {
+  const view = (changes) => billScreen({ days: 30, reading: false, error: '', project: null, bill: bill(), ...changes }, esc);
+  assert.doesNotMatch(view({}), /Send less/);
+  const off = { on: false, skills: { hidden: 0 }, progress: null };
+  assert.match(view({ helpers: off }), /data-mode="on"[^>]*>Turn it on/);
+  assert.match(view({ helpers: off, flipError: '<b>no</b>' }), /&#60;b&#62;no/);
+  assert.match(view({ helpers: off, flipping: true }), /aria-busy="true"[^>]*>One moment/);
+
+  const side = (days, startTokens) => ({ days, startTokens, per100: 2, redoneShare: null });
+  const on = (after, enough) => ({ on: true, since: 0, skills: { hidden: 2 }, progress: { enough, daysNeeded: 3, before: side(5, 9000), after } });
+  const early = view({ helpers: on(side(1, 4000), false) });
+  assert.match(early, /So far: 1\./);
+  assert.doesNotMatch(early, /4,000/, 'too little to compare is not shown as a result');
+  const page = view({ helpers: on(side(3, 4000), true) });
+  assert.match(page, /9,000 before, 4,000 since/);
+  assert.match(page, /no data before, no data since/);
+  assert.match(page, /data-mode="off"[^>]*>Turn it off/);
+});

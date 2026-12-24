@@ -1,5 +1,20 @@
 # Compressly: plan
 
+# Part 4: One switch, and proof (started Dec 24 2026)
+
+**Goal.** Useful to anyone without learning a flag. `compressly on` turns on the guard, the compress hook and the diet together; `compressly status` shows what is on and the work before beside the work since; `compressly off` undoes it. The window has the same switch in the AI bill tab. It is a switch over Shrink, not a fourth job.
+
+- **Skills are the careful part.** The switch keeps any skill the person's own rules name, and hides nothing when that would free no room. On the home server the rules name 71 unused skills; keeping them takes the estimate from about 5,500 tokens to zero. So the switch hides nothing there, and `--diet --apply` was run by hand (223 hidden, owner's choice, Dec 24 2026).
+- **The comparison** needs 3 days of AI work on each side. Conversations that began before the switch are left out of "since", because hooks and skill lists are set when a conversation starts. It shows cost per 100 requests, not per day, because days differ more. It never says why something changed.
+- **On since Dec 24 2026 on the home server.** Read `compressly status` after three days of work.
+
+## What to build next (measured Dec 24 2026, home server only, each logged item counted once)
+- **What Claude writes.** 69% of the text in its commands and edits is long shell scripts: 42% Python or Node scripts, 27% files written from the shell. Claude's own Edit tool was used 17 times. Whether edits made another way would be shorter is not known, so measure that before building anything.
+- **What the shell brings back.** 94% of that text comes from commands that read files. Half comes from commands that read several files at once, about 8,600 characters each. Only 5% of the lines were already in the conversation, so Claude is mostly reading code that is new to it, not repeating itself.
+- **So the idea to test is a map of the project**: a short list of files and what each holds, so Claude opens fewer of them. It could also cost more than it cuts, because a map is sent with every request. Test it on real tasks, with and without, before shipping it.
+- **A diet for each project**, for MCP servers and skills. On these logs doop's instructions and tool names add about 2,400 tokens to every request, and it was never called.
+- **A note before a break.** The replay puts it at $10.16 of $217.80, but only when the note is written before leaving.
+
 # Part 3: Cut what is sent, not just count it (started Dec 22 2026)
 
 **Goal.** Show what every conversation starts with, try changes on the person's own logs for free, and offer two opt-in, reversible fixes. Still three jobs: everything is under Shrink. Never "change model". Never "Compressly saved you $X".

@@ -22,7 +22,7 @@ let map = null;
 let point = -1;       // which part of the answer is traced on the map
 let keyless = false;  // the person asked for the AI bill before connecting a model
 let tab = 'code';     // which half of Shrink is showing: 'code' or 'bill'
-const bill = { days: 30, bill: null, reading: false, error: '', sim: null, simulating: false, simError: '' };
+const bill = { days: 30, bill: null, reading: false, error: '', sim: null, simulating: false, simError: '', helpers: null, flipping: false, flipError: '' };
 let replay = 0;       // which "What if?" replay is wanted. An older one that answers late is ignored
 
 const JOBS = {
@@ -410,6 +410,21 @@ async function simulate() {
   }
 }
 
+/** Reads or changes the one switch. Its own errors stay beside it, so a bill can still be read. */
+async function flip(mode) {
+  if (bill.flipping) return;
+  Object.assign(bill, { flipping: true, flipError: '' });
+  draw();
+  try {
+    bill.helpers = await call('switch', { mode });
+  } catch (error) {
+    bill.flipError = error.message;
+  } finally {
+    bill.flipping = false;
+    draw();
+  }
+}
+
 async function readBill() {
   if (bill.reading) return;
   forgetReplay();
@@ -524,7 +539,8 @@ const actions = {
   why: () => { view = 'broken'; opened = null; draw(); },
   closefile: () => { opened = null; draw(); },
   tab: ({ tab: next }) => { tab = next; draw(); },
-  readbill: () => readBill(),
+  readbill: async () => { await readBill(); if (!bill.helpers) await flip('status'); },
+  flip: ({ mode }) => flip(mode),
   simulate: () => simulate(),
   shrinkhot() {
     const project = state.project;
