@@ -79,7 +79,7 @@ export function describeSwitch(state, asked, paint) {
   if (asked === 'on') rows.push('', 'It works in conversations you start from now on.');
   if (partly) rows.push('', 'To turn on the rest: compressly on');
   if (state.progress) rows.push(...beforeAndAfter(state.progress));
-  rows.push('', asked === 'on' ? 'See how it is going: compressly status' : 'Where the money goes: compressly shrink --bill', 'Turn it all off:     compressly off');
+  rows.push('', asked === 'on' ? 'See how it is going: compressly status' : 'Where the money goes: compressly bill', 'Turn it all off:     compressly off');
   return rows.join('\n');
 }
 

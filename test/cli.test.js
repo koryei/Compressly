@@ -82,3 +82,17 @@ test('the help lists every AI-bill command and says what each one costs to run',
   assert.match(HELP, /One of these at a time, and only with shrink/);
   assert.doesNotMatch(HELP, BANNED);
 });
+
+test('bill is a short name for shrink --bill, and a mistyped command opens nothing', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const home = makeTempSync('compressly-empty-');
+  const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('../bin/compressly.js', import.meta.url)), ...args], { encoding: 'utf8', timeout: 20_000, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home } });
+  const [short, long] = [run('bill', '--json'), run('shrink', '--bill', '--json')];
+  assert.equal(JSON.parse(short.stdout).kind, 'bill');
+  assert.deepEqual([short.status, short.stdout], [long.status, long.stdout]);
+  assert.equal(run('bill', 'folder').status, 2);
+  const typo = run('bil');
+  assert.equal(typo.status, 2);
+  assert.match(typo.stderr, /don't know "bil"[\s\S]*--help/);
+});

@@ -44,6 +44,12 @@ const portAt = args.indexOf('--port');
 const port = portAt < 0 ? 0 : Number(args[portAt + 1]);
 const folder = args.find((arg, i) => !arg.startsWith('--') && (portAt < 0 || i !== portAt + 1));
 
+// A mistyped command would otherwise open the window, which looks like it worked.
+if (folder && !existsSync(folder)) {
+  console.error(`I don't know "${folder}", and there is no folder with that name.\nRun compressly --help to see what it can do.`);
+  process.exit(2);
+}
+
 const app = await startServer({ port, version });
 if (folder) await app.open(resolve(folder)).catch((error) => console.error(error.message));
 console.log(`Compressly is open at ${app.url}\nPress Ctrl+C to close it.`);

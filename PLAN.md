@@ -8,6 +8,7 @@
 - **The comparison** needs 3 days of AI work on each side. Conversations that began before the switch are left out of "since", because hooks and skill lists are set when a conversation starts. It shows cost per 100 requests, not per day, because days differ more. It never says why something changed.
 - **On since Dec 24 2026 on the home server.** Read `compressly status` after three days of work.
 - **"Do this first" sits on top of the bill** (`src/steps.js`): at most two settings to change once and two habits, each with a figure the bill already holds. Anything under half a percent of the bill is left out.
+- **Try before installing:** `npx github:koryei/Compressly bill` shows the bill with no install and no key. `compressly bill` is only a short name for `shrink --bill`. The hooks refuse to turn on from that temporary copy, because npm can delete it.
 
 ## What to build next (measured Dec 24 2026, home server only, each logged item counted once)
 - **What Claude writes.** 69% of the text in its commands and edits is long shell scripts: 42% Python or Node scripts, 27% files written from the shell. Claude's own Edit tool was used 17 times. Whether edits made another way would be shorter is not known, so measure that before building anything.

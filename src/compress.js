@@ -7,7 +7,7 @@
 // unexpected means it prints nothing and Claude Code carries on with the result as it was.
 import { lstat, mkdir, open, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { BIN, isBroken, nodePath } from './hookpath.js';
+import { BIN, isBroken, mustBeInstalled, nodePath } from './hookpath.js';
 
 const BIG_INPUT = 20 * 1024 * 1024; // more than this is not read at all
 const SMALL = 12_000; // nothing shorter than this many characters is ever shortened
@@ -173,6 +173,7 @@ export async function setCompress(mode, { env = process.env } = {}) {
     const { file, settings } = await readSettings(env);
     return { on: installed(settings), file, changed: false, broken: ourEntries(settings.hooks?.PostToolUse).some(({ hook }) => isBroken(hook)) };
   }
+  if (mode === 'on') mustBeInstalled();
   const { isDeepStrictEqual } = await import('node:util');
   const change = (settings, note, file) => {
     if (mode === 'off') {

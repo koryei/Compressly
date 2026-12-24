@@ -7,6 +7,7 @@ import { openProject, estimateTokens } from './repo.js';
 import { Run, JOBS } from './jobs.js';
 import { isModelName } from './guard.js';
 import { makeBill, hotFilesForProject } from './bill.js';
+import { INSTALL, isTemporary } from './hookpath.js';
 import { describeBill, describeDiet, describeSimulation, describeSwitch } from './describe.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
@@ -22,6 +23,10 @@ To make Claude Code send less, turn on one switch. Free, and it needs no key.
                                 settings, never your files or your model.
   compressly status             What is on, and the work before beside the work since
   compressly off                Put the settings back
+
+To see what your AI coding cost, and what to do first. Free, and it needs no key.
+
+  compressly bill               The short way to write: compressly shrink --bill
 
 The rest is for a closer look. These look at Claude Code, not your code.
 
@@ -89,7 +94,9 @@ const LABEL = { kept: 'Kept', undone: 'Undone', rejected: 'Blocked' };
 
 // One switch for Shrink's helpers. These are not jobs: they need no project, no model and no options.
 const SWITCH = ['on', 'off', 'status'];
-export const isJob = (word) => JOBS.includes(word) || SWITCH.includes(word);
+// The bill is what most people try first, so it has a short name. It is still Shrink's.
+const SHORT = { bill: ['shrink', '--bill'] };
+export const isJob = (word) => JOBS.includes(word) || SWITCH.includes(word) || Object.hasOwn(SHORT, word);
 
 async function switchCommand(mode, values, words, { env, out, note, paint, wrong, fail }) {
   const extra = Object.keys(values).find((option) => option !== 'json');
@@ -322,7 +329,7 @@ async function trialCommand(argv, values, words, { env, paint, note, print, onRu
 
 /** Runs one job and returns the exit code. */
 export async function runCli(argv, { out = process.stdout, err = process.stderr, env = process.env, onRun } = {}, standIns = {}) {
-  const [job, ...rest] = argv;
+  const [job, ...rest] = Object.hasOwn(SHORT, argv[0]) ? [...SHORT[argv[0]], ...argv.slice(1)] : argv;
   const wrong = (message) => { err.write(`${message}\nRun compressly --help to see what it can do.\n`); return 2; };
   let values;
   let words;
@@ -355,7 +362,11 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   try {
     // The AI-bill commands need no model or project, so they come before both.
     const print = (object, text) => out.write(`${values.json ? JSON.stringify(object, null, 2) : text()}\n`);
-    if (values.bill) return await billCommand(values, { env, paint, print });
+    if (values.bill) {
+      const code = await billCommand(values, { env, paint, print });
+      if (isTemporary()) note(`You are trying a temporary copy. To keep Compressly, and to use the commands above: ${INSTALL}`);
+      return code;
+    }
     if (values.simulate) return await simulateCommand(values, { env, paint, print });
     if (values.diet) return await dietCommand(values, { env, paint, print });
     if (values.compress !== undefined) return await compressCommand(values, { env, print });

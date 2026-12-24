@@ -25,7 +25,15 @@ Use it in its own window, or from a terminal. Coding agents can use it too.
 [Watch the 80-second demo](brand/demo.mp4): a real run on Fastify, recorded as it happened. Only the first wait is sped up, and the timer on screen is real.
 
 ## Start
-You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install. The [AI bill](#your-ai-bill), the replay and the diet need no key, and neither does the compress hook.
+You need [Node 22 or newer](https://nodejs.org), git, and a [SubQ](https://subq.ai) key. There is nothing else to install.
+
+**Try it first, without installing or a key.** This shows what your Claude Code work cost and what to change first. It only reads logs on your computer, and sends none of them anywhere:
+
+```
+npx github:koryei/Compressly bill
+```
+
+To install it, run these two lines. The [AI bill](#your-ai-bill), the replay and the diet need no key, and neither does the compress hook.
 
 ```
 npm install -g github:koryei/Compressly
@@ -55,7 +63,7 @@ To make Claude Code send less, there is [one switch](#your-ai-bill): `compressly
 | `--deep` | Takes a separate look at every part of the project, then puts what matters first (ask). Each look sees the whole project and answers for a few of its files. Slower, and finds more: on Fastify one quick look listed 19 points and the full read 81 ([see them](examples/fastify)). |
 | `--fix` | Tries every fix that can be checked (protect) |
 | `--json` | Prints one JSON result |
-| `--bill` | Shows what your AI coding cost, what was wasted, and what starts each conversation (shrink) |
+| `--bill` | Shows what your AI coding cost, what was wasted, and what starts each conversation (shrink). `compressly bill` is the short way |
 | `--simulate` | Replays your own logs with one change at a time (shrink) |
 | `--diet` | Shows which skills, rules files and MCP servers fill the start (shrink) |
 | `--apply` | With `--diet`: hides the skills your logs never show in use (shrink) |
@@ -99,7 +107,7 @@ We have checked that the switch works and undoes itself. We have not yet measure
 **For a closer look**, each part has its own command:
 
 ```
-compressly shrink --bill         what it cost, what was wasted, what starts each conversation
+compressly bill                  what it cost, what was wasted, what starts each conversation
 compressly shrink --simulate     try one change at a time on your own logs
 compressly shrink --diet         which skills, rules files and MCP servers fill the start
 compressly shrink --compress on  shorten very large results before they are saved
