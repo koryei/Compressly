@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, readdir, readFile, stat, symlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { nodePath } from '../src/hookpath.js';
 import { runHook, setGuard } from '../src/sentry.js';
 import { lines, makeTemp } from './helpers.js';
 
@@ -168,7 +169,7 @@ const theirs = {
 test('on adds both hooks beside other people\'s, on again changes nothing, off puts it all back', async () => {
   const original = `${JSON.stringify(theirs, null, 4)}\n`;
   const { file, env, read, json } = await claude(original);
-  assert.deepEqual(await setGuard('status', { env }), { on: false, file, changed: false, idle: { turnedOff: false, from: null } });
+  assert.deepEqual(await setGuard('status', { env }), { on: false, file, changed: false, broken: false, idle: { turnedOff: false, from: null } });
 
   assert.deepEqual(await setGuard('on', { env }), { on: true, file, changed: true, idle: { turnedOff: false, from: 100_000 } });
   const added = await json();
@@ -178,7 +179,7 @@ test('on adds both hooks beside other people\'s, on again changes nothing, off p
   assert.deepEqual(added.env, { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' });
   assert.equal(added.hooks.SessionStart[0].matcher, 'resume');
   const [ours] = added.hooks.UserPromptSubmit[1].hooks;
-  assert.equal(ours.command, process.execPath);
+  assert.equal(ours.command, nodePath());
   assert.equal(ours.args[0], new URL('../bin/compressly.js', import.meta.url).pathname);
   assert.deepEqual([ours.args[1], ours.timeout], ['hook', 5]);
   assert.match(await read(), /\n {4}"model"/, 'their indentation is kept');
@@ -278,7 +279,7 @@ test('on again adds shortening for someone who had the older guard, and off stil
   notes[file].wrote = createHash('sha256').update(await read()).digest('hex');
   await writeFile(notesPath, JSON.stringify(notes));
 
-  assert.deepEqual(await setGuard('status', { env }), { on: true, file, changed: false, idle: { turnedOff: false, from: null } });
+  assert.deepEqual(await setGuard('status', { env }), { on: true, file, changed: false, broken: false, idle: { turnedOff: false, from: null } });
   assert.equal((await setGuard('on', { env })).idle.from, 100_000);
   await setGuard('off', { env });
   assert.equal(await read(), original);
@@ -304,7 +305,7 @@ test('a missing settings file is created, and an old path is brought up to date,
   assert.equal((await setGuard('on', { env })).changed, true);
   const now = await json();
   assert.equal(now.hooks.UserPromptSubmit.length, 1);
-  assert.equal(now.hooks.UserPromptSubmit[0].hooks[0].command, process.execPath);
+  assert.equal(now.hooks.UserPromptSubmit[0].hooks[0].command, nodePath());
 });
 
 test('a settings file that can\'t be understood is not touched at all', async () => {

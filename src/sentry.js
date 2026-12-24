@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { BIN, isBroken, nodePath } from './hookpath.js';
 import { home } from './config.js';
 import { costOfRequest } from './prices.js';
 import { changeSettings, hookList, isObject, readIfThere, readSettings, removeHooks } from './settings.js';
@@ -183,11 +183,10 @@ function duration(ms) {
 // ---------------------------------------------------------------- turning it on and off
 
 const EVENTS = { SessionStart: { matcher: 'resume' }, UserPromptSubmit: {} };
-const BIN = fileURLToPath(new URL('../bin/compressly.js', import.meta.url));
 
 // Node and the script are passed as separate items, so no shell reads them and spaces in folder
 // names need no quoting, on any system.
-const ourHook = () => ({ type: 'command', command: process.execPath, args: [BIN, 'hook'], timeout: 5 });
+const ourHook = () => ({ type: 'command', command: nodePath(), args: [BIN, 'hook'], timeout: 5 });
 // Claude Code's own setting: how big a conversation must be before it is shortened while idle. It starts at
 // 200,000 by default, and it accepts nothing lower than 100,000, which is also where our warning starts.
 const SHORTEN_FROM = 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS';
@@ -201,12 +200,15 @@ export async function setGuard(mode, { env = process.env } = {}) {
     .every((event) => groupsOf(settings, event).some((group) => group?.hooks?.some(isOurs)));
   if (mode === 'status') {
     const { file, settings } = await readSettings(env);
-    return { on: installed(settings), file, changed: false, idle: idleShortening(settings) };
+    return { on: installed(settings), file, changed: false, broken: ourHooks(settings).some(isBroken), idle: idleShortening(settings) };
   }
   const change = mode === 'on' ? switchOn : switchOff;
   const { file, changed, settings } = await changeSettings({ env, owner: 'guard', change });
   return { on: installed(settings), file, changed, idle: idleShortening(settings) };
 }
+
+const ourHooks = (settings) => Object.keys(EVENTS).flatMap((event) => groupsOf(settings, event))
+  .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [])).filter(isOurs);
 
 function switchOn(settings, note, file) {
   addHooks(settings, file);

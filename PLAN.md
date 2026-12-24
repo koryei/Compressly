@@ -11,7 +11,12 @@
 ## What to build next (measured Dec 24 2026, home server only, each logged item counted once)
 - **What Claude writes.** 69% of the text in its commands and edits is long shell scripts: 42% Python or Node scripts, 27% files written from the shell. Claude's own Edit tool was used 17 times. Whether edits made another way would be shorter is not known, so measure that before building anything.
 - **What the shell brings back.** 94% of that text comes from commands that read files. Half comes from commands that read several files at once, about 8,600 characters each. Only 5% of the lines were already in the conversation, so Claude is mostly reading code that is new to it, not repeating itself.
-- **So the idea to test is a map of the project**: a short list of files and what each holds, so Claude opens fewer of them. It could also cost more than it cuts, because a map is sent with every request. Test it on real tasks, with and without, before shipping it.
+- **A map of the project, sent with every conversation: decided against (Dec 24 2026).** It looked cheap here: a 3,000-token map would have cost $0.97 over these logs, against up to $56.79 for shell and Read results, so preventing 1.7% of that reading would have paid for it. But the evidence is that it doesn't prevent reading.
+  - ["Evaluating AGENTS.md"](https://arxiv.org/abs/2602.11988): files written by a model, most with an overview, did not improve results and raised cost by 20 to 23%. The paper's own heading is "Context files do not provide effective overviews".
+  - ["On the Impact of AGENTS.md Files"](https://arxiv.org/abs/2601.20404) disagrees in part: 16.58% fewer output tokens on 124 pull requests.
+  - What did cut tokens was code structure looked up only when needed: 17 to 26% fewer on SWE-bench Pro, with about as many tasks solved, but more tokens on writing tests ([paper](https://arxiv.org/abs/2611.07286)). Another study saw fewer steps but no clear change in cost per task ([paper](https://arxiv.org/abs/2606.22417)).
+  - Our own agent test in Part 1 found no gain either. If this is picked up again, build the lookup, not the map, and test it with paid runs first.
+- **Hooks name a Node that survives an upgrade** (`src/hookpath.js`). Node's own path often holds its version number, and an upgrade deletes it.
 - **A diet for each project**, for MCP servers and skills. On these logs doop's instructions and tool names add about 2,400 tokens to every request, and it was never called.
 - **A note before a break.** The replay puts it at $10.16 of $217.80, but only when the note is written before leaving.
 
