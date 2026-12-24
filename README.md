@@ -109,6 +109,8 @@ compressly shrink --trial        compare models on your own past work
 
 **The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools, folders and project-relative files read inside each project, never the text of your conversations or files outside the project, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
 
+It starts with a short list, **Do this first**: at most two settings to change once, and two habits, worked out from your own logs with the amount each is about.
+
 It also shows, for the same period:
 
 - **What every conversation starts with**: the skills list, your rules files, MCP servers and Claude Code's own instructions. That start goes with every request, so one conversation pays for it many times.

@@ -7,6 +7,7 @@
 - **Skills are the careful part.** The switch keeps any skill the person's own rules name, and hides nothing when that would free no room. On the home server the rules name 71 unused skills; keeping them takes the estimate from about 5,500 tokens to zero. So the switch hides nothing there, and `--diet --apply` was run by hand (223 hidden, owner's choice, Dec 24 2026).
 - **The comparison** needs 3 days of AI work on each side. Conversations that began before the switch are left out of "since", because hooks and skill lists are set when a conversation starts. It shows cost per 100 requests, not per day, because days differ more. It never says why something changed.
 - **On since Dec 24 2026 on the home server.** Read `compressly status` after three days of work.
+- **"Do this first" sits on top of the bill** (`src/steps.js`): at most two settings to change once and two habits, each with a figure the bill already holds. Anything under half a percent of the bill is left out.
 
 ## What to build next (measured Dec 24 2026, home server only, each logged item counted once)
 - **What Claude writes.** 69% of the text in its commands and edits is long shell scripts: 42% Python or Node scripts, 27% files written from the shell. Claude's own Edit tool was used 17 times. Whether edits made another way would be shorter is not known, so measure that before building anything.

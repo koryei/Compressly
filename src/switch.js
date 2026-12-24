@@ -29,6 +29,15 @@ export async function flip(mode, { env = process.env, now = Date.now() } = {}) {
   return status(env, now);
 }
 
+/** Whether the switch is on, for a screen that only wants to mention it. Undefined when that can't be read. */
+export async function isOn(env = process.env) {
+  try {
+    return (await setGuard('status', { env })).on && (await setCompress('status', { env })).on;
+  } catch {
+    return undefined;
+  }
+}
+
 async function turnOn(env, now) {
   const { file } = await readSettings(env); // a settings file we can't read says so here, before any change
   if (!await stat(dirname(file)).catch(() => null)) throw new Error("I couldn't find Claude Code on this computer. Install it and open it once, then try again.");

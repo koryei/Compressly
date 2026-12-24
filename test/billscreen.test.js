@@ -185,3 +185,10 @@ test('the switch offers one button, shows only real comparisons, and escapes its
   assert.match(page, /no data before, no data since/);
   assert.match(page, /data-mode="off"[^>]*>Turn it off/);
 });
+
+test('what to do first is escaped, and says "up to" only for a rough limit', () => {
+  const steps = [{ text: '<b>canvas</b>', dollars: 4, measured: false }, { text: 'Rest', dollars: 3, measured: true }];
+  const page = shown({ steps });
+  assert.match(page, /Do this first[\s\S]*up to<\/small> \$4\.00[\s\S]*&#60;b&#62;canvas[\s\S]*<p class="amount">\$3\.00/);
+  assert.doesNotMatch(shown({ steps: [] }), /Do this first/);
+});

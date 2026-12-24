@@ -169,6 +169,18 @@ function startRows(start) {
  * The bill in words. Every section says what it measures and how sure it is; a report from an older version,
  * which has no start, tools or outputs, still prints.
  */
+/** What to do first, for someone who reads nothing else on this screen. */
+function stepRows({ steps = [], helpersOn }, heading) {
+  if (helpersOn === undefined && !steps.length) return [];
+  const rows = heading('Do this first');
+  const say = (text, amount) => { const [first, ...more] = wrap(text, '    '); rows.push(`  - ${first.trimStart()}`, ...more); if (amount) rows.push(`    ${amount}`); };
+  if (helpersOn === false) say('Turn on the switch that makes Claude Code send less: compressly on');
+  for (const step of steps) say(step.text, step.measured ? `This cost ${money(step.dollars)}.` : `Up to ${money(step.dollars)}.`);
+  if (helpersOn && !steps.length) say('Nothing. The switch is on, and nothing else here stands out.');
+  if (steps.length > 1) rows.push(...wrap("The amounts overlap, so don't add them up. They are not promised savings.", '  '));
+  return rows;
+}
+
 export function describeBill(bill, paint) {
   const heading = (text) => ['', paint.star(text)];
   const finding = (entry, amount) => [
@@ -185,6 +197,8 @@ export function describeBill(bill, paint) {
     ...wrap("On a Pro, Max or Ultra plan this isn't what you paid, but the same waste uses up your limits."),
     ...sizeLine(bill, paint, { measured: true }),
   ];
+
+  rows.push(...stepRows(bill, heading));
 
   rows.push(...heading('Where it went'));
   for (const [part, label] of PARTS) if (bill.parts[part] || part !== 'unlisted') rows.push(amountRow(label, bill.parts[part], bill.dollars ? bill.parts[part] / bill.dollars : 0));
@@ -237,8 +251,6 @@ export function describeBill(bill, paint) {
     rows.push(...wrap("Each is the most that habit is likely to have cost, not a promised saving. They overlap, so don't add them up.", '  '));
     for (const entry of ceilings) rows.push(...finding(entry, `Up to ${money(entry.dollars)} (${percent(entry.share)} of the bill)`));
   }
-
-  rows.push('', ...wrap('To have Claude Code send less from now on: compressly on'));
 
   for (const [title, list, key] of [['Top projects', bill.projects, 'project'], ['Top models', bill.models, 'model']]) {
     if (!list.length) continue;

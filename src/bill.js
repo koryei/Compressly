@@ -4,6 +4,7 @@ import { logFolders, readLogs } from './logs.js';
 import { readOthers } from './others.js';
 import { analyse, compare } from './waste.js';
 import { PRICES_READ_ON } from './prices.js';
+import { firstSteps } from './steps.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -34,7 +35,7 @@ export async function makeBill({ days = 30, now = Date.now(), env = process.env 
   if (!before.enough && earlier.activeDays < 3) before = { ...before, reason: `${before.reason} Claude Code deletes old logs after a while (30 days unless you change it).` };
   const others = await readOthers({ since: start, until: now, env });
   return {
-    job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report,
+    job: 'shrink', kind: 'bill', status: 'done', days, pricesReadOn: PRICES_READ_ON, ...report, steps: firstSteps(report),
     charsPerToken, ratioMeasured, before, others, skipped: { files: missingFiles, lines: unreadable },
   };
 }
