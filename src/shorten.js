@@ -243,9 +243,9 @@ function cutLog({ lines, end, must }, first, [head, tail]) {
 function shortenLog(input, response, text) {
   const { stdout, stderr } = response;
   // Claude Code kept it elsewhere, it failed, never finished, or is a picture: not ours to touch.
-  const exit = response.exitCode !== undefined && response.exitCode !== null && response.exitCode !== '' ? Number(response.exitCode) : 0;
+  const hasExit = response.exitCode !== undefined && response.exitCode !== null && response.exitCode !== '';
   if (response.isImage || response.interrupted || response.persistedOutputPath || response.backgroundTaskId
-    || Boolean(response.isError) || (Number.isFinite(exit) && exit !== 0)) return null;
+    || Boolean(response.isError) || (hasExit && Number(response.exitCode) !== 0)) return null;
   if (commandKind(input?.command) !== 'log') return null;
 
   const prepare = (stream) => {
@@ -432,7 +432,7 @@ function partKind({ words, piped, readsStdin = false }, depth) {
 
   const log = (yes) => (yes ? 'log' : null);
   const script = (file = '') => log(runs(file.slice(file.lastIndexOf('/') + 1)));
-  const inner = (rest) => (rest.length ? partKind({ words: rest, piped }, depth + 1) : null);
+  const inner = (rest) => (rest.length ? partKind({ words: rest, piped, readsStdin }, depth + 1) : null);
   const after = (word) => args.slice(args.indexOf(word) + 1);
   /** The arguments from the script's name on, past options known to take no value. */
   const fromScript = (alone) => {
@@ -495,7 +495,7 @@ function partKind({ words, piped, readsStdin = false }, depth) {
     return log(['build', 'pull', 'up'].includes(rest[0]));
   }
   if (name === 'docker' && sub === 'buildx') return log(['build', 'bake'].includes(subcommand(after('buildx'))));
-  if (name === 'make' && args.some((arg) => /^-[a-z]*[npE]|^--eval(?:=|$)/.test(arg))) return null;
+  if (name === 'make' && args.some((arg) => /^-[a-z]*[npE]|^--ev(?:a(?:l)?)?(?:=|$)/.test(arg))) return null;
   if (name === 'ninja' && args.includes('-t')) return null; // ninja's own tools for looking things up
   if (name === 'tox' && (args.includes('-l') || ['config', 'list', 'l', 'c'].includes(sub))) return null;
   if (name === 'cmake' && args.some((arg) => /^-[ELNP]|^--system-information/.test(arg))) return null;

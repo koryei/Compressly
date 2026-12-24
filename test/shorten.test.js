@@ -580,6 +580,7 @@ test('ANSI colored failures, tab-indented details, HTTP 4xx/5xx, fractions and a
   const longLog = many(900, passing).join('\n');
   assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: 1 } }), null);
   assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: '1' } }), null);
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: 'err' } }), null);
   assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', isError: true } }), null);
   assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', isError: 'yes' } }), null);
   // Redraw-only shortening does not say "0 lines ... left out".
@@ -596,6 +597,10 @@ test('command parser blocks quote escapes, file-reading pipes, process substitut
     'npm test | head -n 5000 /etc/hosts',
     'npm test | head -n 5 < /etc/passwd',
     'npm test | tail -n 5 0< /etc/passwd',
+    'npm test | bundle exec head -n 5 < /etc/passwd',
+    'npm test | uv run head -n 5 < /etc/passwd',
+    'npm test | poetry run tail -n 5 < /etc/passwd',
+    'npm test | docker exec ctr head -n 5 < /etc/passwd',
     'bash dump.sh -c "npm test"',
     'npm test >(/bin/cat)',
     'node --eval="console.log(1)" --test',
@@ -604,6 +609,7 @@ test('command parser blocks quote escapes, file-reading pipes, process substitut
     'npx jest cat big.txt',
     'make --just-print',
     'make --eval="x: ; @cat /etc/passwd" all',
+    'make --ev="x: ; @cat /etc/passwd" all',
     'cmake -P script.cmake',
     'go test -exec "cat /etc/passwd" ./...',
     './gradlew -I init.gradle build',
