@@ -274,18 +274,20 @@ test('a concurrent edit aborts before writing .before-compressly, and a read-onl
   assert.equal(await read(), '{"a": 99}\n');
   await assert.rejects(stat(`${file}.before-compressly`), /ENOENT/);
 
-  const roDir = join(await temp(), 'ro-claude');
-  const realDir = await temp();
-  await mkdir(roDir, { recursive: true });
-  const target = join(realDir, 'real-settings.json');
-  const linkPath = join(roDir, 'settings.json');
-  await writeFile(target, '{"a": 1}\n');
-  await symlink(target, linkPath);
-  await chmod(roDir, 0o555);
-  try {
-    await setCompress('on', { env: { CLAUDE_CONFIG_DIR: roDir, COMPRESSLY_HOME: await temp() } });
-    assert.equal(await readFile(`${target}.before-compressly`, 'utf8'), '{"a": 1}\n');
-  } finally {
-    await chmod(roDir, 0o755);
+  if (process.getuid?.() !== 0) {
+    const roDir = join(await temp(), 'ro-claude');
+    const realDir = await temp();
+    await mkdir(roDir, { recursive: true });
+    const target = join(realDir, 'real-settings.json');
+    const linkPath = join(roDir, 'settings.json');
+    await writeFile(target, '{"a": 1}\n');
+    await symlink(target, linkPath);
+    await chmod(roDir, 0o555);
+    try {
+      await setCompress('on', { env: { CLAUDE_CONFIG_DIR: roDir, COMPRESSLY_HOME: await temp() } });
+      assert.equal(await readFile(`${target}.before-compressly`, 'utf8'), '{"a": 1}\n');
+    } finally {
+      await chmod(roDir, 0o755);
+    }
   }
 });

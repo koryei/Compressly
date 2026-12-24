@@ -559,21 +559,29 @@ test('shortenLogged answers with the characters left, or null', () => {
 });
 
 test('ANSI colored failures, tab-indented details, HTTP 4xx/5xx, fractions and anomaly stems survive', () => {
-  // Colored failures, colored diffs, and tab-indented details under a 4-space header.
+  // Colored failures (semicolon SGR, colon SGR, C1 CSI), colored diffs, HTTP errors incl. trailing period, and tab indents.
   keepsWhatMatters('pytest', (i) => `\x1b[32mPASS\x1b[0m tests/case_${i}.py ok`, [
     many(10, (i) => `\x1b[31mE       assert ${i} == ${i + 1}\x1b[0m`),
+    many(10, (i) => `\x1b[38:5:196mE       colon assert ${i} == ${i + 1}\x1b[0m`),
+    many(10, (i) => `\x9b31mE       c1 assert ${i} == ${i + 1}\x9b0m`),
     many(10, (i) => `    \x1b[31m-   "total": ${i}\x1b[0m`),
     many(10, (i) => `\x1b[33mMakefile:${10 + i}: warning\x1b[0m`),
     many(10, (i) => `    error: failure ${i}\n\tdetail line ${i}`.split('\n')).flat(),
     many(10, (i) => `GET /api/orders/${i} 503 12ms`),
-    many(10, (i) => `POST /api/pay/${i} 404 8ms`),
-    ['completed 0/10 tasks in batch'],
-    ['record 7 is_corrupted checksumMismatch'],
+    many(10, (i) => `POST /api/pay/${i} 404.`),
   ]);
-  // Non-zero exitCode or isError leaves the log untouched.
+  // Fractions and rare anomaly stems stay distinct from competing repeated healthy lines.
+  keepsWhatMatters('npm test', (i) => `batch ${i} completed 10/10 tasks`, [['batch 999 completed 0/10 tasks']]);
+  keepsWhatMatters('npm test', (i) => `record ${i} is_healthy`, [['record 999 is_stale']]);
+  // A 50-line log (>12 KB, under the roomiest 30+40 window) still shortens on tighter ROOM passes.
+  const medium = many(50, (i) => `ok ${i} - ${'passing test output padding '.repeat(12)}`).join('\n');
+  assert.ok(bash(medium, 'npm test'), '50-line log over 12 KB should still shorten');
+  // Non-zero exitCode (number or numeric string) or truthy isError leaves the log untouched.
   const longLog = many(900, passing).join('\n');
   assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: 1 } }), null);
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: '1' } }), null);
   assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', isError: true } }), null);
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', isError: 'yes' } }), null);
   // Redraw-only shortening does not say "0 lines ... left out".
   const redrawOnly = `step 1 done\n${'downloading 10%\rdownloading 50%\r'.repeat(500)}downloading 100%\n`;
   const redrawn = bash(redrawOnly, 'npm install');
@@ -586,16 +594,23 @@ test('command parser blocks quote escapes, file-reading pipes, process substitut
     'echo "hello\\" && npm test',
     'npm test | tail -n 5000 /etc/passwd',
     'npm test | head -n 5000 /etc/hosts',
+    'npm test | head -n 5 < /etc/passwd',
+    'npm test | tail -n 5 0< /etc/passwd',
     'bash dump.sh -c "npm test"',
     'npm test >(/bin/cat)',
     'node --eval="console.log(1)" --test',
     'node --import=./dump.js --test',
     'docker compose --project-directory build logs',
-    'npx tool cat big.txt',
+    'npx jest cat big.txt',
     'make --just-print',
+    'make --eval="x: ; @cat /etc/passwd" all',
+    'cmake -P script.cmake',
+    'go test -exec "cat /etc/passwd" ./...',
+    './gradlew -I init.gradle build',
     'pytest --setup-show',
   ];
   for (const command of blocked) assert.equal(bash(longLog, command), null, command);
+  assert.ok(bash(longLog, 'npm test | head -n 5 < /dev/null'), '/dev/null stdin redirect stays allowed');
 });
 
 test('CommonMark inline backticks and tildes do not hijack WebFetch code fences', () => {

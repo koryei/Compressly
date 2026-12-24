@@ -148,6 +148,9 @@ test('POST requires the header instead of ?key=, and enforces the 100,000-byte U
     const big = JSON.stringify({ name: '€'.repeat(40_000) });
     assert.ok(big.length < 100_000 && Buffer.byteLength(big) > 100_000);
     assert.equal((await fetch(`${app.url}api/name`, { method: 'POST', headers: { 'x-compressly': key }, body: big })).status, 413);
+    // Larger oversized bodies (e.g. 1 MB) still receive a clean 413 instead of ECONNRESET.
+    const huge = JSON.stringify({ name: 'a'.repeat(1_000_000) });
+    assert.equal((await fetch(`${app.url}api/name`, { method: 'POST', headers: { 'x-compressly': key }, body: huge })).status, 413);
   } finally {
     await app.close();
   }

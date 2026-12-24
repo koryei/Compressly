@@ -218,11 +218,18 @@ export async function startServer({ port = 0, version, readBill = makeBill, read
       if (req.method !== 'POST' || !Object.hasOwn(actions, name)) return reply(404, { error: 'Not found.' });
       const chunks = [];
       let bytes = 0;
+      let tooLong = false;
       for await (const chunk of req) {
         bytes += chunk.length;
-        if (bytes > 100_000) return reply(413, { error: 'That is too long.' });
-        chunks.push(Buffer.from(chunk));
+        if (bytes > 100_000) {
+          tooLong = true;
+          chunks.length = 0;
+          if (bytes > 10_000_000) { req.destroy(); return reply(413, { error: 'That is too long.' }); }
+        } else {
+          chunks.push(Buffer.from(chunk));
+        }
       }
+      if (tooLong) return reply(413, { error: 'That is too long.' });
       const body = Buffer.concat(chunks).toString('utf8');
       const result = await actions[name](body ? JSON.parse(body) : {});
       changed();

@@ -95,9 +95,9 @@ function withoutReturns(line) {
 
 // ---------------------------------------------------------------- Bash: build, test and install logs
 
-// ANSI escape codes are stripped before judging a line so coloured failures, diffs and file paths are never missed.
-const ANSI = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
-const stripAnsi = (text) => (text.includes('\x1b') ? text.replace(ANSI, '') : text);
+// ANSI escape codes (including colon-separated SGR and 8-bit C1 CSI) are stripped before judging a line so coloured failures, diffs and file paths are never missed.
+const ANSI = /(?:\x1b\[|\x9b)[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const stripAnsi = (text) => (text.includes('\x1b') || text.includes('\x9b') ? text.replace(ANSI, '') : text);
 // Expand leading tabs to 8-column terminal tab stops so a tab-indented detail line stays deeper than space indents.
 function indentOf(line) {
   let width = 0;
@@ -137,8 +137,8 @@ const REPEATS = 8; // a kind of line seen fewer times than this is never left ou
 const LONG_LINE = 500; // nor is a line longer than this
 const WORD = /[^\s()[\]{},;:="'<>|]+/g;
 const WEB_REQUEST = /\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|HTTP|status)\b/i;
-const HTTP_BAD = /(?<![\w.])[45]\d\d(?![\w.])/;
-// Status stems inside snake_case / camelCase identifiers that distinguish a bad state from a healthy one.
+const HTTP_BAD = /(?<![\w.])[45]\d\d(?!\w|\.\d)/;
+// Status stems inside snake_case / camelCase identifiers that keep rare anomalous lines distinct from healthy ones.
 const ANOMALY_STEM = /err|fail|warn|corrupt|mismatch|crash|broken|invalid|bad|denied|refus|miss|lost|leak|stale|dirty|timeout|panic|abort|segfault|oom/i;
 
 /** One word of a line with what changes from line to line taken out. Plain words are what tell lines apart, so they stay. */
@@ -243,8 +243,9 @@ function cutLog({ lines, end, must }, first, [head, tail]) {
 function shortenLog(input, response, text) {
   const { stdout, stderr } = response;
   // Claude Code kept it elsewhere, it failed, never finished, or is a picture: not ours to touch.
+  const exit = response.exitCode !== undefined && response.exitCode !== null && response.exitCode !== '' ? Number(response.exitCode) : 0;
   if (response.isImage || response.interrupted || response.persistedOutputPath || response.backgroundTaskId
-    || response.isError === true || (Number.isInteger(response.exitCode) && response.exitCode !== 0)) return null;
+    || Boolean(response.isError) || (Number.isFinite(exit) && exit !== 0)) return null;
   if (commandKind(input?.command) !== 'log') return null;
 
   const prepare = (stream) => {
@@ -262,7 +263,7 @@ function shortenLog(input, response, text) {
     const errors = err && cutLog(err, errStart, room);
     const dropped = main.dropped + (errors?.dropped ?? 0);
     const redrawn = Boolean(out.redrawn || err?.redrawn);
-    if (!dropped && !redrawn) return null;
+    if (!dropped && !redrawn) continue;
     const redraws = redrawn ? 'Redrawn progress lines show their last state.' : '';
     const what = dropped
       ? `${comma(dropped)} lines of kinds that repeat many times were left out, so an unusual line should still be here, `
@@ -340,19 +341,24 @@ function commandParts(command) {
   let word = null;
   let quote = '';
   let piped = false;
-  let toFile = false; // the word after > or < is a file name, not something that runs
+  let toFile = ''; // 'in' after <, 'out' after > or &>
+  let readsStdin = false;
   const endWord = () => {
     if (word === null) return;
-    if (toFile) toFile = false;
-    else words.push(word);
+    if (toFile) {
+      if (toFile === 'in' && word !== '/dev/null') readsStdin = true;
+      toFile = '';
+    } else words.push(word);
     word = null;
   };
   const endPart = (pipe) => {
     endWord();
-    toFile = false;
-    if (words.length) parts.push({ words, piped });
+    if (toFile === 'in') readsStdin = true;
+    toFile = '';
+    if (words.length) parts.push({ words, piped, readsStdin });
     words = [];
     piped = pipe;
+    readsStdin = false;
   };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
@@ -374,7 +380,7 @@ function commandParts(command) {
       if (/^\d$/.test(word)) word = null; // the 2 in 2>&1
       endWord();
       while ('>&'.includes(command[i + 1] ?? 'x')) i++;
-      toFile = true;
+      toFile = ch === '<' ? 'in' : 'out';
     } else if (';&|()\n'.includes(ch)) {
       const doubled = (ch === '&' || ch === '|') && command[i + 1] === ch;
       endPart(ch === '|' && !doubled);
@@ -403,7 +409,7 @@ function stdinFilterOnly(args) {
   return true;
 }
 
-function partKind({ words, piped }, depth) {
+function partKind({ words, piped, readsStdin = false }, depth) {
   let at = 0;
   let env = false;
   while (at < words.length) {
@@ -421,7 +427,7 @@ function partKind({ words, piped }, depth) {
   if (program === 'export') return args.length && args.every((arg) => /^[A-Za-z_]\w*=/.test(arg)) ? 'harmless' : null;
   if (program === 'set') return /^[-+]/.test(args[0] ?? '') && !/^[-+]o?$/.test(args.join(' ')) ? 'harmless' : null;
   const name = program.slice(program.lastIndexOf('/') + 1);
-  if (name === 'head' || name === 'tail') return piped && stdinFilterOnly(args) ? 'harmless' : null;
+  if (name === 'head' || name === 'tail') return piped && !readsStdin && stdinFilterOnly(args) ? 'harmless' : null;
   if (depth > 2 || program.startsWith('-') || forPrograms(args) || args.some((arg) => PRINTS.test(arg))) return null;
 
   const log = (yes) => (yes ? 'log' : null);
@@ -489,10 +495,12 @@ function partKind({ words, piped }, depth) {
     return log(['build', 'pull', 'up'].includes(rest[0]));
   }
   if (name === 'docker' && sub === 'buildx') return log(['build', 'bake'].includes(subcommand(after('buildx'))));
-  if (name === 'make' && args.some((arg) => /^-[a-z]*[np]/.test(arg))) return null;
+  if (name === 'make' && args.some((arg) => /^-[a-z]*[npE]|^--eval(?:=|$)/.test(arg))) return null;
   if (name === 'ninja' && args.includes('-t')) return null; // ninja's own tools for looking things up
   if (name === 'tox' && (args.includes('-l') || ['config', 'list', 'l', 'c'].includes(sub))) return null;
-  if (name === 'cmake' && args.some((arg) => /^-[ELN]|^--system-information/.test(arg))) return null;
+  if (name === 'cmake' && args.some((arg) => /^-[ELNP]|^--system-information/.test(arg))) return null;
+  if (name === 'go' && args.some((arg) => /^--?(?:tool)?exec(?:=|$)/.test(arg))) return null;
+  if ((name === 'gradle' || name === 'gradlew') && args.some((arg) => /^-I|^--init-script(?:=|$)/.test(arg))) return null;
   if (name === 'xcodebuild' && args.some((arg) => /^-(?:show|list|version|usage|help|export)/.test(arg))) return null;
   if (TAKES_TARGETS.has(name) && args.some((arg) => !arg.startsWith('-') && SHOWS.test(arg))) return null;
   if ((name === 'jest' || name === 'vitest') && args.includes('list')) return null;
@@ -517,7 +525,7 @@ function fences(lines) {
     if (!open) {
       if (match) {
         const [, fence, rest] = match;
-        // A backtick info string can't contain backticks (so inline ```foo``` is prose), and inline ~~~text~~~ is strikethrough.
+        // Backtick info strings cannot contain backticks (CommonMark), and a single-line ~~~...~~~ span is treated as prose.
         const opens = fence[0] === '`' ? !rest.includes('`') : !/~{3,}/.test(rest);
         if (opens) {
           open = fence;

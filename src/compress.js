@@ -5,8 +5,8 @@
 //
 // The hook runs inside another program, so its first rule is to never get in the way: anything
 // unexpected means it prints nothing and Claude Code carries on with the result as it was.
-import { lstat, mkdir, open, rm, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { lstat, mkdir, open, realpath, rm, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BIG_INPUT = 20 * 1024 * 1024; // more than this is not read at all
@@ -44,9 +44,10 @@ export async function runCompressHook({ input, output, env = process.env }) {
 async function shortened({ tool_name: tool, tool_input: toolInput, tool_response: response, session_id: session, tool_use_id: use, transcript_path: transcript }) {
   if (![session, use].every((name) => typeof name === 'string' && SAFE_NAME.test(name))) return null;
   if (typeof transcript !== 'string' || !isAbsolute(transcript) || !transcript.endsWith('.jsonl')) return null;
-  // Reject "." and ".." segments so lstat on the parent folder can't silently follow a symlink via "sym/." or "sym/sub/..".
+  // Reject "." and ".." segments and any symlink anywhere in the transcript path so we never follow links outside it.
   if (transcript.split(/[\\/]/).some((part) => part === '.' || part === '..')) return null;
   if (!(await lstat(transcript)).isFile() || !(await lstat(dirname(transcript))).isDirectory()) return null;
+  if (await realpath(transcript) !== resolve(transcript)) return null;
 
   const { shorten, fullText, FULL_COPY } = await import('./shorten.js');
   const result = shorten({ tool, input: toolInput, response });

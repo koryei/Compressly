@@ -493,12 +493,12 @@ test('a second apply with nothing new preserves the applied count', async (t) =>
 
 test('reserved prototype keys and control characters in skill names are ignored', async (t) => {
   const { env, overrides } = await machine(t, {
-    skills: {
-      __proto__: skillFile({ name: '__proto__', description: 'bad' }),
-      constructor: skillFile({ name: 'constructor', description: 'bad' }),
-      'bad\u202ename': skillFile({ description: 'bidi' }),
-      alpha: skillFile({ description: ALPHA }),
-    },
+    skills: Object.fromEntries([
+      ['__proto__', skillFile({ name: '__proto__', description: 'bad' })],
+      ['constructor', skillFile({ name: 'constructor', description: 'bad' })],
+      ['bad\u202ename', skillFile({ description: 'bidi' })],
+      ['alpha', skillFile({ description: ALPHA })],
+    ]),
     settings: '{}\n',
     logs: threeDays({ listing: listingOf([SAID.alpha]) }),
   });

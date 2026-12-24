@@ -232,25 +232,28 @@ async function clearIfAbandoned(lock, mine) {
   const clearing = `${lock}.clearing`;
   if (!await claim(clearing, mine)) {
     // Left by a command killed in the middle of clearing, which takes well under this long.
-    if (await isAbandoned(clearing) || await ageOf(clearing) > WAIT) await rm(clearing, { force: true });
+    const staleClearing = await abandonedHolder(clearing, WAIT);
+    if (staleClearing !== null && await readIfThere(clearing) === staleClearing) await rm(clearing, { force: true });
     return;
   }
   try {
-    if (await isAbandoned(lock)) await rm(lock, { force: true });
+    const stale = await abandonedHolder(lock, STALE_AFTER);
+    if (stale !== null && await readIfThere(lock) === stale) await rm(lock, { force: true });
   } finally {
-    await rm(clearing, { force: true });
+    if (await readIfThere(clearing) === mine) await rm(clearing, { force: true });
   }
 }
 
-async function isAbandoned(lock) {
+/** Returns the exact lock text when the lock is abandoned, or null when live or already gone. */
+async function abandonedHolder(lock, maxAge) {
   const age = await ageOf(lock);
   const holder = await readIfThere(lock);
-  if (holder === null) return false; // already gone
-  if (age > STALE_AFTER) return true;
-  if (!holder.trim()) return age > EMPTY_AFTER;
+  if (holder === null) return null; // already gone
+  if (age > maxAge) return holder;
+  if (!holder.trim()) return age > EMPTY_AFTER ? holder : null;
   const pid = Number.parseInt(holder, 10);
   // A non-empty lock without a positive PID cannot belong to a live Compressly command.
-  return !(pid > 0) || !isOurProcess(pid);
+  return !(pid > 0) || !isOurProcess(pid) ? holder : null;
 }
 
 /** How long since the file was written; 0 when it isn't there. A time in the future counts as old too. */
