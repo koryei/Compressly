@@ -1,6 +1,6 @@
 // The "AI bill" tab under Shrink: where the money went in Claude Code, and what to change.
 // It only draws what it is handed. Project and model names come from files, so every word is escaped.
-import { number } from './pixels.js';
+import { fit, number } from './pixels.js';
 
 export const CHOICES = [7, 30];
 // Below this the total is written out in full. Whole dollars in big pixels would hide too much of a small bill.
@@ -26,8 +26,11 @@ const COMPACT = /^compact-(\d+)$/;
 
 /** Anything above nothing never shows as $0.00. */
 export function money(dollars) {
-  if (dollars > 0 && dollars < 0.01) return '<$0.01';
-  return `$${dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const amount = Number.isFinite(dollars) ? dollars : 0;
+  const sign = amount < 0 ? '-' : '';
+  const abs = Math.abs(amount);
+  if (abs > 0 && abs < 0.01) return `${sign}<$0.01`;
+  return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function percent(share) {
@@ -58,7 +61,7 @@ function intro(view, esc) {
 function total(bill) {
   const amount = !bill.dollars || bill.dollars < PIXELS_FROM
     ? `<p class="big">${money(bill.dollars)}</p>`
-    : `<div class="big pixels" role="img" aria-label="${money(bill.dollars)}"><canvas data-sign></canvas><canvas data-total></canvas></div>`;
+    : `<div class="big pixels" role="img" aria-label="${money(bill.dollars)}"><canvas data-sign aria-hidden="true"></canvas><canvas data-total aria-hidden="true"></canvas></div>`;
   return `<header class="sum">${amount}<p>for Claude Code at API list prices, last ${bill.days} days</p>
     <p class="note">${day(bill.from)} to ${day(bill.to)}</p>
     <p class="note">On a plan this isn't what you paid, but the same waste uses up your limits.</p></header>`;
@@ -132,12 +135,15 @@ function wrote({ outputs }) {
  * not have been spent, and red ones are extra. `top` is the longest bar on the page, so rows can be compared.
  */
 function squares(after, dollars, top) {
-  const cells = (amount) => (top ? Math.round((amount / top) * CELLS) : 0);
+  const safeAfter = Math.max(0, Number.isFinite(after) ? after : 0);
+  const safeDollars = Math.max(0, Number.isFinite(dollars) ? dollars : 0);
+  const safeTop = Math.max(0, Number.isFinite(top) ? top : 0);
+  const cells = (amount) => (safeTop ? Math.min(CELLS, Math.max(0, Math.round((amount / safeTop) * CELLS))) : 0);
   // A change that costs more always shows at least one red square, however small the difference.
-  const extra = after - dollars >= 0.005 ? Math.max(1, cells(after) - cells(dollars)) : 0;
-  const kept = extra ? Math.min(cells(dollars), CELLS - extra) : cells(Math.min(after, dollars));
-  const gone = extra ? 0 : Math.max(0, cells(dollars) - kept);
-  const draw = (kind, n) => `<i class="${kind}"></i>`.repeat(n);
+  const extra = safeAfter - safeDollars >= 0.005 ? Math.max(1, cells(safeAfter) - cells(safeDollars)) : 0;
+  const kept = extra ? Math.max(0, Math.min(cells(safeDollars), CELLS - extra)) : cells(Math.min(safeAfter, safeDollars));
+  const gone = extra ? 0 : Math.max(0, cells(safeDollars) - kept);
+  const draw = (kind, n) => `<i class="${kind}"></i>`.repeat(Math.max(0, n));
   return `<div class="squares" aria-hidden="true">${draw('kept', kept)}${draw('gone', gone)}${draw('extra', extra)}</div>`;
 }
 
@@ -256,15 +262,15 @@ function footnotes(bill, esc) {
     <p>Prices were read on ${esc(bill.pricesReadOn)}.</p></footer>`;
 }
 
-function mostRead(bill, project, esc) {
+function mostRead(bill, project, esc, hasProvider = true) {
   if (!bill.files?.length) return '';
   const manyProjects = new Set(bill.files.map((item) => item.project)).size > 1;
   const openFiles = new Set((project?.files || []).map((file) => file.path));
   const openCode = new Set((project?.files || []).filter((file) => file.code && !file.test).map((file) => file.path));
-  const matching = project ? bill.files.filter((item) => item.project === project.name && openCode.has(item.path)).slice(0, 10) : [];
+  const matching = hasProvider && project ? bill.files.filter((item) => item.project === project.name && openCode.has(item.path)).slice(0, 10) : [];
   const rows = bill.files.slice(0, 8).map((item) => {
     const shown = manyProjects && item.project ? `${item.project}/${item.path}` : item.path;
-    const label = project && item.project === project.name && openFiles.has(item.path)
+    const label = hasProvider && project && item.project === project.name && openFiles.has(item.path)
       ? `<button class="filelink" data-act="file" data-path="${esc(item.path)}"><code>${esc(shown)}</code></button>`
       : `<code>${esc(shown)}</code>`;
     const amount = item.dollars > 0 || !bill.unpriced.requests ? `<small>up to</small> ${money(item.dollars)}` : 'no price';
@@ -292,7 +298,7 @@ function receipt(view, esc) {
     <div class="pair">${fills(bill, esc)}${wrote(bill)}</div>
     ${bill.dollars ? waste(bill, esc) : ''}${whatIf(view, esc)}
     <div class="pair">${top('Projects', bill.projects, (entry) => entry.project, esc)}${top('Models', bill.models, (entry) => entry.model, esc)}</div>
-    ${mostRead(bill, view.project, esc)}${otherTools(bill, esc)}${change(bill, esc)}${footnotes(bill, esc)}`;
+    ${mostRead(bill, view.project, esc, view.hasProvider !== false)}${otherTools(bill, esc)}${change(bill, esc)}${footnotes(bill, esc)}`;
 }
 
 /** The tab's content. `view` holds days, reading, error and bill (null until it has been read), and for "What if?" sim, simulating and simError. */
@@ -316,10 +322,8 @@ export function dressBill(box, bill) {
   if (!total) return;
   const size = 8;
   const sign = box.querySelector('[data-sign]');
-  sign.width = 5 * size;
-  sign.height = 7 * size;
-  const paint = sign.getContext('2d');
+  const paint = fit(sign, 5 * size, 7 * size);
   paint.fillStyle = getComputedStyle(sign).color;
   DOLLAR_SIGN.forEach((row, y) => [...row].forEach((dot, x) => { if (dot === '1') paint.fillRect(x * size, y * size, size - 1, size - 1); }));
-  number(total, Math.round(bill.dollars), { size });
+  number(total, Math.round(bill.dollars), { size, decorative: true });
 }

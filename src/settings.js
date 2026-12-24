@@ -20,7 +20,7 @@ export const isObject = (value) => value !== null && typeof value === 'object' &
 /** Claude Code's settings as they are now. `target` is the real file when `file` is a link to it. */
 export async function readSettings(env = process.env) {
   const folder = String(env.CLAUDE_CONFIG_DIR || '').split(',').map((part) => part.trim()).find(Boolean);
-  const file = resolve(folder || join(homedir(), '.claude'), 'settings.json');
+  const file = resolve(folder || join(env.HOME || homedir(), '.claude'), 'settings.json');
   // Many people link this file to a copy in their own backups, so we change the real file.
   const target = await followLinks(file);
   const text = await readIfThere(target);
@@ -35,11 +35,11 @@ export async function readSettings(env = process.env) {
 export async function changeSettings({ env = process.env, owner, change }) {
   if (!OWNERS.includes(owner)) throw new Error(`Unknown owner of a settings change: ${owner}`);
   // One command at a time, or two of them could each save notes that forget the other's.
-  return oneAtATime(async () => {
+  return oneAtATime(env, async () => {
     const { file, target, text, settings } = await readSettings(env);
-    const notes = await readNotes();
+    const notes = await readNotes(env);
     const saved = notes[file];
-    const record = saved ? await recordFrom(saved, file, settings) : null;
+    const record = saved ? await recordFrom(saved, file, settings, env) : null;
     const note = structuredClone(record?.owners[owner] ?? {});
     const before = structuredClone(settings);
 
@@ -61,10 +61,10 @@ export async function changeSettings({ env = process.env, owner, change }) {
     if (keepRecord) {
       if (!record) {
         original = text === null ? null : await readFile(target);
-        if (original !== null) await saveOriginal(file, original);
+        if (original !== null) await saveOriginal(file, original, env);
       }
       notes[file] = { original: original === undefined ? undefined : original !== null, owners };
-      await saveNotes(notes);
+      await saveNotes(notes, env);
     }
     let changed = false;
     try {
@@ -77,14 +77,14 @@ export async function changeSettings({ env = process.env, owner, change }) {
       if (keepRecord) {
         if (saved) notes[file] = saved;
         else delete notes[file];
-        await saveNotes(notes);
+        await saveNotes(notes, env);
       }
       throw error;
     }
     if (!keepRecord && saved) {
       delete notes[file];
-      await saveNotes(notes);
-      await rm(originalFile(file), { force: true });
+      await saveNotes(notes, env);
+      await rm(originalFile(file, env), { force: true });
     }
     return { file, changed, settings: restore ? record.meant : settings };
   });
@@ -131,14 +131,14 @@ function tidy(settings, before, original) {
 // ---------------------------------------------------------------- notes
 
 // The name is from when only the guard existed. People already have this file, so it stays.
-const notesFile = () => join(home(), 'guard-settings.json');
-const originalFile = (file) => join(home(), `guard-original-${createHash('sha256').update(file).digest('hex').slice(0, 16)}`);
+const notesFile = (env) => join(home(env), 'guard-settings.json');
+const originalFile = (file, env) => join(home(env), `guard-original-${createHash('sha256').update(file).digest('hex').slice(0, 16)}`);
 
 /**
  * What we know about one settings file: the original bytes (`null`: there was no file, `undefined`:
  * we don't know) and each feature's note. Returns null when nothing of ours can still be in the file.
  */
-async function recordFrom(saved, file, settings) {
+async function recordFrom(saved, file, settings, env) {
   // The first released guard kept its note directly here, without an `owners` box.
   const { original: hadFile, wrote: _unused, ...oldGuardNote } = saved;
   const owners = isObject(saved.owners) ? saved.owners : { guard: oldGuardNote };
@@ -146,7 +146,7 @@ async function recordFrom(saved, file, settings) {
   let meant = {};
   if (hadFile === true) {
     try {
-      original = await readFile(originalFile(file));
+      original = await readFile(originalFile(file, env));
       meant = parseSettings(original.toString('utf8'), file);
     } catch {
       original = undefined; // the copy is gone or damaged: take our additions out one by one instead
@@ -157,9 +157,9 @@ async function recordFrom(saved, file, settings) {
   return { original, meant, owners };
 }
 
-async function readNotes() {
+async function readNotes(env) {
   try {
-    const notes = JSON.parse(await readFile(notesFile(), 'utf8'));
+    const notes = JSON.parse(await readFile(notesFile(env), 'utf8'));
     if (isObject(notes)) return notes;
   } catch {
     // without a note, "off" still removes our hooks and tidies what they leave empty
@@ -167,16 +167,16 @@ async function readNotes() {
   return {};
 }
 
-async function saveNotes(notes) {
-  await mkdir(home(), { recursive: true, mode: 0o700 });
-  const draft = `${notesFile()}.${process.pid}.new`;
+async function saveNotes(notes, env) {
+  await mkdir(home(env), { recursive: true, mode: 0o700 });
+  const draft = `${notesFile(env)}.${process.pid}.new`;
   await writeFile(draft, JSON.stringify(notes, null, 2), { mode: 0o600 });
-  await rename(draft, notesFile());
+  await rename(draft, notesFile(env));
 }
 
-async function saveOriginal(file, bytes) {
-  await mkdir(home(), { recursive: true, mode: 0o700 });
-  await writeFile(originalFile(file), bytes, { mode: 0o600 });
+async function saveOriginal(file, bytes, env) {
+  await mkdir(home(env), { recursive: true, mode: 0o700 });
+  await writeFile(originalFile(file, env), bytes, { mode: 0o600 });
 }
 
 // ---------------------------------------------------------------- the lock
@@ -186,9 +186,9 @@ const EMPTY_AFTER = 3_000; // a lock with nothing in it this long was left by a 
 const STALE_AFTER = 60_000; // no change takes this long, whoever the number in the lock now belongs to
 
 /** Runs `work` while holding a lock file, so two Compressly commands take turns. */
-async function oneAtATime(work) {
-  const lock = join(home(), 'settings.lock');
-  await mkdir(home(), { recursive: true, mode: 0o700 });
+async function oneAtATime(env, work) {
+  const lock = join(home(env), 'settings.lock');
+  await mkdir(home(env), { recursive: true, mode: 0o700 });
   const mine = `${process.pid} ${randomUUID()}`;
   const giveUpAt = Date.now() + WAIT;
   while (!await claim(lock, mine)) {
@@ -232,24 +232,28 @@ async function clearIfAbandoned(lock, mine) {
   const clearing = `${lock}.clearing`;
   if (!await claim(clearing, mine)) {
     // Left by a command killed in the middle of clearing, which takes well under this long.
-    if (await ageOf(clearing) > WAIT) await rm(clearing, { force: true });
+    const staleClearing = await abandonedHolder(clearing, WAIT);
+    if (staleClearing !== null && await readIfThere(clearing) === staleClearing) await rm(clearing, { force: true });
     return;
   }
   try {
-    if (await isAbandoned(lock)) await rm(lock, { force: true });
+    const stale = await abandonedHolder(lock, STALE_AFTER);
+    if (stale !== null && await readIfThere(lock) === stale) await rm(lock, { force: true });
   } finally {
-    await rm(clearing, { force: true });
+    if (await readIfThere(clearing) === mine) await rm(clearing, { force: true });
   }
 }
 
-async function isAbandoned(lock) {
+/** Returns the exact lock text when the lock is abandoned, or null when live or already gone. */
+async function abandonedHolder(lock, maxAge) {
   const age = await ageOf(lock);
   const holder = await readIfThere(lock);
-  if (holder === null) return false; // already gone
-  if (age > STALE_AFTER) return true;
-  if (!holder.trim()) return age > EMPTY_AFTER;
+  if (holder === null) return null; // already gone
+  if (age > maxAge) return holder;
+  if (!holder.trim()) return age > EMPTY_AFTER ? holder : null;
   const pid = Number.parseInt(holder, 10);
-  return pid > 0 && !isOurProcess(pid);
+  // A non-empty lock without a positive PID cannot belong to a live Compressly command.
+  return !(pid > 0) || !isOurProcess(pid) ? holder : null;
 }
 
 /** How long since the file was written; 0 when it isn't there. A time in the future counts as old too. */
@@ -286,11 +290,23 @@ async function writeSettings({ file, target, text, next, backUp }) {
   await mkdir(dirname(target), { recursive: true });
   let mode = 0o600;
   if (text !== null) {
+    // Check before making the backup, so an aborted write doesn't save someone else's concurrent edit as "before".
+    await refuseIfChanged(target, text);
     mode = (await stat(target)).mode & 0o7777;
-    // Kept from before our first change only, so it is never replaced.
-    if (backUp) await copyFile(target, `${file}.before-compressly`, constants.COPYFILE_EXCL).catch((error) => {
-      if (error.code !== 'EEXIST') throw error;
-    });
+    // Kept from before our first change only, so it is never replaced. If `file` is a link inside a read-only
+    // folder pointing to a writable target, save the backup beside `target` instead.
+    if (backUp) {
+      await copyFile(target, `${file}.before-compressly`, constants.COPYFILE_EXCL).catch(async (error) => {
+        if (error.code === 'EEXIST') return;
+        if ((error.code === 'EACCES' || error.code === 'EROFS') && file !== target) {
+          await copyFile(target, `${target}.before-compressly`, constants.COPYFILE_EXCL).catch((inner) => {
+            if (inner.code !== 'EEXIST') throw inner;
+          });
+          return;
+        }
+        throw error;
+      });
+    }
   }
   await swapIn(target, next, mode, text);
 }

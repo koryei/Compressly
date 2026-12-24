@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { loadConfig, makeProvider } from './config.js';
 import { openProject, estimateTokens } from './repo.js';
 import { Run, JOBS } from './jobs.js';
+import { isModelName } from './guard.js';
 import { makeBill, hotFilesForProject } from './bill.js';
 import { describeBill, describeDiet, describeSimulation } from './describe.js';
 
@@ -29,7 +30,8 @@ Shrink also works on your AI bill, six ways. These look at Claude Code, not your
                                 Also: --undo, --keep a,b
   compressly shrink --compress on
                                 Shorten very large results as they join a conversation,
-                                keeping the full copy. Free: it changes a setting.
+                                keeping the full copy, and note the token cost of large
+                                pictures opened with Read. Free: it changes a setting.
                                 Also: off, status
   compressly shrink --guard on  Have Claude Code shorten long conversations left idle,
                                 and warn before an expensive return. Changes a setting.
@@ -37,7 +39,7 @@ Shrink also works on your AI bill, six ways. These look at Claude Code, not your
   compressly shrink --trial     Redo your past commits with several models and test
                                 each one. THIS COSTS MONEY. It only shows the plan
                                 until you add --yes.
-                                --models <a,b>  --tasks <n>  --budget <dollars>
+                                --models <a,b>  --tasks <1-10>  --budget <up to 100>
 
   --days <n> sets the period for --bill, --simulate and --diet (30 if you leave it out).
   One of these at a time, and only with shrink. None but --trial takes a folder.
@@ -54,6 +56,7 @@ Options
   --json              Print one JSON result, for scripts and agents
   --no-open           Start the window's server without opening it
   --port <number>     Use a fixed port for the window
+  --version           Print the version number
 
 Shrink and protect --fix never edit your folder. Kept changes are saved on their own branch.
 
@@ -138,7 +141,11 @@ const clean = (result) => JSON.parse(JSON.stringify(result), (_, value) => (type
 /** What is wrong with the way --bill, --guard and the rest of the AI-bill commands were asked for, or nothing. */
 function misuse(job, values, words) {
   const uses = USES.filter((use) => values[use] !== undefined);
-  if (uses.length > 1) return `Use one of --${uses.join(' and --')} at a time.`;
+  if (uses.length > 1) {
+    const list = uses.map((use) => `--${use}`);
+    const joined = list.length === 2 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+    return `Use one of ${joined} at a time.`;
+  }
   if (uses.length && job !== 'shrink') return `--${uses[0]} only works with shrink.`;
   if (values.days !== undefined && !['bill', 'simulate', 'diet'].some((use) => values[use] !== undefined)) return '--days works with --bill, --simulate and --diet.';
   const extra = ['models', 'tasks', 'budget', 'yes'].find((option) => values[option] !== undefined);
@@ -152,13 +159,19 @@ function misuse(job, values, words) {
   if (changing && !values.diet) return `--${changing} only works with --diet.`;
   if (values.apply && values.undo) return 'Use --apply or --undo, not both.';
   if (values.undo && values.keep !== undefined) return '--undo takes no --keep: it puts back everything this command hid.';
+  if (values.undo && values.days !== undefined) return '--undo takes no --days: it puts back everything this command hid.';
   if (values.guard !== undefined && !['on', 'off', 'status'].includes(values.guard)) return '--guard takes on, off or status.';
   if (values.compress !== undefined && !['on', 'off', 'status'].includes(values.compress)) return '--compress takes on, off or status.';
-  if (values.days !== undefined && !(/^\d+$/.test(values.days) && values.days >= 1 && values.days <= 365)) return '--days takes a whole number from 1 to 365.';
+  if (values.days !== undefined && !(/^\d+$/.test(values.days) && Number(values.days) >= 1 && Number(values.days) <= 365)) return '--days takes a whole number from 1 to 365.';
   if (values.keep !== undefined && !listOf(values.keep).length) return '--keep takes skill names separated by commas, such as --keep deploy,review.';
-  if (values.tasks !== undefined && !(/^\d+$/.test(values.tasks) && values.tasks >= 1)) return '--tasks takes a whole number, 1 or more.';
-  if (values.budget !== undefined && !(Number(values.budget) > 0 && Number.isFinite(Number(values.budget)))) return '--budget takes an amount in dollars, such as 5.';
-  if (values.models !== undefined && !listOf(values.models).length) return '--models takes model names separated by commas.';
+  if (values.tasks !== undefined && !(/^\d+$/.test(values.tasks) && Number(values.tasks) >= 1 && Number(values.tasks) <= 10)) return '--tasks takes a whole number from 1 to 10.';
+  if (values.budget !== undefined && !(Number(values.budget) > 0 && Number.isFinite(Number(values.budget)) && Number(values.budget) <= 100)) return '--budget takes an amount in dollars above 0 and at most 100, such as 5.';
+  if (values.models !== undefined) {
+    const names = listOf(values.models);
+    if (!names.length) return '--models takes model names separated by commas.';
+    const odd = names.find((model) => !isModelName(model));
+    if (odd !== undefined) return `That isn't a model name: ${String(odd).slice(0, 60)}`;
+  }
   return '';
 }
 
@@ -187,8 +200,8 @@ function compressText(state, asked) {
   const rows = [said];
   if (state.on) {
     rows.push(
-      'A Claude Code hook shortens any result over 12,000 characters before it joins the conversation, and keeps the full copy in a folder beside the conversation.',
-      'Reading files is never shortened, and neither is anything shorter than that.',
+      'A Claude Code hook shortens any result over 12,000 characters before it joins\nthe conversation, and keeps the full copy in a folder beside the conversation.',
+      'Reading files is never shortened, and neither is anything shorter than that.\nFor a large picture opened with Read, it only adds a note of its token cost.',
       'It applies to conversations Claude Code starts from now on.',
     );
   } else rows.push('To turn it on: compressly shrink --compress on');
@@ -217,9 +230,9 @@ async function dietCommand(values, { env, paint, print }) {
 
 /** One line on whether long conversations left idle get shortened. */
 function idleLine({ from, turnedOff }) {
-  if (turnedOff) return 'Shortening idle conversations is turned off in these settings, so that was left alone.';
-  if (!from) return 'To also shorten long conversations left idle, run: compressly shrink --guard on';
-  return `Where Claude Code supports it, a conversation of ${from.toLocaleString('en-US')} tokens or more that sits idle for about an hour is replaced by a summary. T3 Code has its own setting for this.`;
+  if (turnedOff) return 'Shortening idle conversations is turned off in these settings, so that was\nleft alone.';
+  if (!from) return 'To also shorten long conversations left idle, run:\n  compressly shrink --guard on';
+  return `Where Claude Code supports it, a conversation of ${from.toLocaleString('en-US')} tokens or more\nthat sits idle for about an hour is replaced by a summary.\nT3 Code has its own setting for this.`;
 }
 
 async function guardCommand(values, { env, print }) {
@@ -300,9 +313,14 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   const mistake = misuse(job, values, job === 'ask' ? [] : words);
   if (mistake) return wrong(mistake);
 
-  const colour = err.isTTY && !env.NO_COLOR;
-  const paint = { star: (text) => (colour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text), quiet: (text) => (out.isTTY && !env.NO_COLOR ? `\x1b[2m${text}\x1b[0m` : text) };
-  const note = (text) => err.write(`${paint.star('✦')} ${safe(text)}\n`);
+  const outColour = Boolean(out.isTTY && !env.NO_COLOR);
+  const errColour = Boolean(err.isTTY && !env.NO_COLOR);
+  const paint = {
+    star: (text) => (outColour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text),
+    quiet: (text) => (outColour ? `\x1b[2m${text}\x1b[0m` : text),
+  };
+  const errStar = (text) => (errColour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text);
+  const note = (text) => err.write(`${errStar('✦')} ${safe(text)}\n`);
   const kind = values.bill ? 'bill' : values.trial ? 'trial' : values.guard !== undefined ? 'guard'
     : values.simulate ? 'simulate' : values.compress !== undefined ? 'compress' : values.diet ? 'diet' : undefined;
   const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, kind, status: 'failed', error: safe(message) }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };

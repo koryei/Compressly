@@ -1,13 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { serveMcp } from '../src/mcp.js';
-import { makeProject, fakeModel } from './helpers.js';
+import { makeProject, makeTempSync, fakeModel } from './helpers.js';
 
-process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+process.env.COMPRESSLY_HOME = makeTempSync('compressly-home-');
 
 /** Sends messages the way an agent would, and returns every line that came back. */
 async function talk(messages, answer = '') {

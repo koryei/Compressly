@@ -180,8 +180,9 @@ export async function startServer({ port = 0, version, readBill = makeBill, read
     },
   };
 
-  const allowed = (req) => {
-    const given = Buffer.from(String(req.headers['x-compressly'] || new URL(req.url, 'http://x').searchParams.get('key') || ''));
+  const allowed = (req, allowQuery) => {
+    const raw = req.headers['x-compressly'] || (allowQuery ? new URL(req.url, 'http://x').searchParams.get('key') : '') || '';
+    const given = Buffer.from(String(raw));
     return given.length === token.length && timingSafeEqual(given, Buffer.from(token));
   };
 
@@ -205,8 +206,9 @@ export async function startServer({ port = 0, version, readBill = makeBill, read
         return res.end(await readFile(join(WEB, pathname)));
       }
       if (!pathname.startsWith('/api/')) return reply(404, { error: 'Not found.' });
-      if (!allowed(req)) return reply(403, { error: 'Reload the page.' });
-      if (req.method === 'GET' && pathname === '/api/events') {
+      const isEvents = req.method === 'GET' && pathname === '/api/events';
+      if (!allowed(req, isEvents)) return reply(403, { error: 'Reload the page.' });
+      if (isEvents) {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.write(`data: ${JSON.stringify(view())}\n\n`);
         listeners.add(res);
@@ -214,8 +216,21 @@ export async function startServer({ port = 0, version, readBill = makeBill, read
       }
       const name = pathname.slice(5);
       if (req.method !== 'POST' || !Object.hasOwn(actions, name)) return reply(404, { error: 'Not found.' });
-      let body = '';
-      for await (const chunk of req) { body += chunk; if (body.length > 100_000) return reply(413, { error: 'That is too long.' }); }
+      const chunks = [];
+      let bytes = 0;
+      let tooLong = false;
+      for await (const chunk of req) {
+        bytes += chunk.length;
+        if (bytes > 100_000) {
+          tooLong = true;
+          chunks.length = 0;
+          if (bytes > 10_000_000) { req.destroy(); return reply(413, { error: 'That is too long.' }); }
+        } else {
+          chunks.push(Buffer.from(chunk));
+        }
+      }
+      if (tooLong) return reply(413, { error: 'That is too long.' });
+      const body = Buffer.concat(chunks).toString('utf8');
       const result = await actions[name](body ? JSON.parse(body) : {});
       changed();
       reply(200, result || {});

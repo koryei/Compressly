@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -235,4 +235,59 @@ test('when the lock can\'t be written, as on a full disk, no lock is left to blo
   assert.equal(stdout.trim(), 'EFBIG');
   assert.deepEqual([await read(), await readdir(process.env.COMPRESSLY_HOME)], ['{}', []]);
   assert.equal((await setGuard('on', { env })).on, true);
+});
+
+test('explicit env.HOME isolates notes and locks from process.env.COMPRESSLY_HOME', async () => {
+  const globalHome = await temp();
+  process.env.COMPRESSLY_HOME = globalHome;
+  const isolatedHome = await temp();
+  const folder = join(isolatedHome, '.claude');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'settings.json'), '{"a":1}\n');
+  await setCompress('on', { env: { HOME: isolatedHome } });
+  assert.deepEqual(await readdir(globalHome), [], 'global COMPRESSLY_HOME was not touched');
+  assert.ok((await readdir(join(isolatedHome, '.compressly'))).includes('guard-settings.json'));
+});
+
+test('a corrupt lock or dead-PID .clearing lock recovers immediately without waiting 5s', async () => {
+  const homeDir = await temp();
+  const { env } = await claude('{}');
+  const runEnv = { ...env, COMPRESSLY_HOME: homeDir };
+  const lock = join(homeDir, 'settings.lock');
+  await writeFile(lock, '0 bad-pid');
+  await writeFile(`${lock}.clearing`, '999999999 dead');
+  const started = Date.now();
+  assert.equal((await setGuard('on', { env: runEnv })).on, true);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started}ms`);
+});
+
+test('a concurrent edit aborts before writing .before-compressly, and a read-only link dir falls back beside target', { skip: process.platform === 'win32' }, async () => {
+  const { env, file, read } = await claude('{"a": 1}\n');
+  await assert.rejects(changeSettings({
+    env,
+    owner: 'diet',
+    async change(settings) {
+      await writeFile(file, '{"a": 99}\n');
+      settings.b = 2;
+    },
+  }), /Claude Code changed its settings/);
+  assert.equal(await read(), '{"a": 99}\n');
+  await assert.rejects(stat(`${file}.before-compressly`), /ENOENT/);
+
+  if (process.getuid?.() !== 0) {
+    const roDir = join(await temp(), 'ro-claude');
+    const realDir = await temp();
+    await mkdir(roDir, { recursive: true });
+    const target = join(realDir, 'real-settings.json');
+    const linkPath = join(roDir, 'settings.json');
+    await writeFile(target, '{"a": 1}\n');
+    await symlink(target, linkPath);
+    await chmod(roDir, 0o555);
+    try {
+      await setCompress('on', { env: { CLAUDE_CONFIG_DIR: roDir, COMPRESSLY_HOME: await temp() } });
+      assert.equal(await readFile(`${target}.before-compressly`, 'utf8'), '{"a": 1}\n');
+    } finally {
+      await chmod(roDir, 0o755);
+    }
+  }
 });

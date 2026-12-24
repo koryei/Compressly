@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { runHook, setGuard } from '../src/sentry.js';
-import { lines } from './helpers.js';
+import { lines, makeTemp } from './helpers.js';
 
-const temp = () => mkdtemp(join(tmpdir(), 'compressly-guard-'));
+const temp = () => makeTemp('compressly-guard-');
 // Nothing here may reach the real home folder, even if the code under test has a bug.
 process.env.HOME = await temp();
 process.env.COMPRESSLY_HOME = await temp();

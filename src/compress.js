@@ -5,8 +5,8 @@
 //
 // The hook runs inside another program, so its first rule is to never get in the way: anything
 // unexpected means it prints nothing and Claude Code carries on with the result as it was.
-import { lstat, mkdir, open, rm, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { lstat, mkdir, open, realpath, rm, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BIG_INPUT = 20 * 1024 * 1024; // more than this is not read at all
@@ -44,17 +44,20 @@ export async function runCompressHook({ input, output, env = process.env }) {
 async function shortened({ tool_name: tool, tool_input: toolInput, tool_response: response, session_id: session, tool_use_id: use, transcript_path: transcript }) {
   if (![session, use].every((name) => typeof name === 'string' && SAFE_NAME.test(name))) return null;
   if (typeof transcript !== 'string' || !isAbsolute(transcript) || !transcript.endsWith('.jsonl')) return null;
-  if (!(await stat(transcript)).isFile() || !(await lstat(dirname(transcript))).isDirectory()) return null;
+  // Reject "." and ".." segments and any symlink anywhere in the transcript path so we never follow links outside it.
+  if (transcript.split(/[\\/]/).some((part) => part === '.' || part === '..')) return null;
+  if (!(await lstat(transcript)).isFile() || !(await lstat(dirname(transcript))).isDirectory()) return null;
+  if (await realpath(transcript) !== resolve(transcript)) return null;
 
   const { shorten, fullText, FULL_COPY } = await import('./shorten.js');
   const result = shorten({ tool, input: toolInput, response });
   // Claude Code ignores a replacement of another shape, and one without the path would lose the rest.
-  if (!result || !sameShape(response, result.response) || !JSON.stringify(result.response).includes(FULL_COPY)) return null;
+  if (!result || !sameShape(response, result.response) || !fullText({ tool, response: result.response }).includes(FULL_COPY)) return null;
   const full = fullText({ tool, response });
   if (typeof full !== 'string' || !full) return null;
 
   const path = await saveCopy(join(dirname(transcript), session), `compressly-${use}.txt`, full);
-  return { updatedToolOutput: withPath(result.response, FULL_COPY, path) };
+  return { updatedToolOutput: withPath(tool, result.response, FULL_COPY, path) };
 }
 
 /**
@@ -93,12 +96,13 @@ function sameShape(before, after) {
     && keys.every((key) => Object.hasOwn(after, key) && sameShape(before[key], after[key]));
 }
 
-/** The same value with the placeholder swapped for the real path, wherever it appears in any text. */
-function withPath(value, placeholder, path) {
-  if (typeof value === 'string') return value.split(placeholder).join(path);
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map((item) => withPath(item, placeholder, path));
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withPath(item, placeholder, path)]));
+/** Replaces the placeholder only inside the text fields that `shorten()` writes into, leaving other fields untouched. */
+function withPath(tool, value, placeholder, path) {
+  const swap = (text) => (typeof text === 'string' ? text.split(placeholder).join(path) : text);
+  if (tool === 'Bash') return { ...value, stdout: swap(value.stdout), stderr: swap(value.stderr) };
+  if (tool === 'WebFetch') return typeof value === 'string' ? swap(value) : { ...value, result: swap(value.result) };
+  if (typeof value === 'string') return swap(value);
+  return value.map((block) => (block?.type === 'text' && typeof block.text === 'string' ? { ...block, text: swap(block.text) } : block));
 }
 
 /** A short note when a picture Claude just opened is large enough to matter. */

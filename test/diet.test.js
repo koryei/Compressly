@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { mkdir, mkdtemp, readFile, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyDiet, makeDiet, undoDiet } from '../src/diet.js';
+import { changeSettings } from '../src/settings.js';
 import { readLogs } from '../src/logs.js';
 import { priceOf } from '../src/prices.js';
 
-const temp = () => mkdtemp(join(tmpdir(), 'compressly-diet-'));
+const made = [];
+const temp = async () => made[made.push(await mkdtemp(join(tmpdir(), 'compressly-diet-'))) - 1];
+test.after(() => Promise.all(made.map((dir) => rm(dir, { recursive: true, force: true }))));
 // Nothing here may reach the real home folder, even if the code under test has a bug.
 process.env.HOME = await temp();
 process.env.COMPRESSLY_HOME = await temp();
@@ -476,4 +479,67 @@ test('a skill typed as /name counts as used, and so do the two other ways of say
   ]);
   assert.deepEqual(plan.skills.unused, [], 'nothing used is ever offered for hiding');
   assert.deepEqual(plan.skills.tooNew, []);
+});
+
+test('a second apply with nothing new preserves the applied count', async (t) => {
+  const { env } = await machine(t, { skills: plainSkills(), settings: '{}\n', logs: threeDays({ listing: listingOf(Object.values(SAID)), skills: ['gamma'] }) });
+  const first = await applyDiet({ now: NOW, env });
+  assert.deepEqual([first.changed, first.applied], [true, 2]);
+  const second = await applyDiet({ now: NOW, env });
+  assert.equal(second.changed, false);
+  assert.deepEqual(second.hidden, []);
+  assert.equal(second.applied, 2);
+});
+
+test('reserved prototype keys and control characters in skill names are ignored', async (t) => {
+  const { env, overrides } = await machine(t, {
+    skills: Object.fromEntries([
+      ['__proto__', skillFile({ name: '__proto__', description: 'bad' })],
+      ['constructor', skillFile({ name: 'constructor', description: 'bad' })],
+      ['bad\u202ename', skillFile({ description: 'bidi' })],
+      ['alpha', skillFile({ description: ALPHA })],
+    ]),
+    settings: '{}\n',
+    logs: threeDays({ listing: listingOf([SAID.alpha]) }),
+  });
+  const plan = await makeDiet({ now: NOW, env });
+  assert.deepEqual(plan.skills.unused.map((s) => s.name), ['alpha']);
+  const applied = await applyDiet({ now: NOW, env });
+  assert.deepEqual(await overrides(), { alpha: 'user-invocable-only' });
+  assert.equal(applied.applied, 1);
+});
+
+test('corrupt guard-settings.json does not break makeDiet, and profiles stay isolated', async (t) => {
+  const listed = listingOf(Object.values(SAID));
+  const sharedHome = await temp();
+  const one = await machine(t, { skills: plainSkills(), settings: '{}\n', logs: threeDays({ listing: listed, skills: ['gamma'] }) });
+  const two = await machine(t, { skills: plainSkills(), settings: '{}\n', logs: threeDays({ listing: listed, skills: ['gamma'] }) });
+  one.env.COMPRESSLY_HOME = sharedHome;
+  two.env.COMPRESSLY_HOME = sharedHome;
+
+  await applyDiet({ now: NOW, env: one.env });
+  assert.equal((await makeDiet({ now: NOW, env: one.env })).applied, 2);
+  assert.equal((await makeDiet({ now: NOW, env: two.env })).applied, 0, 'another profile does not inherit applied count');
+
+  await writeFile(join(sharedHome, 'guard-settings.json'), '{not valid json');
+  const plan = await makeDiet({ now: NOW, env: one.env });
+  assert.equal(plan.applied, 0);
+});
+
+test('a user override written while applyDiet waits for the lock is never claimed or undone', async (t) => {
+  const { env, overrides } = await machine(t, { skills: plainSkills(), settings: '{}\n', logs: threeDays({ listing: listingOf(Object.values(SAID)), skills: ['gamma'] }) });
+  const raced = changeSettings({
+    env,
+    owner: 'guard',
+    async change(settings) {
+      await new Promise((done) => setTimeout(done, 150));
+      settings.skillOverrides = { ...(settings.skillOverrides || {}), alpha: 'off' };
+    },
+  });
+  const [applied] = await Promise.all([applyDiet({ now: NOW, env }), raced]);
+  assert.deepEqual(applied.hidden, ['beta']);
+  assert.deepEqual(await overrides(), { alpha: 'off', beta: 'user-invocable-only' });
+  const undone = await undoDiet({ env });
+  assert.deepEqual(undone.hidden, ['beta']);
+  assert.deepEqual(await overrides(), { alpha: 'off' });
 });

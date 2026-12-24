@@ -56,7 +56,7 @@ export function frontCost(request, tokens)              // dollars this request 
 // src/simulate.js
 export function simulate(requests, { since, ratioMeasured }) // pure -> { dollars, unpriced, scenarios: [{ id, title, what, catch, changes, dollars, after, difference, share }] }
          // difference = dollars - after: positive costs less, negative costs MORE and is shown as such
-export async function makeSimulation({ days, now, env })// -> { job:'shrink', kind:'simulate', status:'done', days, pricesReadOn, from, to, requests, dollars, unpriced, scenarios, skipped }
+export async function makeSimulation({ days, now, env })// -> { job:'shrink', kind:'simulate', status:'done', days, pricesReadOn, from, to, requests, dollars, unpriced, ratioMeasured, scenarios, skipped }
 // src/settings.js  (one safe way to change Claude Code's settings.json; used by guard, compress and diet)
 export async function readSettings(env)                 // -> { file, target, text, settings }
 export async function changeSettings({ env, owner, change }) // owner 'guard'|'compress'|'diet'; change(settings, note, file) edits both in place -> { file, changed, settings }
@@ -101,7 +101,7 @@ export async function applyDiet({ env, keep, days, now }) ; export async functio
 - [x] `node --test` passes; planted secrets never appear in any output.
 - [x] Two reviewers who wrote none of it: one on the numbers, one on safety.
 - [x] The hook seen working in a real Claude Code session against a stand-in API.
-- [x] Pull request open on top of #16, not merged: #17.
+- [x] Pull request #17 merged on top of #16.
 
 ---
 

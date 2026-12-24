@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, symlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openProject } from '../src/repo.js';
 import { Run } from '../src/jobs.js';
 import { Workshop } from '../src/workshop.js';
 import { runCheck } from '../src/shell.js';
-import { makeProject, fakeModel, lines, SAMPLE } from './helpers.js';
+import { makeProject, makeTempSync, fakeModel, lines, SAMPLE } from './helpers.js';
 
-process.env.COMPRESSLY_HOME = mkdtempSync(join(tmpdir(), 'compressly-home-'));
+process.env.COMPRESSLY_HOME = makeTempSync('compressly-home-');
 
 const merge = { kind: 'duplicate', title: 'One total', why: 'Same loop twice.', commit: 'refactor: share the total', edits: [{ path: 'src/invoice.js', find: SAMPLE['src/invoice.js'].trim(), replace: "export { cartTotal as invoiceAmount } from './cart.js';" }] };
 const unused = { kind: 'unused', title: 'Old total', why: 'Nothing calls it.', commit: 'refactor: drop old total', edits: [{ path: 'src/cart.js', find: '\nexport function oldTotal(items) {\n  return items.length;\n}\n', replace: '' }] };
@@ -103,7 +103,7 @@ test('blocks changes a fooled model might make', async () => {
 
 test('refuses to write through a folder that links outside the project', async () => {
   const { root, git } = await makeProject();
-  symlinkSync(mkdtempSync(join(tmpdir(), 'outside-')), join(root, 'linked'));
+  symlinkSync(makeTempSync('outside-'), join(root, 'linked'));
   git('add', 'linked'); git('commit', '-q', '-m', 'chore: link');
   const model = await fakeModel(lines({ kind: 'slow', title: 'x', edits: [{ path: 'linked/a.js', create: 'x' }] }));
   const project = await openProject(root);
@@ -157,7 +157,7 @@ test("a project's own commit rules can refuse a change", async () => {
 });
 
 test('a check that fails at random is run again before a change is blamed', async () => {
-  const flag = join(mkdtempSync(join(tmpdir(), 'flaky-')), 'seen');
+  const flag = join(makeTempSync('flaky-'), 'seen');
   const result = await runCheck(tmpdir(), `test -e "${flag}" || { touch "${flag}"; exit 1; }`);
   assert.equal(result.ok, true);
   assert.equal(result.shaky, true);

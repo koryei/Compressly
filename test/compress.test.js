@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setCompress } from '../src/compress.js';
 import { setGuard } from '../src/sentry.js';
 
 const made = [];
-const temp = async () => made[made.push(await mkdtemp(join(tmpdir(), 'compressly-compress-'))) - 1];
+const temp = async () => made[made.push(await realpath(await mkdtemp(join(tmpdir(), 'compressly-compress-')))) - 1];
 test.after(() => Promise.all(made.map((folder) => rm(folder, { recursive: true, force: true }))));
 // Nothing here may reach the real home folder, even if the code under test has a bug.
 process.env.HOME = await temp();
@@ -76,6 +76,11 @@ test('anything small, odd or unsafe prints nothing and exits 0', async () => {
   const linked = await event();
   await mkdir(join(dirname(linked.transcript_path), 'session-1'));
   await symlink(outside, join(dirname(linked.transcript_path), 'session-1', 'tool-results'));
+  const linkedParent = join(await temp(), 'linked-parent');
+  await symlink(outside, linkedParent);
+  await writeFile(join(outside, 'talk.jsonl'), '{}\n');
+  await mkdir(join(outside, 'sub'));
+  await writeFile(join(outside, 'sub', 'talk.jsonl'), '{}\n');
 
   const cases = {
     small: await event({ tool_response: bash('fine\n') }),
@@ -86,6 +91,9 @@ test('anything small, odd or unsafe prints nothing and exits 0', async () => {
     'another event': await event({ hook_event_name: 'PreToolUse' }),
     'folder that can\'t be written': locked,
     'linked results folder': linked,
+    'linked parent via dot segment': await event({ transcript_path: `${linkedParent}/./talk.jsonl` }),
+    'linked parent via dotdot segment': await event({ transcript_path: `${linkedParent}/sub/../talk.jsonl` }),
+    'linked ancestor with real subdir': await event({ transcript_path: join(linkedParent, 'sub', 'talk.jsonl') }),
     'session with a path in it': await event({ session_id: '../../x' }),
     'tool use with a path in it': await event({ tool_use_id: '../../x' }),
     'no session': await event({ session_id: undefined }),
@@ -97,10 +105,22 @@ test('anything small, odd or unsafe prints nothing and exits 0', async () => {
   for (const [name, sent] of Object.entries(cases)) {
     assert.deepEqual(await hook(sent), { out: '', errors: '', code: 0 }, name);
   }
-  assert.deepEqual(await readdir(outside), []);
+  assert.deepEqual((await readdir(outside)).sort(), ['sub', 'talk.jsonl']);
+  assert.deepEqual(await readdir(join(outside, 'sub')), ['talk.jsonl']);
   await chmod(dirname(locked.transcript_path), 0o700);
   assert.deepEqual(await readdir(dirname(cases['session with a path in it'].transcript_path)), ['talk.jsonl']);
   assert.deepEqual(await readdir(dirname(cases['tool use with a path in it'].transcript_path)), ['talk.jsonl']);
+});
+
+test('the full-copy placeholder is only filled into shortened text fields, not unrelated ones', async () => {
+  const { FULL_COPY } = await import('../src/shorten.js');
+  const sent = await event({
+    tool_response: { stdout: LOG, stderr: 'a warning\n', extra: FULL_COPY, interrupted: false, isImage: false },
+  });
+  const short = JSON.parse((await hook(sent)).out).hookSpecificOutput.updatedToolOutput;
+  assert.ok(short.stdout.includes(copyOf(sent)));
+  assert.equal(short.extra, FULL_COPY);
+  assert.equal(short.stderr, 'a warning\n');
 });
 
 /** The first bytes of a PNG, which is all that says how big it is. */

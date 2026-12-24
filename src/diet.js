@@ -29,6 +29,8 @@ const HIDE = 'user-invocable-only'; // Claude doesn't see the skill, and /name s
 // Names are printed, so only plain ones are passed on, exactly like the log reader does.
 const PLAIN_NAME = /^(?=.*\w)[\w.:-]{1,64}$/;
 const PLAIN_FILE = /^[\w. -]{1,60}$/;
+const BAD_NAME = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/;
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 // ---------------------------------------------------------------- the three commands
 
@@ -115,8 +117,8 @@ export async function applyDiet({ env = process.env, keep, days = 30, now = Date
     throw new Error(`The logs hold only ${found}, and hiding a skill needs ${DAYS_NEEDED}. Nothing was changed: a skill used once a month would look unused here.`);
   }
 
-  const adding = plan.skills.unused.map((row) => row.name);
-  const written = { hidden: [] };
+  const adding = plan.skills.unused.map((row) => row.name).filter((name) => !RESERVED_KEYS.has(name));
+  const written = { hidden: [], applied: plan.applied, added: 0 };
   const { changed, file: where } = await changeSettings({
     env,
     owner: 'diet',
@@ -125,19 +127,29 @@ export async function applyDiet({ env = process.env, keep, days = 30, now = Date
       // Nothing to hide: the person's file and our note are left exactly as they are, so a command that
       // has nothing to do doesn't change their settings or leave a note that undo would have to chase.
       if (!adding.length) return;
-      const overrides = (settings.skillOverrides ??= {});
+      const prior = Array.isArray(note.names) ? note.names : [];
+      const newlyAdded = [];
+      const existing = isObject(settings.skillOverrides) ? settings.skillOverrides : null;
       for (const name of adding) {
-        // A value the person set themselves is theirs, even if the plan thought this skill unused.
-        if (!Object.hasOwn(overrides, name)) overrides[name] = HIDE;
+        // A value the person set themselves (even between plan and lock) is theirs and never claimed by us.
+        if (existing && Object.hasOwn(existing, name)) continue;
+        newlyAdded.push(name);
       }
-      const mine = new Set([...(Array.isArray(note.names) ? note.names : []), ...adding]);
+      if (!newlyAdded.length) {
+        written.applied = prior.filter((name) => existing?.[name] === HIDE).length;
+        return;
+      }
+      const overrides = (settings.skillOverrides ??= {});
+      for (const name of newlyAdded) overrides[name] = HIDE;
+      const mine = new Set([...prior, ...newlyAdded]);
       note.names = [...mine];
+      written.added = newlyAdded.length;
       written.hidden = note.names.filter((name) => overrides[name] === HIDE);
+      written.applied = written.hidden.length;
     },
   });
-  // With nothing added there is nothing to report, even if the file was rewritten with the same content.
-  const hidden = written.hidden;
-  return { ...plan, mode: 'apply', file: where, changed: changed && hidden.length > 0, hidden, applied: hidden.length };
+  // With nothing added there is nothing to report, while `applied` still reflects how many are already hidden.
+  return { ...plan, mode: 'apply', file: where, changed: changed && written.added > 0, hidden: written.hidden, applied: written.applied };
 }
 
 /** Takes back only the names this command added, and only where the value is still ours. */
@@ -192,7 +204,7 @@ async function skillsOnDisk(config) {
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
   const found = [];
   for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue; // .trash and its like are not skills
+    if (entry.name.startsWith('.') || RESERVED_KEYS.has(entry.name) || BAD_NAME.test(entry.name)) continue; // .trash, prototype keys and control chars are not skills
     // A folder here may be a link to the real skill, so the target decides whether it is a folder at all.
     const dir = join(folder, entry.name);
     const info = await stat(dir).catch(() => null);
@@ -475,13 +487,18 @@ function notAnObject(settings, file) {
  * Only the names are used; the note's other fields are none of our business here.
  */
 async function ours(env, overrides) {
-  const notes = JSON.parse(await readFile(join(home(), 'guard-settings.json'), 'utf8').catch(() => '{}'));
+  let notes = {};
+  try {
+    const parsed = JSON.parse(await readFile(join(home(env), 'guard-settings.json'), 'utf8'));
+    if (isObject(parsed)) notes = parsed;
+  } catch {
+    return [];
+  }
+  const file = resolve(configFolder(env), 'settings.json');
+  const note = notes[file]?.owners?.diet ?? {};
   const names = new Set();
-  for (const record of Object.values(isObject(notes) ? notes : {})) {
-    const note = record?.owners?.diet ?? {};
-    for (const name of Array.isArray(note.names) ? note.names : []) {
-      if (overrides[name] === HIDE) names.add(name);
-    }
+  for (const name of Array.isArray(note.names) ? note.names : []) {
+    if (Object.hasOwn(overrides, name) && overrides[name] === HIDE) names.add(name);
   }
   return [...names];
 }

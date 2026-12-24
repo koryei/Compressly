@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { logFolders, readLogs } from '../src/logs.js';
+import { isSecretFile } from '../src/repo.js';
 import { lines } from './helpers.js';
 
 const at = (seconds) => new Date(Date.UTC(2026, 11, 1, 12, 0, seconds)).toISOString();
@@ -556,4 +557,34 @@ test('a skill is seen however it was used, and one use is not counted twice', as
   const { skills } = await read(t, { 'shop/one.jsonl': history, 'shop/fork.jsonl': history.map((line) => ({ ...line, sessionId: 's2', forkedFrom: { sessionId: 's1' } })) });
   // The fork repeats the list kept after a compaction under its own session, so that one is counted again.
   assert.deepEqual(Object.fromEntries(skills), { typed: 1, tool: 1, marked: 1, earlier: 2 });
+});
+
+test('secret file detection catches .env variants, trailing slashes, and leaves plain env and examples alone', async (t) => {
+  for (const secret of ['.env', '.env.local', 'dir/secret.env', 'prod.env.staging']) assert.equal(isSecretFile(secret), true, secret);
+  for (const ok of ['env', 'src/env', '.env.example', 'secret.env.example', 'src/env.js']) assert.equal(isSecretFile(ok), false, ok);
+
+  const found = await read(t, {
+    'shop/one.jsonl': [
+      answer('a', 1, {
+        cwd: '/home/me/.T3/scratch/SECRET_PROMPT_NAME',
+        parts: [
+          call('t1', 'Read', { file_path: '/home/me/.T3/scratch/SECRET_PROMPT_NAME/.env\\' }),
+          call('t2', 'Read', { file_path: '/home/me/.T3/scratch/SECRET_PROMPT_NAME/secret.env' }),
+          call('t3', 'Read', { file_path: '/home/me/.T3/scratch/SECRET_PROMPT_NAME/env' }),
+        ],
+      }),
+      result(2, 't1', 'x'),
+      result(2, 't2', 'x'),
+      result(2, 't3', 'x'),
+      answer('b', 3, { cwd: '/home/me/.T3/scratch/SECRET_PROMPT_NAME' }),
+    ],
+    'shop/two.jsonl': [
+      answer('c', 4, { cwd: '/home/me/work/bad\u001b[31m\u202ename' }),
+    ],
+  });
+  const { b, c } = byId(found);
+  assert.equal(b.project, 'T3 Code scratch');
+  assert.deepEqual(b.added.map((item) => item.file), [undefined, undefined, 'env']);
+  assert.ok(!JSON.stringify(found).includes('SECRET_PROMPT_NAME'));
+  assert.equal(c.project, 'bad[31mname');
 });

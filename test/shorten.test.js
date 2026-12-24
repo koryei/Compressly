@@ -558,6 +558,93 @@ test('shortenLogged answers with the characters left, or null', () => {
   assert.equal(shortenLogged({ tool: 'Bash', text: 4 }), null);
 });
 
+test('ANSI colored failures, tab-indented details, HTTP 4xx/5xx, fractions and anomaly stems survive', () => {
+  // Colored failures (semicolon SGR, colon SGR, C1 CSI), colored diffs, HTTP errors incl. trailing period, and tab indents.
+  keepsWhatMatters('pytest', (i) => `\x1b[32mPASS\x1b[0m tests/case_${i}.py ok`, [
+    many(10, (i) => `\x1b[31mE       assert ${i} == ${i + 1}\x1b[0m`),
+    many(10, (i) => `\x1b[38:5:196mE       colon assert ${i} == ${i + 1}\x1b[0m`),
+    many(10, (i) => `\x9b31mE       c1 assert ${i} == ${i + 1}\x9b0m`),
+    many(10, (i) => `    \x1b[31m-   "total": ${i}\x1b[0m`),
+    many(10, (i) => `\x1b[33mMakefile:${10 + i}: warning\x1b[0m`),
+    many(10, (i) => `    error: failure ${i}\n\tdetail line ${i}`.split('\n')).flat(),
+    many(10, (i) => `GET /api/orders/${i} 503 12ms`),
+    many(10, (i) => `POST /api/pay/${i} 404.`),
+  ]);
+  // Fractions and rare anomaly stems stay distinct from competing repeated healthy lines.
+  keepsWhatMatters('npm test', (i) => `batch ${i} completed 10/10 tasks`, [['batch 999 completed 0/10 tasks']]);
+  keepsWhatMatters('npm test', (i) => `record ${i} is_healthy`, [['record 999 is_stale']]);
+  // A 50-line log (>12 KB, under the roomiest 30+40 window) still shortens on tighter ROOM passes.
+  const medium = many(50, (i) => `ok ${i} - ${'passing test output padding '.repeat(12)}`).join('\n');
+  assert.ok(bash(medium, 'npm test'), '50-line log over 12 KB should still shorten');
+  // Non-zero exitCode (number or numeric string) or truthy isError leaves the log untouched.
+  const longLog = many(900, passing).join('\n');
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: 1 } }), null);
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: '1' } }), null);
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', exitCode: 'err' } }), null);
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', isError: true } }), null);
+  assert.equal(shorten({ tool: 'Bash', input: { command: 'npm test' }, response: { stdout: longLog, stderr: '', isError: 'yes' } }), null);
+  // Redraw-only shortening does not say "0 lines ... left out".
+  const redrawOnly = `step 1 done\n${'downloading 10%\rdownloading 50%\r'.repeat(500)}downloading 100%\n`;
+  const redrawn = bash(redrawOnly, 'npm install');
+  assert.ok(redrawn && !/0 lines?/.test(redrawn.response.stdout), redrawn?.response.stdout.slice(0, 200));
+});
+
+test('command parser blocks quote escapes, file-reading pipes, process substitution and sneak flags', () => {
+  const longLog = many(900, passing).join('\n');
+  const blocked = [
+    'echo "hello\\" && npm test',
+    'npm test | tail -n 5000 /etc/passwd',
+    'npm test | head -n 5000 /etc/hosts',
+    'npm test | head -n 5 < /etc/passwd',
+    'npm test | tail -n 5 0< /etc/passwd',
+    'npm test | bundle exec head -n 5 < /etc/passwd',
+    'npm test | uv run head -n 5 < /etc/passwd',
+    'npm test | poetry run tail -n 5 < /etc/passwd',
+    'npm test | docker exec ctr head -n 5 < /etc/passwd',
+    'bash dump.sh -c "npm test"',
+    'npm test >(/bin/cat)',
+    'node --eval="console.log(1)" --test',
+    'node --import=./dump.js --test',
+    'docker compose --project-directory build logs',
+    'npx jest cat big.txt',
+    'make --just-print',
+    'make --eval="x: ; @cat /etc/passwd" all',
+    'make --ev="x: ; @cat /etc/passwd" all',
+    'cmake -P script.cmake',
+    'go test -exec "cat /etc/passwd" ./...',
+    './gradlew -I init.gradle build',
+    'pytest --setup-show',
+  ];
+  for (const command of blocked) assert.equal(bash(longLog, command), null, command);
+  assert.ok(bash(longLog, 'npm test | head -n 5 < /dev/null'), '/dev/null stdin redirect stays allowed');
+});
+
+test('CommonMark inline backticks and tildes do not hijack WebFetch code fences', () => {
+  const nav = Array.from({ length: 40 }, (_, i) => `- [Link ${i}](https://example.com/${i})`).join('\n');
+  const body = Array.from({ length: 260 }, (_, i) => `Paragraph ${i} with enough ordinary prose to pass the page limit cleanly.`).join('\n');
+  const page = `# Top\n\n\`\`\`inline code\`\`\`\n~~~inline tilde~~~\n\n${body}\n\n## After inline\n\n${nav}\n`;
+  const made = web(page);
+  assert.ok(made, 'inline backticks/tildes must not lock the rest of the page into an unclosed fence');
+  assert.ok(made.response.result.includes('## After inline'), 'heading after inline backticks stays visible in outline');
+});
+
+test('MCP hardening: unicode __proto__, malformed HTML entities, versioned read tools and bare mcp__', () => {
+  // Escaped __proto__ key is caught after decoding.
+  assert.equal(mcp(`{"\\u005f_proto__":{},"rows":${JSON.stringify(padding)}}`), null);
+  // Versioned read tool name still stays whole.
+  assert.equal(mcp(padding, 'mcp__fs__read_file__v2'), null);
+  // Bare "mcp__" with no server name is ignored.
+  assert.equal(mcp(padding, 'mcp__'), null);
+  // Malformed HTML entities never throw or silently drop differing HTML.
+  const oddHtml = rows(30, (i) => ({ id: i, body: 'text '.repeat(60), body_html: `<p>&#abcd; &#x110000; ${'text '.repeat(60)}</p>`, long: 'z'.repeat(3_000) }));
+  const made = jsonOf(mcp({ rows: oddHtml }));
+  assert.ok(made.rows[0].body_html.includes('&#abcd;'));
+  // A long field inside a record replaced by same_as_above does not falsely report long-text cuts.
+  const shared = { id: 1, name: 'x', body: 'x'.repeat(2_000) };
+  const deduped = mcp({ item: shared, rows: rows(30, () => ({ item: shared })) });
+  assert.ok(deduped && deduped.response[0].text.includes('identical repeats') && !deduped.response[0].text.includes('the middle of long texts'));
+});
+
 // ---------------------------------------------------------------- speed
 
 test('200 KB and hostile spacing take under 200 ms each', () => {

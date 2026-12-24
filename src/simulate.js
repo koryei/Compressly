@@ -218,28 +218,32 @@ function askedOnReturn(extra) {
  * `after` is what your own conversations looked like right after compacting: their usual size, and how much of it
  * was still read from the cache (the instructions and tools at the front don't change, so they aren't saved again).
  */
-function summariseAt(limit, after, summary) {
+function summariseAt(limit, after, summary, since) {
   return (session) => {
     if (session[0].side) return null;
     const start = session.find((request) => request.start)?.start.tokens;
     const size = after?.size ?? (start ?? Math.min(...session.map(contextOf))) + ASSUMED_GROWTH;
     if (size > limit - ROOM) return null;
     let held = 0;
+    let replacedInPeriod = false;
     return (request, before) => {
       if (request.compacted && held <= 0) {
         held = 0;
+        replacedInPeriod = false;
         return { forget: true };
       }
       const earlier = before ? contextOf(before) - held : 0;
       if (earlier > limit) {
         held = contextOf(request) - size;
+        replacedInPeriod = request.at >= since;
         const row = resized(request, before, size, size - (after?.cached ?? 0));
         return { row, extra: sideRequest(before, earlier, summary), kicks: 1, forget: true };
       }
       if (request.compacted) {
-        // Skipped: this conversation carries on. Your real summary isn't among the listed requests, but the ones
-        // made here are charged, so the one that now never happens is taken off at the same price.
-        const spared = sideRequest(before, contextOf(before), summary);
+        // Skipped: this conversation carries on. Only credit the spared real summary when the earlier summary
+        // that made it unnecessary was also paid inside this period, so a period never goes negative.
+        const spared = replacedInPeriod ? sideRequest(before, contextOf(before), summary) : 0;
+        replacedInPeriod = false;
         // After a break longer than the cache lives, the whole conversation is saved again.
         const arriving = before.output + tokensAdded(request);
         const now = earlier + arriving;
@@ -287,7 +291,7 @@ function replay(sessions, since, follow) {
       before = request;
     }
   }
-  return { after, changes };
+  return { after: Math.max(0, after), changes };
 }
 
 const median = (numbers) => {
@@ -410,7 +414,7 @@ export function simulate(requests, { since = -Infinity, ratioMeasured = false } 
     attempt(`compact-${limit / 1000}`, `Compact at ${comma(limit)} tokens`,
       `A main conversation is summarised once it passes ${comma(limit)} tokens: the summary is ${length}, and the conversation carries on at ${downTo}.`,
       `What a summary loses, and reading files again afterwards, isn't counted, and your own compactions are repeated only where these hadn't already made the conversation smaller. The result swings widely with how much a summary keeps: ${swing}.`,
-      summariseAt(limit, usual, summary ?? SUMMARY));
+      summariseAt(limit, usual, summary ?? SUMMARY, since));
   }
 
   return { dollars, unpriced, scenarios };
@@ -432,7 +436,7 @@ export async function makeSimulation({ days = 30, now = Date.now(), env = proces
 
   return {
     job: 'shrink', kind: 'simulate', status: 'done', days, pricesReadOn: PRICES_READ_ON,
-    from: times.reduce((a, b) => Math.min(a, b)), to: times.reduce((a, b) => Math.max(a, b)), requests: inPeriod.length,
+    from: times.reduce((a, b) => Math.min(a, b)), to: times.reduce((a, b) => Math.max(a, b)), requests: inPeriod.length, ratioMeasured,
     ...simulate(requests, { since, ratioMeasured }),
     skipped: { files: missingFiles, lines: unreadable },
   };

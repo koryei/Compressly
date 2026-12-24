@@ -19,21 +19,24 @@ export function pictureSize(base64) {
   const text = base64.trim();
   if (text.length === 0) return null;
 
-  // Read the start only, cut at a group of 4 characters so it still decodes.
-  const start = text.slice(0, FIRST_READ - (FIRST_READ % 4));
+  // Strip line breaks (such as 76-char MIME wrapping) before slicing to a multiple of 4 base64 characters.
+  const head = text.slice(0, FIRST_READ * 2).replace(/\s+/g, '');
+  const limit = Math.min(head.length, FIRST_READ);
+  const start = head.slice(0, limit - (limit % 4));
   const size = read(start);
   if (size !== null) return size;
-  if (start.length === text.length) return null;
+  if (head.length < FIRST_READ && text.length <= FIRST_READ * 2) return null;
 
   // A JPEG writes its size after whatever comes first, often a big EXIF block from a phone or a
   // camera, so it is the one format worth reading whole. Every other format is settled by now.
-  return startsLikeJpeg(start) ? read(text) : null;
+  return startsLikeJpeg(start) ? read(text.replace(/\s+/g, '')) : null;
 }
 
 /** The same picture shape with its long edge at most `longest` pixels. Never makes a picture bigger. */
 export function shrunk(size, longest) {
   const [width, height] = Array.isArray(size) ? size : [];
-  if (!(width >= 1) || !(height >= 1)) return null;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || !(width >= 1) || !(height >= 1)) return null;
+  if (!Number.isFinite(longest)) return null;
   const target = Math.round(longest);
   if (!(target >= 1)) return null; // a longest edge that means nothing tells us nothing
   const across = Math.round(width);
@@ -47,7 +50,7 @@ export function shrunk(size, longest) {
 /** What one picture costs a model in tokens, after Claude has shrunk it to fit that model's limits. */
 export function pictureTokens(size, model) {
   const [width, height] = Array.isArray(size) ? size : [];
-  if (!(width >= 1) || !(height >= 1)) return 0; // no readable size means no tokens we can claim
+  if (!Number.isFinite(width) || !Number.isFinite(height) || !(width >= 1) || !(height >= 1)) return 0; // no readable size means no tokens we can claim
   const [fittedWidth, fittedHeight] = fitted(width, height, isHighTier(model) ? HIGH : STANDARD);
   return tokensFor(fittedWidth, fittedHeight);
 }
@@ -65,7 +68,9 @@ function isHighTier(model) {
 
 /** The version in a model's name: 'claude-opus-4-7' is 4.7, 'claude-3-5-sonnet' is 3.5, 'claude-opus-4' is 4.0. */
 function versionOf(model) {
-  const parts = plainModel(model ?? '').toLowerCase().split(/[-_. ]+/);
+  // Strip Vertex "@date", context marks "[200k]" / "[1m]", Bedrock "-v1:0", and 8-digit release dates first.
+  const stripped = plainModel(String(model ?? '').replace(/\[[^\]]*\]$/, '').replace(/@[\w.-]+$/, '').replace(/-v\d+:\d+$/i, ''));
+  const parts = stripped.toLowerCase().split(/[-_. ]+/);
   const at = parts.findIndex((part) => /^\d+$/.test(part));
   if (at === -1) return [null, null];
   const minor = /^\d+$/.test(parts[at + 1] ?? '') ? Number(parts[at + 1]) : 0;
@@ -165,13 +170,13 @@ function jpeg(data) {
     while (data[at + 1] === 0xff) at++; // extra 0xff bytes are padding and mean nothing
     const marker = data[at + 1];
     at += 2;
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) continue; // these carry no length
-    if (marker === 0xda) return null; // the picture itself starts here, so the size came too late
+    if (marker === 0xd9 || marker === 0xda) return null; // end of image or picture data starts here: size came too late
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue; // these carry no length
     if (at + 1 >= data.length) return null;
     const length = be16(data, at);
     if (length < 2) return null;
     if (isSof(marker)) {
-      if (at + 6 >= data.length) return null;
+      if (length < 7 || at + 6 >= data.length) return null;
       // After the length comes the sample depth, then the height, then the width.
       return [be16(data, at + 5), be16(data, at + 3)];
     }
@@ -196,14 +201,14 @@ function webp(data) {
     return [le24(data, 24) + 1, le24(data, 27) + 1];
   }
   if (magicAt(data, 12, 'VP8L')) {
-    // The lossless form packs both sides into four bytes, 14 bits each, again one less.
-    if (data.length < 25) return null;
+    // The lossless form starts with 0x2f, then packs both sides into four bytes, 14 bits each, again one less.
+    if (data.length < 25 || data[20] !== 0x2f) return null;
     const bits = le24(data, 21) | (data[24] << 24);
     return [(bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1];
   }
   if (magicAt(data, 12, 'VP8 ')) {
-    // The lossy form starts with a three-byte frame tag, a fixed start code, then both sides.
-    if (data.length < 30) return null;
+    // The lossy form starts with a three-byte frame tag (bit 0 = 0 for a keyframe), a fixed start code, then both sides.
+    if (data.length < 30 || (data[20] & 1) !== 0) return null;
     if (data[23] !== 0x9d || data[24] !== 0x01 || data[25] !== 0x2a) return null;
     return [le16(data, 26) & 0x3fff, le16(data, 28) & 0x3fff];
   }

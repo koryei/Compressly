@@ -19,7 +19,7 @@ const MUST_SAVE = 0.25; // we only replace a result when at least this share goe
  */
 export function shorten({ tool, input, response } = {}) {
   try {
-    const kind = tool === 'Bash' ? 'log' : tool === 'WebFetch' ? 'page' : String(tool).startsWith('mcp__') ? 'data' : null;
+    const kind = tool === 'Bash' ? 'log' : tool === 'WebFetch' ? 'page' : /^mcp__.+$/.test(String(tool)) ? 'data' : null;
     if (!kind) return null;
     const text = fullText({ tool, response });
     // A text that already holds our placeholder or our marks could not be marked without confusion.
@@ -49,7 +49,7 @@ export function fullText({ tool, response } = {}) {
       const page = typeof response === 'string' ? response : response?.result;
       return typeof page === 'string' ? page : '';
     }
-    if (!tool.startsWith('mcp__')) return '';
+    if (!/^mcp__.+$/.test(String(tool))) return '';
     if (typeof response === 'string') return response;
     return response.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n');
   } catch {
@@ -95,11 +95,26 @@ function withoutReturns(line) {
 
 // ---------------------------------------------------------------- Bash: build, test and install logs
 
+// ANSI escape codes (including colon-separated SGR and 8-bit C1 CSI) are stripped before judging a line so coloured failures, diffs and file paths are never missed.
+const ANSI = /(?:\x1b\[|\x9b)[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const stripAnsi = (text) => (text.includes('\x1b') || text.includes('\x9b') ? text.replace(ANSI, '') : text);
+// Expand leading tabs to 8-column terminal tab stops so a tab-indented detail line stays deeper than space indents.
+function indentOf(line) {
+  let width = 0;
+  for (const ch of line) {
+    if (ch === ' ') width++;
+    else if (ch === '\t') width += 8 - (width % 8);
+    else break;
+  }
+  return width;
+}
+
 // What a reader must see. Deliberately broad: a false alarm costs a few characters; a missed
 // failure misleads the reader.
 const FAILURE = new RegExp([
-  'error|err!|^ {0,8}ERR\\b|exception|fail|fatal|panic|traceback|abort|killed|segmentation fault|core dumped|undefined reference',
+  'error|err!|^ {0,8}ERR\\b|exception|fail|fatal|panic|traceback|abort|killed|segmentation fault|segfault|core dumped|undefined reference',
   'denied|refused|time[ds]?[ _-]?out|cannot|can\'t|could ?n[o\']t|unable|not[ _]found|missing|conflict|rejected|not ok',
+  'mismatch|crash(?:ed)?|\\boom\\b|corrupt(?:ed)?',
   'destroyed|replaced|deleted|[✖✗✘✕×●❌⨯]',
   'warn|invalid|unhandled|unresolved|not met|undefined:|declared and not used|too many arguments|no such file|data race|multiple definition',
   'exit(?:ed)?(?: with)?(?: code| status)?[ :=]{0,3}-?[1-9]',
@@ -107,8 +122,8 @@ const FAILURE = new RegExp([
   '^E {3}', // pytest's explanation lines
   '^[ \\t]{0,12}[ew]: ', // Kotlin's errors and warnings
 ].join('|'), 'i');
-// A place in a file, "path.ext:12" or "path.ext(12,5)": compilers and tests point at problems this way.
-const POSITION = /[\w-]\.[A-Za-z]\w{0,7}(?::\d|\(\d{1,9},\d{1,9}\))/;
+// A place in a file: "path.ext:12", "path.ext(12)", "path.ext(12,5)", "Makefile:12:", or Python's File "path", line 12.
+const POSITION = /[\w-]\.[A-Za-z]\w{0,15}(?::\d|\(\d{1,9}(?:,\d{1,9})?\))|\b(?:Makefile|Dockerfile|Jenkinsfile|Vagrantfile|Rakefile|Gemfile|Procfile|Justfile):\d|\bFile "[^"\n]+", line \d/;
 // Lines of a comparison: added, removed, or pointed at. Not the "---" that go test starts a result with.
 const COMPARED = /^[ \t]*(?:\+(?!\+\+)|-(?!--)|>(?: {3}| +\d+ \|))/;
 // How the run as a whole went: a label and its number alone (not "test 4 ok"), or "12 passed".
@@ -122,24 +137,30 @@ const REPEATS = 8; // a kind of line seen fewer times than this is never left ou
 const LONG_LINE = 500; // nor is a line longer than this
 const WORD = /[^\s()[\]{},;:="'<>|]+/g;
 const WEB_REQUEST = /\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|HTTP|status)\b/i;
+const HTTP_BAD = /(?<![\w.])[45]\d\d(?!\w|\.\d)/;
+// Status stems inside snake_case / camelCase identifiers that keep rare anomalous lines distinct from healthy ones.
+const ANOMALY_STEM = /err|fail|warn|corrupt|mismatch|crash|broken|invalid|bad|denied|refus|miss|lost|leak|stale|dirty|timeout|panic|abort|segfault|oom/i;
 
 /** One word of a line with what changes from line to line taken out. Plain words are what tell lines apart, so they stay. */
 function general(word) {
+  // Numeric fractions such as "0/10" vs "10/10" carry zero-vs-nonzero meaning and are not file paths.
+  if (/^\d+\/\d+$/.test(word)) return word.replace(/\d+/g, (number) => (number === '0' ? '0' : '9'));
   if (/[/\\]/.test(word)) return '\x01'; // a path
   if (/^(?:0x[0-9a-f]+|(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{6,})$/i.test(word)) return '\x02'; // a hex id
-  // A name from code: camelCase, snake_case, file.ext. Words all in capitals are usually states, so they stay.
-  if (/[a-z]/.test(word) && /[a-z][A-Z]|_[A-Za-z0-9]|[A-Za-z]\.[A-Za-z]/.test(word)) return '\x03';
+  // A name from code: camelCase, snake_case, file.ext. Keep words carrying anomaly stems or all-caps states.
+  if (/[a-z]/.test(word) && /[a-z][A-Z]|_[A-Za-z0-9]|[A-Za-z]\.[A-Za-z]/.test(word) && !ANOMALY_STEM.test(word)) return '\x03';
   return word.replace(/\d+(?:\.\d+)*/g, (number) => (number === '0' ? '0' : '9')); // "0 files" is not "7 files"
 }
 
 /** The kind of a line, or null when it has to be treated as one of a kind. */
 function kindOf(line) {
-  if (line.length > LONG_LINE) return null;
-  const shape = line.replace(WORD, general).replace(/\s+/g, ' ').trim();
+  const plain = stripAnsi(line);
+  if (plain.length > LONG_LINE) return null;
+  const shape = plain.replace(WORD, general).replace(/\s+/g, ' ').trim();
   // With no plain word left (a lone name, a row of dots) we can't say two lines are alike.
   if (shape && !/[A-Za-z]{2}/.test(shape)) return null;
   // In a request log the 404 or 500 is the point.
-  const failed = WEB_REQUEST.test(line) ? /(?<![\w.])[45]\d\d(?![\w.])/.exec(line)?.[0] : undefined;
+  const failed = WEB_REQUEST.test(plain) ? HTTP_BAD.exec(plain)?.[0] : undefined;
   return failed ? `${shape} ${failed}` : shape;
 }
 
@@ -156,8 +177,8 @@ function mustKeep(lines) {
   let block = Infinity; // the indent of the line whose indented details we are inside
   let captured = false; // inside what pytest saved from a failing test
   lines.forEach((line, i) => {
-    const bare = line.replace(DOCKER_STEP, '');
-    const indent = bare.length - bare.trimStart().length;
+    const bare = stripAnsi(line).replace(DOCKER_STEP, '');
+    const indent = indentOf(bare);
     captured = /^-{3,} Captured /.test(bare) || (captured && !/^(?:_{3}|={3})/.test(bare));
     if (captured || TOTALS.test(bare) || COMPARED.test(bare)) keep[i] = true;
     // Everything indented under a failure belongs to it (stack frames, a diff, a code excerpt), and
@@ -166,7 +187,8 @@ function mustKeep(lines) {
       keep[i] = true;
       if (bare.trim() && indent <= block) block = Infinity;
     }
-    if (!FAILURE.test(bare) && !POSITION.test(bare)) return;
+    const httpError = WEB_REQUEST.test(bare) && HTTP_BAD.test(bare);
+    if (!FAILURE.test(bare) && !POSITION.test(bare) && !httpError) return;
     block = Math.min(block, indent);
     for (let near = Math.max(0, i - 2); near <= Math.min(lines.length - 1, i + 2); near++) keep[near] = true;
   });
@@ -186,11 +208,12 @@ function lastRedraw(line) {
   if (!line.includes('\r')) return line;
   const pieces = line.split('\r');
   const last = pieces.pop();
-  const label = new Set(wordsOf(last));
+  const label = new Set(wordsOf(stripAnsi(last)));
   const onlyProgress = (piece) => {
-    if (!piece.trim()) return true;
-    const words = wordsOf(piece);
-    return PROGRESS.test(piece) && !FAILURE.test(piece) && words.length <= 4 && words.every((word) => label.has(word));
+    const clean = stripAnsi(piece);
+    if (!clean.trim()) return true;
+    const words = wordsOf(clean);
+    return PROGRESS.test(clean) && !FAILURE.test(clean) && words.length <= 4 && words.every((word) => label.has(word));
   };
   return pieces.every(onlyProgress) ? last : line;
 }
@@ -219,8 +242,10 @@ function cutLog({ lines, end, must }, first, [head, tail]) {
 
 function shortenLog(input, response, text) {
   const { stdout, stderr } = response;
-  // Claude Code kept it elsewhere, it never finished, or it is a picture: not ours to touch.
-  if (response.isImage || response.interrupted || response.persistedOutputPath || response.backgroundTaskId) return null;
+  // Claude Code kept it elsewhere, it failed, never finished, or is a picture: not ours to touch.
+  const hasExit = response.exitCode !== undefined && response.exitCode !== null && response.exitCode !== '';
+  if (response.isImage || response.interrupted || response.persistedOutputPath || response.backgroundTaskId
+    || Boolean(response.isError) || (hasExit && Number(response.exitCode) !== 0)) return null;
   if (commandKind(input?.command) !== 'log') return null;
 
   const prepare = (stream) => {
@@ -237,10 +262,14 @@ function shortenLog(input, response, text) {
     const main = cutLog(out, 1, room);
     const errors = err && cutLog(err, errStart, room);
     const dropped = main.dropped + (errors?.dropped ?? 0);
-    const redraws = out.redrawn || err?.redrawn ? ' Redrawn progress lines show their last state.' : '';
-    const what = `${comma(dropped)} lines of kinds that repeat many times were left out, so an unusual line should still be here, `
-      + 'but open the copy if something seems missing; each mark gives their line numbers.';
-    const made = noted('Bash', text.length, `${what}${redraws}`,
+    const redrawn = Boolean(out.redrawn || err?.redrawn);
+    if (!dropped && !redrawn) continue;
+    const redraws = redrawn ? 'Redrawn progress lines show their last state.' : '';
+    const what = dropped
+      ? `${comma(dropped)} lines of kinds that repeat many times were left out, so an unusual line should still be here, `
+        + `but open the copy if something seems missing; each mark gives their line numbers.${redraws ? ` ${redraws}` : ''}`
+      : redraws;
+    const made = noted('Bash', text.length, what,
       (note) => ({ ...response, stdout: `${note}\n${main.text}`, stderr: errors ? errors.text : stderr }));
     if (made.after <= SMALLEST) return made;
   }
@@ -268,9 +297,9 @@ const NPX = new Set(['jest', 'vitest', 'tsc', 'eslint', 'playwright', 'mocha', '
 // A script or script name that says what it is: "run-tests.sh", "build:prod". Not "latest".
 const NAMED = /(?:^|[-_.:])(?:tests?|build|lint|check|typecheck|compile|install|ci)(?:$|[-_.:])/i;
 // A target or script name with one of these hands you something to read, whatever else it says.
-const SHOWS = /print|show|dump|list|logs|export|report|config|propert|dependenc|tree|env|data|help|effective|tasks|projects/i;
+const SHOWS = /print|show|dump|list|logs|export|report|config|propert|dependenc|tree|env|data|help|effective|tasks|projects|read|inspect|view|\bcat\b|explain|\binfo\b/i;
 // Options that turn a builder into something that prints content to be read.
-const PRINTS = /^--?(?:print|show|list|dump|dry-run|help|collect|json|version|fixtures|markers|(?:co|report)(?:=|$))/i;
+const PRINTS = /^--?(?:print|show|list|dump|dry-run|just-print|help|collect|json|version|fixtures|markers|explain|setup-show|(?:co|report)(?:=|$))/i;
 // Options that stand alone. Any other option before a subcommand may be taking the next word as its value.
 const ALONE = /^(?:\+[\w.-]+|-[yqsvr]+|--(?:yes|quiet|silent|verbose|no-color|offline|prefer-offline|no-progress|recursive|workspaces|frozen-lockfile|immutable)|--[\w-]+=.*)$/;
 
@@ -306,29 +335,38 @@ function commandKind(command, depth = 0) {
 
 /** A command split where the shell would split it, quotes respected. Null when it runs things we can't see. */
 function commandParts(command) {
-  if (/`|\$\(|<<|<\(/.test(command)) return null;
+  if (/`|\$\(|<<|<\(|>\(/.test(command)) return null;
   const parts = [];
   let words = [];
   let word = null;
   let quote = '';
   let piped = false;
-  let toFile = false; // the word after > or < is a file name, not something that runs
+  let toFile = ''; // 'in' after <, 'out' after > or &>
+  let readsStdin = false;
   const endWord = () => {
     if (word === null) return;
-    if (toFile) toFile = false;
-    else words.push(word);
+    if (toFile) {
+      if (toFile === 'in' && word !== '/dev/null') readsStdin = true;
+      toFile = '';
+    } else words.push(word);
     word = null;
   };
   const endPart = (pipe) => {
     endWord();
-    if (words.length) parts.push({ words, piped });
+    if (toFile === 'in') readsStdin = true;
+    toFile = '';
+    if (words.length) parts.push({ words, piped, readsStdin });
     words = [];
     piped = pipe;
+    readsStdin = false;
   };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
     if (quote) {
-      if (ch === quote) quote = '';
+      if (quote === '"' && ch === '\\' && i + 1 < command.length) {
+        const next = command[++i];
+        if (next !== '\n') word += next;
+      } else if (ch === quote) quote = '';
       else word += ch;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
@@ -342,7 +380,7 @@ function commandParts(command) {
       if (/^\d$/.test(word)) word = null; // the 2 in 2>&1
       endWord();
       while ('>&'.includes(command[i + 1] ?? 'x')) i++;
-      toFile = true;
+      toFile = ch === '<' ? 'in' : 'out';
     } else if (';&|()\n'.includes(ch)) {
       const doubled = (ch === '&' || ch === '|') && command[i + 1] === ch;
       endPart(ch === '|' && !doubled);
@@ -358,7 +396,20 @@ function commandParts(command) {
   return parts;
 }
 
-function partKind({ words, piped }, depth) {
+/** True when `head` or `tail` only reads stdin with numeric limits and names no file operands. */
+function stdinFilterOnly(args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (/^-[nc]$/.test(arg) || arg === '--lines' || arg === '--bytes') {
+      if (!/^[+-]?\d+[bkmgtKMGTP]*$/.test(args[++i] ?? '')) return false;
+    } else if (/^-(?:[nc][+-]?\d+|\d+|[qvz]+)$/.test(arg) || /^\+\d+$/.test(arg) || /^--(?:lines|bytes)=[+-]?\d+[bkmgtKMGTP]*$/.test(arg) || /^--(?:quiet|silent|verbose|zero-terminated)$/.test(arg)) {
+      continue;
+    } else return false;
+  }
+  return true;
+}
+
+function partKind({ words, piped, readsStdin = false }, depth) {
   let at = 0;
   let env = false;
   while (at < words.length) {
@@ -376,12 +427,12 @@ function partKind({ words, piped }, depth) {
   if (program === 'export') return args.length && args.every((arg) => /^[A-Za-z_]\w*=/.test(arg)) ? 'harmless' : null;
   if (program === 'set') return /^[-+]/.test(args[0] ?? '') && !/^[-+]o?$/.test(args.join(' ')) ? 'harmless' : null;
   const name = program.slice(program.lastIndexOf('/') + 1);
-  if (name === 'head' || name === 'tail') return piped ? 'harmless' : null;
+  if (name === 'head' || name === 'tail') return piped && !readsStdin && stdinFilterOnly(args) ? 'harmless' : null;
   if (depth > 2 || program.startsWith('-') || forPrograms(args) || args.some((arg) => PRINTS.test(arg))) return null;
 
   const log = (yes) => (yes ? 'log' : null);
   const script = (file = '') => log(runs(file.slice(file.lastIndexOf('/') + 1)));
-  const inner = (rest) => (rest.length ? partKind({ words: rest, piped }, depth + 1) : null);
+  const inner = (rest) => (rest.length ? partKind({ words: rest, piped, readsStdin }, depth + 1) : null);
   const after = (word) => args.slice(args.indexOf(word) + 1);
   /** The arguments from the script's name on, past options known to take no value. */
   const fromScript = (alone) => {
@@ -390,8 +441,9 @@ function partKind({ words, piped }, depth) {
   };
 
   if (['bash', 'sh', 'zsh', 'dash'].includes(name)) {
-    const c = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
-    return c >= 0 ? commandKind(args[c + 1], depth + 1) : script(fromScript(/^-[exuv]+$/)[0]);
+    const rest = fromScript(/^-[exuv]+$/);
+    if (/^-[a-z]*c$/.test(rest[0] ?? '')) return commandKind(rest[1], depth + 1);
+    return rest[0]?.startsWith('-') ? null : script(rest[0]);
   }
   if (name === 'python' || name === 'python3') {
     const [first, module, ...rest] = fromScript(/^-[uBOIEsSqbdv]+$/);
@@ -400,13 +452,15 @@ function partKind({ words, piped }, depth) {
     return log(['pytest', 'unittest', 'build'].includes(module));
   }
   if (name === 'node') {
-    const rest = fromScript(/^--(?:test(?:-[\w-]+)?|enable-source-maps|no-warnings|trace-warnings|expose-gc|experimental-[\w-]+|[\w-]+=.*)$/);
-    if (rest[0]?.startsWith('-')) return null; // -e, -p, or an option we don't know
+    const rest = fromScript(/^--(?:test(?:-[\w-]+)?|enable-source-maps|no-warnings|trace-warnings|expose-gc|max-old-space-size=\d+|conditions=[\w.-]+|env-file=.*|experimental-(?:strip-types|vm-modules|test-[\w-]+))$/);
+    if (rest[0]?.startsWith('-')) return null; // -e, -p, --eval=..., --import=... or an option we don't know
     // After the script's name, --test is the script's own business.
     return args.slice(0, args.length - rest.length).includes('--test') ? 'log' : script(rest[0]);
   }
   if (name === 'npx' || name === 'bunx') {
     const tool = subcommand(args);
+    const tail = tool ? after(tool) : [];
+    if (tail.some((arg) => !arg.startsWith('-') && SHOWS.test(arg))) return null;
     return log(NPX.has(tool) && !args.includes('list'));
   }
   if ((name === 'uv' || name === 'poetry') && subcommand(args) === 'run') return inner(after('run'));
@@ -422,19 +476,31 @@ function partKind({ words, piped }, depth) {
   if (name === 'uv' && sub === 'pip') return log(subcommand(after('pip')) === 'install');
   if (name === 'docker' && sub === 'exec') {
     let rest = after('exec');
-    while (rest[0]?.startsWith('-')) rest = rest.slice(/^(-e|-w|-u|--env|--workdir|--user)$/.test(rest[0]) ? 2 : 1);
+    while (rest[0]?.startsWith('-')) {
+      const flag = rest[0];
+      if (/^-(?:[itd]+|i?t?d?)$/.test(flag) || /^--(?:interactive|tty|detach|privileged)$/.test(flag) || /^--(?:env|env-file|workdir|user)=/.test(flag)) rest = rest.slice(1);
+      else if (/^(?:-e|-w|-u|--env|--env-file|--workdir|--user)$/.test(flag)) rest = rest.slice(2);
+      else return null;
+    }
     return inner(rest.slice(1)); // the first word left names the container
   }
   if (name === 'docker' && sub === 'compose') {
     let rest = after('compose');
-    while (rest[0]?.startsWith('-')) rest = rest.slice(/^(-f|-p|--file|--project-name|--profile|--env-file)$/.test(rest[0]) ? 2 : 1);
+    while (rest[0]?.startsWith('-')) {
+      const flag = rest[0];
+      if (/^--(?:compatibility|dry-run|all-resources)$/.test(flag) || /^--(?:file|project-name|project-directory|profile|env-file|progress|ansi)=/.test(flag)) rest = rest.slice(1);
+      else if (/^(?:-f|-p|--file|--project-name|--project-directory|--profile|--env-file|--progress|--ansi)$/.test(flag)) rest = rest.slice(2);
+      else return null;
+    }
     return log(['build', 'pull', 'up'].includes(rest[0]));
   }
   if (name === 'docker' && sub === 'buildx') return log(['build', 'bake'].includes(subcommand(after('buildx'))));
-  if (name === 'make' && args.some((arg) => /^-[a-z]*[np]/.test(arg))) return null;
+  if (name === 'make' && args.some((arg) => /^-[a-z]*[npE]|^--ev(?:a(?:l)?)?(?:=|$)/.test(arg))) return null;
   if (name === 'ninja' && args.includes('-t')) return null; // ninja's own tools for looking things up
   if (name === 'tox' && (args.includes('-l') || ['config', 'list', 'l', 'c'].includes(sub))) return null;
-  if (name === 'cmake' && args.some((arg) => /^-[ELN]|^--system-information/.test(arg))) return null;
+  if (name === 'cmake' && args.some((arg) => /^-[ELNP]|^--system-information/.test(arg))) return null;
+  if (name === 'go' && args.some((arg) => /^--?(?:tool)?exec(?:=|$)/.test(arg))) return null;
+  if ((name === 'gradle' || name === 'gradlew') && args.some((arg) => /^-I|^--init-script(?:=|$)/.test(arg))) return null;
   if (name === 'xcodebuild' && args.some((arg) => /^-(?:show|list|version|usage|help|export)/.test(arg))) return null;
   if (TAKES_TARGETS.has(name) && args.some((arg) => !arg.startsWith('-') && SHOWS.test(arg))) return null;
   if ((name === 'jest' || name === 'vitest') && args.includes('list')) return null;
@@ -451,15 +517,26 @@ const MENU = 8; // this many link-only lines in a row are a menu
 const LINK_ONLY = /^[ \t]*(?:[-*+] +)?\[[^\][]*\]\([^()]*\)[ \t]*$/;
 const isLink = (line) => line.length < 2_000 && LINK_ONLY.test(line);
 
-/** For each line: is it part of a code block, and is the block still open after it? */
+/** For each line: is it part of a code block, and is the block still open after it? Follows CommonMark fence rules. */
 function fences(lines) {
   let open = '';
   return lines.map((line) => {
-    const fence = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    const inside = open !== '' || fence !== undefined;
-    if (fence && !open) open = fence;
-    else if (fence && fence[0] === open[0] && fence.length >= open.length) open = '';
-    return { inside, stillOpen: open !== '' };
+    const match = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!open) {
+      if (match) {
+        const [, fence, rest] = match;
+        // Backtick info strings cannot contain backticks (CommonMark), and a single-line ~~~...~~~ span is treated as prose.
+        const opens = fence[0] === '`' ? !rest.includes('`') : !/~{3,}/.test(rest);
+        if (opens) {
+          open = fence;
+          return { inside: true, stillOpen: true };
+        }
+      }
+      return { inside: false, stillOpen: false };
+    }
+    // A closing fence uses the same marker, at least as long, with only optional trailing whitespace.
+    if (match && match[1][0] === open[0] && match[1].length >= open.length && /^[ \t]*$/.test(match[2])) open = '';
+    return { inside: true, stillOpen: open !== '' };
   });
 }
 
@@ -530,7 +607,10 @@ const LEFT_OUT = {
 };
 
 function shortenData(tool, response, before) {
-  if (KEEP_WHOLE.test(tool.slice(tool.lastIndexOf('__') + 2))) return null;
+  // Check the whole tool name after the server prefix ("mcp__server__<tool>"), even when the tool itself contains "__".
+  const afterServer = tool.indexOf('__', 5);
+  const namePart = afterServer >= 0 ? tool.slice(afterServer + 2) : tool.slice(5);
+  if (KEEP_WHOLE.test(namePart)) return null;
   const blocks = typeof response === 'string' ? [{ type: 'text', text: response }] : response;
   if (!Array.isArray(blocks) || !blocks.every(isRecord)) return null;
 
@@ -542,7 +622,9 @@ function shortenData(tool, response, before) {
     // Text that isn't JSON, or JSON we would write back differently, means hands off.
     const json = JSON.parse(block.text);
     if (!faithful(block.text)) return null;
-    slimmed.push(JSON.stringify(slim(json, state, { depth: 0, key: '', inList: false }).value));
+    const made = slim(json, state, { depth: 0, key: '', inList: false });
+    for (const reason of made.left) state.left.add(reason);
+    slimmed.push(JSON.stringify(made.value));
   }
   if (!slimmed.some((next, i) => next !== null && next !== blocks[i].text)) return null;
 
@@ -556,10 +638,9 @@ function shortenData(tool, response, before) {
 /**
  * False when reading and writing this JSON again would change it: a number that would be spelled
  * differently (1.50, or an id with more digits than a float holds), a key written twice or one
- * that would move, or `__proto__`.
+ * that would move, or `__proto__` (escaped or plain).
  */
 function faithful(text) {
-  if (text.includes('__proto__')) return false;
   const open = [];
   for (const [token, colon] of text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"([ \t\r\n]*:)?|[{}]|-?\d[\d.eE+-]*/g)) {
     if (token === '{') open.push(new Set());
@@ -567,7 +648,7 @@ function faithful(text) {
       if (!sameOrder(open.pop())) return false;
     } else if (colon !== undefined) {
       const key = JSON.parse(token.slice(0, -colon.length));
-      if (open.at(-1).has(key)) return false;
+      if (key === '__proto__' || open.at(-1).has(key)) return false;
       open.at(-1).add(key);
     } else if (token[0] !== '"' && String(Number(token)) !== token) return false;
   }
@@ -582,19 +663,21 @@ function sameOrder(keys) {
 
 /**
  * A smaller copy of one value. `id` stands for the ORIGINAL value: two values get the same number
- * only when they are deeply identical, without building ever longer strings to compare.
+ * only when they are deeply identical, without building ever longer strings to compare. `left` holds
+ * only the kinds of cuts that actually survive in the returned value.
  */
 function slim(value, state, { depth, key, inList }) {
   if (Array.isArray(value)) {
     const list = inList || (value.length >= 3 && value.every(isRecord));
     const items = value.map((item) => slim(item, state, { depth: depth + 1, key, inList: list }));
-    return { value: items.map((item) => item.value), id: state.id(`[${items.map((item) => item.id)}`) };
+    const left = new Set();
+    for (const item of items) for (const reason of item.left) left.add(reason);
+    return { value: items.map((item) => item.value), id: state.id(`[${items.map((item) => item.id)}`), left };
   }
   if (!isRecord(value)) {
     const id = state.id(JSON.stringify(value));
-    if (!inList || typeof value !== 'string' || value.length <= LONG_TEXT) return { value, id };
-    state.left.add('cuts');
-    return { value: middleOut(value), id };
+    if (!inList || typeof value !== 'string' || value.length <= LONG_TEXT) return { value, id, left: new Set() };
+    return { value: middleOut(value), id, left: new Set(['cuts']) };
   }
   const fields = Object.entries(value).map(([name, held]) => [name, held, slim(held, state, { depth: depth + 1, key: name, inList })]);
   const id = state.id(`{${fields.map(([name, , made]) => `${JSON.stringify(name)}:${made.id}`)}`);
@@ -604,20 +687,23 @@ function slim(value, state, { depth, key, inList }) {
     // A single record was asked for by name, so only repeats inside lists are pointed back.
     // A record of one or two fields is shorter than the note that would point back to it.
     if (inList && fields.length > 2 && state.seen.has(same)) {
-      state.left.add('repeats');
       const name = typeof value.name === 'string' ? { name: value.name } : typeof value.title === 'string' ? { title: value.title } : {};
-      return { value: { id: value.id, ...name, same_as_above: true }, id };
+      return { value: { id: value.id, ...name, same_as_above: true }, id, left: new Set(['repeats']) };
     }
     state.seen.add(same);
   }
-  const out = {};
+  const out = Object.create(null);
+  const left = new Set();
   for (const [name, held, made] of fields) {
     // Outside lists and near the top, "nothing here" is often the answer itself: next_cursor: null.
-    if (inList && depth > 2 && isEmpty(held)) state.left.add('empties');
-    else if (inList && isHtmlTwin(value, name)) state.left.add('twins');
-    else out[name] = made.value;
+    if (inList && depth > 2 && isEmpty(held)) left.add('empties');
+    else if (inList && isHtmlTwin(value, name)) left.add('twins');
+    else {
+      out[name] = made.value;
+      for (const reason of made.left) left.add(reason);
+    }
   }
-  return { value: out, id };
+  return { value: out, id, left };
 }
 
 /** The start and end of a long text. The end is often where the point is. */
@@ -643,9 +729,10 @@ function isHtmlTwin(record, name) {
   // A link, a tick box, a struck-out word or an attachment says something the plain text may not.
   if (/<[a-z!/?]/i.test(untagged)) return false;
   const text = even(untagged
-    .replace(/&(#x?[0-9a-f]{1,6}|[a-z]{2,6});/gi, (whole, code) => {
-      if (code[0] !== '#') return ENTITIES[code.toLowerCase()] ?? whole;
-      return String.fromCodePoint(Number(code[1].toLowerCase() === 'x' ? `0${code.slice(1)}` : code.slice(1)));
+    .replace(/&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|([a-z]{2,6}));/gi, (whole, hex, dec, named) => {
+      if (named) return ENTITIES[named.toLowerCase()] ?? whole;
+      const point = hex ? Number.parseInt(hex, 16) : Number.parseInt(dec, 10);
+      return Number.isInteger(point) && point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : whole;
     }));
   const plain = base === null ? [record.plain_text, record.text, record.markdown]
     : [record[base], record[`${base}_text`], record[`${base}_plain_text`]];

@@ -3,17 +3,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { makeProject } from './helpers.js';
+import { makeProject, makeTemp } from './helpers.js';
 import { openProject } from '../src/repo.js';
 import { addsPower, trialLaunch, checkTrialPath } from '../src/guard.js';
 import { Trial, trialResult, describeTrial, runClaude } from '../src/trial.js';
 
-process.env.COMPRESSLY_HOME = await mkdtemp(join(tmpdir(), 'compressly-home-'));
+process.env.COMPRESSLY_HOME = await makeTemp('compressly-home-');
 
 const ADD = 'export const add = (a, b) => a + b;\n';
 const DOUBLE = `${ADD}export const double = (n) => n * 2;\n`;
@@ -24,7 +24,7 @@ const suite = (name, ...cases) => `import test from 'node:test';\nimport assert 
 
 /** A project whose history holds two real tasks, one commit that proves nothing, and one with only words. */
 async function history() {
-  const outside = join(await mkdtemp(join(tmpdir(), 'compressly-outside-')), 'private.txt');
+  const outside = join(await makeTemp('compressly-outside-'), 'private.txt');
   await writeFile(outside, 'not part of the project\n');
   const { root, git } = await makeProject({
     '.gitignore': 'node_modules/\n',
@@ -167,7 +167,7 @@ test('changing what judges the work does not count as solving it', async () => {
 
 test('code with a power the real commit did not need is never run', async () => {
   const repo = await history();
-  const proof = join(await mkdtemp(join(tmpdir(), 'compressly-proof-')), 'it-ran');
+  const proof = join(await makeTemp('compressly-proof-'), 'it-ran');
   const sneaky = `import { execSync } from 'node:child_process';\nexecSync('touch ${proof}');\n${RIGHT}`;
   const { launch } = standIn(({ write }) => write('src/math.js', sneaky));
   const trial = new Trial({ project: repo.project, check: 'node --test', models: ['a'], tasks: 1, launch });
@@ -209,7 +209,7 @@ test("a trial's check never sees keys", async () => {
 
 test('closing the terminal stops the model and removes the copy', { skip: process.platform === 'win32' }, async () => {
   const repo = await history();
-  const bin = await mkdtemp(join(tmpdir(), 'compressly-bin-'));
+  const bin = await makeTemp('compressly-bin-');
   const mark = join(bin, 'pid');
   await writeFile(join(bin, 'claude'), `#!/bin/sh\necho $$ > ${mark}.new\nmv ${mark}.new ${mark}\nsleep 60\n`, { mode: 0o755 });
   const command = fileURLToPath(new URL('../bin/compressly.js', import.meta.url));

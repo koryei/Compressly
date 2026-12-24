@@ -4,7 +4,10 @@ import { mkdir, readFile, writeFile, rename, chmod } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export const home = () => process.env.COMPRESSLY_HOME || join(homedir(), '.compressly');
+// Precedence: explicit env.COMPRESSLY_HOME, explicit env.HOME/.compressly, process.env.COMPRESSLY_HOME (for partial env overrides), then homedir()/.compressly.
+export const home = (env = process.env) => env.COMPRESSLY_HOME
+  || (env.HOME ? join(env.HOME, '.compressly') : process.env.COMPRESSLY_HOME)
+  || join(homedir(), '.compressly');
 const file = () => join(home(), 'config.json');
 
 export const SAVANT = {
