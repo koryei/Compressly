@@ -49,6 +49,58 @@ const filePath = (text) => {
   return `${flat.slice(0, 47 - tail.length)}…${tail}`;
 };
 
+// Why no skill was hidden, for the one switch. Each is a normal outcome, not a fault.
+const NO_HIDING = {
+  'few-days': 'Unused skills: not judged yet. That needs 3 days of AI work in the logs.',
+  none: 'Unused skills: there are none to hide.',
+  'no-room': "Unused skills: left alone. Hiding them would free no room, once the ones your rules name are kept.",
+};
+
+/** The one switch: what is on, and the work before it beside the work since. */
+export function describeSwitch(state, asked, paint) {
+  const partly = !state.on && (state.guard || state.compress);
+  const word = state.on ? 'on' : partly ? 'partly on' : 'off';
+  const already = asked !== 'status' && !state.changed ? 'already ' : asked === 'status' ? '' : 'now ';
+  const rows = [paint.star(`Compressly is ${already}${word}${state.on && state.since ? `, since ${day(state.since)}` : ''}.`)];
+  if (!state.on && !partly) {
+    rows.push(...wrap(asked === 'off' ? "Everything it added to Claude Code's settings is gone." : 'It can make Claude Code send less, without changing your model or your files.'));
+    return [...rows, '', 'To turn it on: compressly on'].join('\n');
+  }
+  const item = (on, text) => { const [first, ...more] = wrap(text, '      '); rows.push(`  ${on ? 'on ' : 'off'} ${first.trimStart()}`, ...more); };
+  rows.push('');
+  item(state.compress, 'Very large results are shortened before Claude reads them. The full copy is kept.');
+  item(state.guard, state.idle.turnedOff
+    ? 'A warning before a costly return to an old conversation. Shortening idle ones is turned off in your settings, so that was left alone.'
+    : 'Long conversations left idle are replaced by a summary, where the app supports it, and you get a warning before a costly return to an old one.');
+  item(state.skills.hidden > 0, state.skills.hidden
+    ? `${count(state.skills.hidden, 'unused skill')} left out of Claude's list. Typing /name still works.`
+    : NO_HIDING[state.skills.why] ?? "Unused skills are not hidden. See them with: compressly shrink --diet");
+  if (asked === 'on') rows.push('', 'It works in conversations you start from now on.');
+  if (partly) rows.push('', 'To turn on the rest: compressly on');
+  if (state.progress) rows.push(...beforeAndAfter(state.progress));
+  rows.push('', asked === 'on' ? 'See how it is going: compressly status' : 'Where the money goes: compressly shrink --bill', 'Turn it all off:     compressly off');
+  return rows.join('\n');
+}
+
+function beforeAndAfter({ enough, daysNeeded, before, after }) {
+  const rows = ['', 'Before and after'];
+  if (!enough) {
+    const short = before.days < daysNeeded
+      ? `There were only ${count(before.days, 'day')} of AI work in the logs before you turned it on, and a comparison needs ${daysNeeded}.`
+      : `Too early to say. This needs ${daysNeeded} days of AI work since you turned it on, and there ${after.days === 1 ? 'has' : 'have'} been ${after.days}.`;
+    return [...rows, ...wrap(short, '  ')];
+  }
+  const row = (label, left, right) => `  ${label.padEnd(38)}${left.padStart(12)}${right.padStart(12)}`;
+  const show = (value, how) => (value === null ? 'no data' : how(value));
+  return [...rows,
+    row('', 'before', 'since'),
+    row('Tokens a conversation starts with', show(before.startTokens, plain), show(after.startTokens, plain)),
+    row('Cost of 100 requests, list prices', show(before.per100, money), show(after.per100, money)),
+    row('Share spent redoing work', show(before.redoneShare, percent), show(after.redoneShare, percent)),
+    ...wrap(`From ${count(before.days, 'day')} of AI work before and ${after.days} since. It shows what changed, not why: your work differs from week to week.`, '  '),
+  ];
+}
+
 /** Breaks a sentence into lines that fit the screen. */
 function wrap(text, indent = '') {
   const rows = [];
@@ -184,6 +236,8 @@ export function describeBill(bill, paint) {
     rows.push(...wrap("Each is the most that habit is likely to have cost, not a promised saving. They overlap, so don't add them up.", '  '));
     for (const entry of ceilings) rows.push(...finding(entry, `Up to ${money(entry.dollars)} (${percent(entry.share)} of the bill)`));
   }
+
+  rows.push('', ...wrap('To have Claude Code send less from now on: compressly on'));
 
   for (const [title, list, key] of [['Top projects', bill.projects, 'project'], ['Top models', bill.models, 'model']]) {
     if (!list.length) continue;

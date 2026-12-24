@@ -45,6 +45,8 @@ compressly protect
 compressly shrink
 ```
 
+To make Claude Code send less, there is [one switch](#your-ai-bill): `compressly on`, `compressly off` and `compressly status`.
+
 | Option | What it does |
 |---|---|
 | `--in <folder>` | Uses another folder |
@@ -74,6 +76,27 @@ Your folder is never edited. Kept changes are saved on their own branch, and Com
 
 ## Your AI bill
 Shrink also looks at what you spend on AI coding. It looks for waste in [Claude Code](https://claude.com/claude-code). If you use [T3 Code](https://t3.codes), it also lists what your other AI tools used there.
+
+**Start with the one switch.** It is free and needs no key:
+
+```
+compressly on
+```
+
+It makes Claude Code send less text, in three ways:
+- Very large results are shortened before Claude reads them, and the full copy is kept.
+- Long conversations you leave idle are replaced by a summary, where the app supports it, and you get a warning before a costly return to an old one.
+- Skills you never use are left out of the list Claude gets with every request. Typing `/name` still works.
+
+It changes Claude Code's settings file, never your project or your model. It works in conversations you start from then on.
+
+`compressly status` shows what is on. After 3 days of AI work it also sets the time before the switch beside the time since: how big conversations start, what 100 requests cost, and the share spent redoing work. It shows what changed, not why, because your work differs from week to week. `compressly off` puts the settings back.
+
+It leaves skills alone when hiding them could cause trouble or do nothing: when the logs hold fewer than 3 days of work, when your own rules file names the skill (written `` `like-this` `` or `/like-this`), or when hiding the rest would free no room. The last one is common, because Claude Code fills the free space with longer descriptions of the skills that stay. You can also turn it on and off in the window, under Shrink, **AI bill**.
+
+We have checked that the switch works and undoes itself. We have not yet measured what it changes over real days of work.
+
+**For a closer look**, each part has its own command:
 
 ```
 compressly shrink --bill         what it cost, what was wasted, what starts each conversation

@@ -7,7 +7,7 @@ import { openProject, estimateTokens } from './repo.js';
 import { Run, JOBS } from './jobs.js';
 import { isModelName } from './guard.js';
 import { makeBill, hotFilesForProject } from './bill.js';
-import { describeBill, describeDiet, describeSimulation } from './describe.js';
+import { describeBill, describeDiet, describeSimulation, describeSwitch } from './describe.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
 
@@ -15,7 +15,15 @@ export const HELP = `Compressly reads your whole codebase at once. It does three
   compressly protect            Find security holes and leaked keys
   compressly shrink             Remove repeated, unused and slow code
 
-Shrink also works on your AI bill, six ways. These look at Claude Code, not your code.
+To make Claude Code send less, turn on one switch. Free, and it needs no key.
+
+  compressly on                 Shorten very large results, look after conversations left
+                                idle, and hide skills you never use. Changes Claude Code's
+                                settings, never your files or your model.
+  compressly status             What is on, and the work before beside the work since
+  compressly off                Put the settings back
+
+The rest is for a closer look. These look at Claude Code, not your code.
 
   compressly shrink --bill      What your AI coding cost and wasted, what every
                                 conversation starts with, what fills it, and what the AI
@@ -79,7 +87,21 @@ const USES = ['bill', 'guard', 'trial', 'simulate', 'compress', 'diet'];
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 const LABEL = { kept: 'Kept', undone: 'Undone', rejected: 'Blocked' };
 
-export const isJob = (word) => JOBS.includes(word);
+// One switch for Shrink's helpers. These are not jobs: they need no project, no model and no options.
+const SWITCH = ['on', 'off', 'status'];
+export const isJob = (word) => JOBS.includes(word) || SWITCH.includes(word);
+
+async function switchCommand(mode, values, words, { env, out, note, paint, wrong, fail }) {
+  const extra = Object.keys(values).find((option) => option !== 'json');
+  if (extra || words.length) return wrong(`compressly ${mode} takes nothing else${extra ? '' : `. To open a folder called "${mode}": compressly ./${mode}`}.`);
+  try {
+    const { flip } = await import('./switch.js');
+    if (mode === 'on') note('Looking through your Claude Code logs on this computer. This can take a few seconds.');
+    const state = clean(await flip(mode, { env }));
+    out.write(`${values.json ? JSON.stringify(state, null, 2) : describeSwitch(state, mode, paint)}\n`);
+    return 0;
+  } catch (error) { return fail(error.message); }
+}
 
 /** The provider saved by the window, unless the environment names one. */
 export function pickProvider(config, env) {
@@ -305,12 +327,13 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   let words;
   try { ({ values, positionals: words } = parseArgs({ args: rest, options: OPTIONS, allowPositionals: true })); } catch (error) { return wrong(error.message); }
   if (values.help) { out.write(`${HELP}\n`); return 0; }
+  const switching = SWITCH.includes(job);
   const question = job === 'ask' ? words.join(' ').trim() : '';
   if (job === 'ask' && !question) return wrong('Add a question: compressly ask "How does login work?"');
-  if (job !== 'ask' && words.length > 1) return wrong(`I don't know what to do with "${words[1]}".`);
-  if (values.fix && job !== 'protect') return wrong('--fix only works with protect.');
-  if (values.deep && job !== 'ask') return wrong('--deep only works with ask.');
-  const mistake = misuse(job, values, job === 'ask' ? [] : words);
+  if (!switching && job !== 'ask' && words.length > 1) return wrong(`I don't know what to do with "${words[1]}".`);
+  if (!switching && values.fix && job !== 'protect') return wrong('--fix only works with protect.');
+  if (!switching && values.deep && job !== 'ask') return wrong('--deep only works with ask.');
+  const mistake = switching ? '' : misuse(job, values, job === 'ask' ? [] : words);
   if (mistake) return wrong(mistake);
 
   const outColour = Boolean(out.isTTY && !env.NO_COLOR);
@@ -321,9 +344,11 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   };
   const errStar = (text) => (errColour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text);
   const note = (text) => err.write(`${errStar('✦')} ${safe(text)}\n`);
-  const kind = values.bill ? 'bill' : values.trial ? 'trial' : values.guard !== undefined ? 'guard'
+  const kind = switching ? 'switch' : values.bill ? 'bill' : values.trial ? 'trial' : values.guard !== undefined ? 'guard'
     : values.simulate ? 'simulate' : values.compress !== undefined ? 'compress' : values.diet ? 'diet' : undefined;
-  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job, kind, status: 'failed', error: safe(message) }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
+  const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job: switching ? 'shrink' : job, kind, status: 'failed', error: safe(message) }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
+
+  if (switching) return switchCommand(job, values, words, { env, out, note, paint, wrong, fail });
 
   let run;
   try {
