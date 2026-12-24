@@ -97,15 +97,18 @@
   <div class="cols">
     <div class="rise">
       <p>One switch makes Claude Code send less text. It shortens very large results and keeps the full copy, looks after long conversations you leave idle, and hides skills you never use. It is free, needs no key, and never changes your model or your project. <code>compressly off</code> puts your settings back.</p>
-      <p>See what your Claude Code sessions cost at API list prices, what was wasted, and which files your AI reads most. The bill is free and needs no key. It reads logs on your computer, keeps numbers and names only, and sends nothing.</p>
+      <p>See what your Claude Code sessions cost at API list prices, what was wasted, and which files your AI reads most. The bill is free and needs no key, and <code>npx</code> runs it without installing. It reads logs on your computer, keeps numbers and names only, and sends nothing.</p>
       <p>It also shows what every conversation starts with: the skills list, your rules files, MCP servers and Claude Code's own instructions. Which tools and MCP servers fill it. Pictures, sized by Anthropic's own rule. And what the model wrote.</p>
       <p>Sizes are measured from how your own conversations grew, not guessed: about 2.3 characters per token in these logs.</p>
       <p>When you run Shrink on a project, it starts with your most-read code files.</p>
       <p><a href="https://github.com/koryei/Compressly#your-ai-bill">How it works and what it can't tell you</a></p>
     </div>
     <div class="rise" style="--delay:80ms">
-      <pre><code>compressly on
-compressly shrink --bill</code></pre>
+      <pre><code># look first, nothing to install
+npx github:koryei/Compressly bill
+
+# after installing
+compressly on</code></pre>
       <p>One computer, Dec 20 to 22 2026, not an average: $184.65 at API list prices, 1,595 requests, 25 conversations.</p>
       <ul>
         <li><span>A typical conversation starts with</span> <b>55,600 tokens</b></li>

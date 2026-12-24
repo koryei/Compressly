@@ -24,5 +24,15 @@ export function nodePath({ path = process.env.PATH, running = process.execPath }
   return running;
 }
 
+export const INSTALL = 'npm install -g github:koryei/Compressly';
+
+/** True for a copy that `npx` fetched for one try. It can be deleted at any time. */
+export const isTemporary = (bin = BIN) => /[\\/]_npx[\\/]/.test(bin);
+
+/** Claude Code would keep looking for a hook in a deleted copy, so hooks are only added from an installed one. */
+export function mustBeInstalled(bin = BIN) {
+  if (isTemporary(bin)) throw new Error(`This is a temporary copy, and Claude Code needs one that stays. Install it first:\n\n  ${INSTALL}\n\nThen run the same command again, starting with compressly.`);
+}
+
 /** True when a hook of ours points at a Node or a Compressly that is no longer there. */
 export const isBroken = (hook) => ![hook.command, hook.args[0]].every((path) => typeof path === 'string' && existsSync(path));

@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { BIN, isBroken, nodePath } from './hookpath.js';
+import { BIN, isBroken, mustBeInstalled, nodePath } from './hookpath.js';
 import { home } from './config.js';
 import { costOfRequest } from './prices.js';
 import { changeSettings, hookList, isObject, readIfThere, readSettings, removeHooks } from './settings.js';
@@ -202,6 +202,7 @@ export async function setGuard(mode, { env = process.env } = {}) {
     const { file, settings } = await readSettings(env);
     return { on: installed(settings), file, changed: false, broken: ourHooks(settings).some(isBroken), idle: idleShortening(settings) };
   }
+  if (mode === 'on') mustBeInstalled();
   const change = mode === 'on' ? switchOn : switchOff;
   const { file, changed, settings } = await changeSettings({ env, owner: 'guard', change });
   return { on: installed(settings), file, changed, idle: idleShortening(settings) };

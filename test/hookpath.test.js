@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
-import { nodePath } from '../src/hookpath.js';
+import { mustBeInstalled, nodePath } from '../src/hookpath.js';
 import { flip } from '../src/switch.js';
 import { describeSwitch } from '../src/describe.js';
 import { makeTemp } from './helpers.js';
@@ -39,4 +39,10 @@ test('status says when a hook points at something that is gone, and on repairs i
   assert.equal((await flip('on', { env })).broken, false);
   await flip('off', { env });
   await rm(home, { recursive: true });
+});
+
+test('hooks are never added from the temporary copy npx makes', () => {
+  assert.throws(() => mustBeInstalled('/home/a/.npm/_npx/4a72/node_modules/compressly/bin/compressly.js'), /temporary copy[\s\S]*npm install -g/);
+  assert.throws(() => mustBeInstalled('C:\\Users\\a\\npm-cache\\_npx\\4a72\\node_modules\\compressly\\bin\\compressly.js'), /temporary copy/);
+  mustBeInstalled('/usr/lib/node_modules/compressly/bin/compressly.js');
 });
