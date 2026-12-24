@@ -57,7 +57,7 @@ async function status(env, now) {
 }
 
 const result = (file, guard, compress) => ({
-  job: 'shrink', kind: 'switch', status: 'done', on: guard.on && compress.on, file, guard: guard.on, compress: compress.on, idle: guard.idle,
+  job: 'shrink', kind: 'switch', status: 'done', on: guard.on && compress.on, file, guard: guard.on, compress: compress.on, broken: Boolean(guard.broken || compress.broken), idle: guard.idle,
 });
 
 // ---------------------------------------------------------------- skills

@@ -6,6 +6,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, uti
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { nodePath } from '../src/hookpath.js';
 import { setCompress } from '../src/compress.js';
 import { setGuard } from '../src/sentry.js';
 import { changeSettings, readSettings } from '../src/settings.js';
@@ -102,7 +103,7 @@ test('what the person changed in between survives, in their own layout', async (
 async function releasedGuard(original) {
   const place = await claude(original);
   const bin = new URL('../bin/compressly.js', import.meta.url).pathname;
-  const hooks = [{ type: 'command', command: process.execPath, args: [bin, 'hook'], timeout: 5 }];
+  const hooks = [{ type: 'command', command: nodePath(), args: [bin, 'hook'], timeout: 5 }];
   const written = `${JSON.stringify({ ...JSON.parse(original ?? '{}'), hooks: { SessionStart: [{ matcher: 'resume', hooks }], UserPromptSubmit: [{ hooks }] }, env: { CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS: '100000' } }, null, 2)}\n`;
   await writeFile(place.file, written);
   const home = process.env.COMPRESSLY_HOME;

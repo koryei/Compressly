@@ -90,7 +90,7 @@ It makes Claude Code send less text, in three ways:
 
 It changes Claude Code's settings file, never your project or your model. It works in conversations you start from then on.
 
-`compressly status` shows what is on. After 3 days of AI work it also sets the time before the switch beside the time since: how big conversations start, what 100 requests cost, and the share spent redoing work. It shows what changed, not why, because your work differs from week to week. `compressly off` puts the settings back.
+`compressly status` shows what is on. After 3 days of AI work it also sets the time before the switch beside the time since: how big conversations start, what 100 requests cost, and the share spent redoing work. It shows what changed, not why, because your work differs from week to week. `compressly off` puts the settings back. Run it before you uninstall Compressly, or Claude Code will keep looking for it. If Node or Compressly moves, `compressly status` says so, and `compressly on` repairs it.
 
 It leaves skills alone when hiding them could cause trouble or do nothing: when the logs hold fewer than 3 days of work, when your own rules file names the skill (written `` `like-this` `` or `/like-this`), or when hiding the rest would free no room. The last one is common, because Claude Code fills the free space with longer descriptions of the skills that stay. You can also turn it on and off in the window, under Shrink, **AI bill**.
 

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { nodePath } from '../src/hookpath.js';
 import { setCompress } from '../src/compress.js';
 import { setGuard } from '../src/sentry.js';
 
@@ -166,14 +167,14 @@ test('on adds our hooks beside other people\'s and the guard\'s, once, and each 
   await writeFile(file, JSON.stringify({ hooks: { PostToolUse: [theirs] } }));
   const json = async () => JSON.parse(await readFile(file, 'utf8'));
 
-  assert.deepEqual(await setCompress('status', { env }), { on: false, file, changed: false });
+  assert.deepEqual(await setCompress('status', { env }), { on: false, file, changed: false, broken: false });
   await setGuard('on', { env });
   assert.equal((await setCompress('status', { env })).on, false, 'the guard\'s hooks are not ours');
   assert.deepEqual(await setCompress('on', { env }), { on: true, file, changed: true });
   const [first, shell, read] = (await json()).hooks.PostToolUse;
   assert.deepEqual(first, theirs);
   assert.equal(shell.matcher, 'Bash|WebFetch|mcp__.*');
-  assert.deepEqual(shell.hooks, [{ type: 'command', command: process.execPath, args: [BIN, 'hook', 'compress'], timeout: 5 }]);
+  assert.deepEqual(shell.hooks, [{ type: 'command', command: nodePath(), args: [BIN, 'hook', 'compress'], timeout: 5 }]);
   assert.equal(read.matcher, 'Read');
   assert.deepEqual(read.hooks.map((one) => one.if), ['png', 'jpg', 'jpeg', 'webp', 'gif'].map((kind) => `Read(//**/*.${kind})`));
 

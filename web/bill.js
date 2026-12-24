@@ -83,6 +83,7 @@ function helpers({ helpers: state, flipping, flipError }, esc) {
   const { hidden } = state.skills;
   return `<section><h2>Send less, automatically: on</h2>
     <p>Very large results are shortened, with the full copy kept. You get a warning before a costly return to an old conversation.${hidden ? ` ${count(hidden)} unused skill${hidden === 1 ? ' is' : 's are'} left out of Claude's list.` : ''}</p>
+    ${state.broken ? '<p class="warnline">It isn\'t working right now: Node or Compressly has moved since you turned it on. Turn it off and on again to repair it.</p>' : ''}
     ${state.progress ? sinceThen(state) : ''}
     <div class="row">${button('off', 'second', 'Turn it off')}</div>${error}</section>`;
 }

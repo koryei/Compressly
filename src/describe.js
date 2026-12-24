@@ -66,6 +66,7 @@ export function describeSwitch(state, asked, paint) {
     rows.push(...wrap(asked === 'off' ? "Everything it added to Claude Code's settings is gone." : 'It can make Claude Code send less, without changing your model or your files.'));
     return [...rows, '', 'To turn it on: compressly on'].join('\n');
   }
+  if (state.broken) rows.push('', ...wrap("It isn't working right now: Node or Compressly has moved since you turned it on. To repair it, run: compressly on"));
   const item = (on, text) => { const [first, ...more] = wrap(text, '      '); rows.push(`  ${on ? 'on ' : 'off'} ${first.trimStart()}`, ...more); };
   rows.push('');
   item(state.compress, 'Very large results are shortened before Claude reads them. The full copy is kept.');

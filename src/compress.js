@@ -7,7 +7,7 @@
 // unexpected means it prints nothing and Claude Code carries on with the result as it was.
 import { lstat, mkdir, open, realpath, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { BIN, isBroken, nodePath } from './hookpath.js';
 
 const BIG_INPUT = 20 * 1024 * 1024; // more than this is not read at all
 const SMALL = 12_000; // nothing shorter than this many characters is ever shortened
@@ -142,10 +142,9 @@ const withCommas = (number) => String(number).replace(/\B(?=(\d{3})+$)/g, ',');
 
 // ---------------------------------------------------------------- turning it on and off
 
-const BIN = fileURLToPath(new URL('../bin/compressly.js', import.meta.url));
 // Node and the script are passed as separate items, so no shell reads them and spaces in folder
 // names need no quoting, on any system.
-const ourHook = (only) => ({ type: 'command', ...only, command: process.execPath, args: [BIN, 'hook', 'compress'], timeout: 5 });
+const ourHook = (only) => ({ type: 'command', ...only, command: nodePath(), args: [BIN, 'hook', 'compress'], timeout: 5 });
 
 /** The hooks we want in PostToolUse. A plain "Read(*.png)" would miss pictures outside the project; "//" means anywhere. */
 const wanted = () => [
@@ -172,7 +171,7 @@ export async function setCompress(mode, { env = process.env } = {}) {
   const { changeSettings, hookList, readSettings, removeHooks } = await import('./settings.js');
   if (mode === 'status') {
     const { file, settings } = await readSettings(env);
-    return { on: installed(settings), file, changed: false };
+    return { on: installed(settings), file, changed: false, broken: ourEntries(settings.hooks?.PostToolUse).some(({ hook }) => isBroken(hook)) };
   }
   const { isDeepStrictEqual } = await import('node:util');
   const change = (settings, note, file) => {
