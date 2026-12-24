@@ -269,6 +269,11 @@ function groupByConversation(requests) {
   return sessions;
 }
 
+// The same server is spelled differently in different places: its instructions say "claude.ai Docs" while
+// its tools say "claude_ai_Docs". Names are compared with everything but letters, digits and dashes turned
+// into an underscore, and the friendliest spelling found is the one shown.
+export const sameName = (name) => String(name ?? '').replace(/[^\p{L}\p{N}-]+/gu, '_').replace(/^_+|_+$/g, '').toLowerCase();
+
 /** The calendar day a moment falls on, where this computer is. The diet counts days the same way. */
 export const localDay = (at) => new Date(at).toDateString();
 const byDollars = (a, b) => b.dollars - a.dollars;

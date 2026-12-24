@@ -203,7 +203,8 @@ const listOf = (text) => text.split(',').map((item) => item.trim()).filter(Boole
 const daysOf = (values) => (values.days === undefined ? 30 : Number(values.days));
 
 async function billCommand(values, { env, paint, print }) {
-  const bill = clean(await makeBill({ days: daysOf(values), env }));
+  const { isOn } = await import('./switch.js');
+  const bill = clean({ ...await makeBill({ days: daysOf(values), env }), helpersOn: await isOn(env) });
   print(bill, () => describeBill(bill, paint));
   return 0;
 }

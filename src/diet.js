@@ -17,7 +17,7 @@ import { home } from './config.js';
 import { checkDays } from './bill.js';
 import { logFolders, readLogs } from './logs.js';
 import { changeSettings, isObject, readSettings } from './settings.js';
-import { frontCost, localDay } from './waste.js';
+import { frontCost, localDay, sameName } from './waste.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 // Characters per token when the logs can't say: the old rough rule, which reads sizes too low.
@@ -388,13 +388,13 @@ function serversFrom(parts, requests) {
     for (const added of request.added ?? []) {
       const server = serverIn(added.tool);
       if (!server) continue;
-      const seen = calls.get(alike(server)) ?? { name: server, count: 0 };
-      calls.set(alike(server), { name: seen.name, count: seen.count + 1 });
+      const seen = calls.get(sameName(server)) ?? { name: server, count: 0 };
+      calls.set(sameName(server), { name: seen.name, count: seen.count + 1 });
     }
   }
   const servers = new Map();
   const row = (name) => {
-    const key = alike(name);
+    const key = sameName(name);
     if (!servers.has(key)) servers.set(key, { name, tokens: 0, calls: 0 });
     return servers.get(key);
   };
@@ -416,11 +416,6 @@ function serverIn(tool) {
   if (typeof tool !== 'string' || !tool.endsWith(' (MCP)')) return '';
   return tool.slice(0, -' (MCP)'.length);
 }
-
-// The same server is spelled differently in different places: its instructions say "claude.ai Docs" while
-// its tools say "claude_ai_Docs". Names are compared with everything but letters, digits and dashes turned
-// into an underscore, and the friendliest spelling found is the one shown.
-const alike = (name) => String(name ?? '').replace(/[^\p{L}\p{N}-]+/gu, '_').replace(/^_+|_+$/g, '').toLowerCase();
 
 // ---------------------------------------------------------------- what hiding the unused ones saves
 

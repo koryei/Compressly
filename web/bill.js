@@ -99,6 +99,14 @@ function sinceThen({ since, progress: { enough, daysNeeded, before, after } }) {
     <p class="note">Turned on ${day(since)}. This shows what changed, not why: your work differs from week to week.</p>`;
 }
 
+/** What to do first, for someone who reads nothing else on this page. */
+function firstSteps({ steps }, esc) {
+  if (!steps?.length) return '';
+  const rows = steps.map((step) => `<li><p class="amount">${step.measured ? '' : '<small>up to</small> '}${money(step.dollars)}</p><div><p>${esc(step.text)}</p></div></li>`);
+  return `<section><h2>Do this first</h2><ul class="findings">${rows.join('')}</ul>
+    <p class="note">These amounts overlap, so don't add them up. They are not promised savings.</p></section>`;
+}
+
 function split(bill) {
   const parts = PARTS.map(([id, name, hint]) => ({ id, name, hint, dollars: bill.parts[id] })).filter((part) => part.dollars > 0);
   return `<section><h2>Where it went</h2>
@@ -325,7 +333,7 @@ function lowSizes({ ratioMeasured, start, tools, files }) {
 function receipt(view, esc) {
   const { bill } = view;
   const again = `${chooser(view, 'Read again')}${view.error ? `<p class="warnline">${esc(view.error)}</p>` : ''}`;
-  return `<h1 class="sr">AI bill</h1>${total(bill)}${again}${helpers(view, esc)}
+  return `<h1 class="sr">AI bill</h1>${total(bill)}${again}${helpers(view, esc)}${firstSteps(bill, esc)}
     ${bill.dollars ? split(bill) : ''}${lowSizes(bill)}${startsWith(bill, esc)}
     <div class="pair">${fills(bill, esc)}${wrote(bill)}</div>
     ${bill.dollars ? waste(bill, esc) : ''}${whatIf(view, esc)}
