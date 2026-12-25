@@ -11,6 +11,7 @@
 - **A closed box, not a list of patterns.** The trial gives the model no shell. The rerun does, because real tasks need one, so it runs in bubblewrap with no network. A relay outside adds the sign-in and only passes on messages to Claude models.
 - **The project's history is left out of the copy**, because later commits hold the answer. For the same reason the switch comparison leaves out Compressly's own tasks: with the switch on, Compressly's program is in the box.
 - **`find` drafts requests from commit messages.** The request a person really typed is often "go for it", with the meaning spread over a long conversation. A draft has to be read, and completed with any name its check needs.
+- **Status (Dec 25 2026): parked to spare the plan.** Ten tasks are proved and the first runs are done. `--rerun run --yes` goes on where it stopped. The switch comparison comes after that.
 - **Not done yet:** a normal Claude Code sign-in (only `ANTHROPIC_BASE_URL` with a token works), Macs, and the window.
 
 # Part 4: One switch, and proof (started Dec 24 2026)
