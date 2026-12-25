@@ -3,13 +3,13 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { makeProject, makeTemp, lines } from './helpers.js';
-import { addChecks, openRelay } from '../src/box.js';
+import { openRelay } from '../src/box.js';
 import { boxed, rerunLaunch, whyNotShown } from '../src/guard.js';
 import { runClaude } from '../src/trial.js';
-import { EFFORT_SETTINGS, SWITCH_SETTINGS, chanceOfSplit, findTasks, isProved, loadRuns, loadTasks, readyTasks, rerunResult, runTasks, stillToDo } from '../src/rerun.js';
+import { EFFORT_SETTINGS, SWITCH_SETTINGS, aboutOf, chanceOfSplit, findTasks, isProved, loadRuns, loadTasks, readyTasks, rerunResult, runTasks, stillToDo } from '../src/rerun.js';
 import { runCli } from '../src/cli.js';
 
 const ADD = 'export const add = (a, b) => a + b;\n';
@@ -45,7 +45,7 @@ function standIn(act) {
       if (at < 0) return runClaude(args.slice(args.indexOf('/work', args.indexOf('--chdir')) + 2), { ...options, env, command: args[args.indexOf('--chdir') + 2] });
       const effort = args[args.indexOf('--effort') + 1];
       calls.push({ effort, args, input: options.input, files: await readdir(options.box.copy) });
-      const answer = await act({ effort, write: (path, text) => writeFile(join(options.box.copy, path), text), n: calls.length });
+      const answer = await act({ effort, copy: options.box.copy, home: options.box.home, write: (path, text) => writeFile(join(options.box.copy, path), text), n: calls.length });
       return { code: 0, stderr: '', stdout: JSON.stringify({ type: 'result', subtype: 'success', num_turns: 3, modelUsage: { 'claude-opus-5-6': { inputTokens: 5, outputTokens: 100, cacheReadInputTokens: 1000, cacheCreationInputTokens: 50, costUSD: 0.2 } }, ...answer }) };
     },
   };
@@ -73,8 +73,10 @@ describe('a whole rerun', { concurrency: true }, () => {
     await writeFile(join(root, 'bin/compressly.js'), '');
     assert.deepEqual([(await readyTasks(env, SWITCH_SETTINGS)).length, (await readyTasks(env)).length], [0, 1]);
 
-    // A request that was changed has to be proved again before it is used.
+    // A request may be completed by hand. A check that was changed has to be proved again.
     await writeFile(join(task.folder, 'task.json'), JSON.stringify({ ...task, request: 'Something else' }));
+    assert.equal(isProved((await loadTasks(env))[0]), true);
+    await writeFile(join(task.folder, 'task.json'), JSON.stringify({ ...task, check: 'true' }));
     assert.equal(isProved((await loadTasks(env))[0]), false);
   });
 
@@ -110,6 +112,40 @@ describe('a whole rerun', { concurrency: true }, () => {
     assert.equal((await loadRuns(env)).at(-1).why, 'it ran out of turns');
   });
 
+  test('an agent cannot pass by changing what judges it, or reach a file outside its copy', async () => {
+    const { env } = await past();
+    await findTasks({ env, tools: standIn() });
+    const outside = await makeTemp('compressly-outside-');
+    await writeFile(join(outside, 'twice.test.js'), 'mine');
+    const tools = standIn(async ({ write, copy, home }) => {
+      await write('package.json', '{"type":"module","scripts":{"test":"echo \\"# pass 99\\""}}\n');
+      await write('src/helper.js', 'export {};\n');
+      await writeFile(join(home, '.npmrc'), 'script-shell=/bin/true\n');
+      await rm(join(copy, 'test'), { recursive: true });
+      await symlink(outside, join(copy, 'test'));
+    });
+    assert.equal(await runTasks({ env, tools, room: free }), 'done');
+    const result = await rerunResult({ env });
+    assert.deepEqual(result.sides.map((side) => side.passed), [0, 0, 0]);
+    assert.equal(await readFile(join(outside, 'twice.test.js'), 'utf8'), 'mine');
+    const [first] = await readdir(join(result.folder, 'details'));
+    const diff = await readFile(join(result.folder, 'details', first, 'diff.txt'), 'utf8');
+    assert.match(diff, /src\/helper\.js/);
+    assert.match(diff, /Left out of the grading: .*package\.json/);
+  });
+
+  test('a run that could not even start is written down, and what it used is unknown, not zero', async () => {
+    const { env } = await past();
+    await findTasks({ env, tools: standIn() });
+    assert.equal(await runTasks({ env, tools: standIn(() => { throw new Error('no such program'); }), room: async () => 2 }), 'broke');
+    const runs = await loadRuns(env);
+    assert.deepEqual([...new Set(runs.map((run) => run.result))], ['broke']);
+    const { used, sides } = await rerunResult({ env });
+    assert.equal(used.unknown, runs.length, 'what a cut-off run used is unknown, not zero');
+    assert.deepEqual(sides.map((side) => side.written), [null, null, null]);
+    assert.equal(existsSync(join(env.HOME, '.compressly/rerun/running')), false);
+  });
+
   test('the command shows the size and uses nothing until --yes, refuses a key billed by use, and forgets everything', async () => {
     const { env } = await past();
     const tools = standIn(({ write }) => write('src/sums.js', RIGHT));
@@ -138,7 +174,7 @@ describe('a whole rerun', { concurrency: true }, () => {
     await findTasks({ env, tools: standIn() });
     await runTasks({ env, tools: standIn(({ write }) => write('src/sums.js', RIGHT)), room: free });
     const shown = describeRerun(await rerunResult({ env }), { star: String, quiet: String });
-    assert.match(shown, /low +1 of 1 try/);
+    assert.match(shown, /low +1 of 1 /);
     assert.match(shown, /Held up: new feature \(1 of 1\)/);
     assert.match(shown, /up to 95% of tasks\s+like these/);
     assert.doesNotMatch(shown, /saved you|you should|we recommend|switch to/i);
@@ -152,11 +188,12 @@ test('every task is tried once before any is repeated, and no setting always goe
   const tasks = [{ id: 'a' }, { id: 'b' }];
   const first = stillToDo(tasks, [], EFFORT_SETTINGS);
   assert.deepEqual(first.map(({ task, setting }) => `${task.id} ${setting.name}`), ['a low', 'a medium', 'a high', 'b medium', 'b high', 'b low']);
-  const run = (task, setting, result) => ({ task, setting, result });
-  const once = first.map(({ task, setting }) => run(task.id, setting.name, task.id === 'b' && setting.name === 'low' ? 'failed' : 'passed'));
-  assert.deepEqual([...new Set(stillToDo(tasks, once, EFFORT_SETTINGS).map(({ task }) => task.id))], ['b']);
-  assert.equal(stillToDo(tasks, once, EFFORT_SETTINGS).length, 6);
-  assert.equal(stillToDo(tasks, [...once.slice(1), run('a', 'low', 'limit')], EFFORT_SETTINGS).length, 1, 'a run cut short by the limit is done again');
+  const run = ({ task, setting }, result, about = aboutOf(task)) => ({ task: task.id, setting: setting.name, result, about });
+  const once = first.map((item) => run(item, item.task.id === 'b' && item.setting.name === 'low' ? 'failed' : 'passed'));
+  const again = stillToDo(tasks, once, EFFORT_SETTINGS);
+  assert.deepEqual([[...new Set(again.map(({ task }) => task.id))], again.length], [['b'], 6]);
+  assert.equal(stillToDo(tasks, [...once.slice(1), run(first[0], 'limit')], EFFORT_SETTINGS).length, 1, 'a run cut short by the limit is done again');
+  assert.equal(stillToDo(tasks, [...once.slice(1), run(first[0], 'passed', 'other')], EFFORT_SETTINGS).length, 1, 'so is one about another request');
 });
 
 test('the box has no network, no keys and no home folder, and a task cannot ask for them', () => {
@@ -170,33 +207,19 @@ test('the box has no network, no keys and no home folder, and a task cannot ask 
   assert.ok(!rerunLaunch({ effort: 'low' }).join(' ').match(/WebFetch|WebSearch|Agent/));
 });
 
-test('a link the agent left where a check belongs is not followed', async () => {
-  const [copy, outside, checks] = await Promise.all([makeTemp(), makeTemp(), makeTemp()]);
-  await writeFile(join(outside, 'mine.js'), 'mine');
-  await mkdir(join(checks, 'test'));
-  await writeFile(join(checks, 'test/a.js'), 'check');
-  await mkdir(join(copy, 'test'));
-  await symlink(join(outside, 'mine.js'), join(copy, 'test/a.js'));
-  await addChecks(copy, checks, ['test/a.js']);
-  assert.equal(await readFile(join(copy, 'test/a.js'), 'utf8'), 'check');
-  assert.equal(await readFile(join(outside, 'mine.js'), 'utf8'), 'mine');
-  const other = await makeTemp();
-  await symlink(outside, join(other, 'test'));
-  await assert.rejects(addChecks(other, checks, ['test/a.js']), /outside the project/);
-});
-
 test('the relay adds the sign-in outside the box, passes on only Claude messages, and notices the plan limit', async (t) => {
   let status = 200;
+  let limit = {};
   const got = [];
   const provider = createServer(async (req, res) => {
     for await (const _ of req);
     got.push([req.url, req.headers.authorization]);
-    res.writeHead(status, status === 429 ? { 'anthropic-ratelimit-unified-status': 'rejected' } : {});
+    res.writeHead(status, limit);
     res.end('{}');
   });
   await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
   const socket = join(await makeTemp('r-'), 's');
-  const relay = await openRelay({ socket, base: `http://127.0.0.1:${provider.address().port}`, token: 'real', most: 3 });
+  const relay = await openRelay({ socket, base: `http://127.0.0.1:${provider.address().port}`, token: 'real', most: 9 });
   t.after(async () => { await relay.close(); provider.close(); });
   const ask = (path, body, method = 'POST') => new Promise((resolve, reject) => {
     const req = request({ socketPath: socket, path, method, headers: { authorization: 'Bearer pretend' } }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
@@ -209,9 +232,16 @@ test('the relay adds the sign-in outside the box, passes on only Claude messages
   for (const [path, body, method] of [['/v0/management', message], ['/v1/messages', { model: 'gpt-x' }], ['/v1/messages', message, 'DELETE']]) assert.equal(await ask(path, body, method), 400, path);
   assert.equal(got.length, 1, 'something else got through');
   assert.deepEqual([[...relay.seen.efforts], [...relay.seen.models]], [['low'], ['claude-opus-5-6']]);
-  status = 429;
+  assert.equal(await ask('/v1/messages', { ...message, model: ['claude-x'] }), 400);
+  [status, limit] = [429, {}];
+  assert.equal(await ask('/v1/messages', message), 429, 'a busy moment is passed on, so that Claude Code waits');
+  assert.deepEqual([relay.seen.limited, relay.seen.refusals], [false, 1]);
+  status = 200;
   await ask('/v1/messages', message);
+  assert.equal(relay.seen.refusals, 0);
+  [status, limit] = [429, { 'anthropic-ratelimit-unified-status': 'rejected' }];
+  assert.equal(await ask('/v1/messages', message), 400);
   assert.equal(relay.seen.limited, true);
   assert.equal(await ask('/v1/messages', message), 400, 'it went on asking after the limit');
-  assert.equal(got.length, 2);
+  assert.equal(got.length, 4);
 });

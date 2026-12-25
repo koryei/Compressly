@@ -92,7 +92,7 @@ export async function prepare(dir) {
 }
 
 /** What the model wrote, read from the files themselves: git is never run in a folder a model has worked in. */
-async function changesSince(dir, before) {
+export async function changesSince(dir, before) {
   const { files } = await walk(dir);
   const changes = [];
   for (const [path, print] of files) if (before.get(path) !== print) changes.push({ path, content: await readFile(join(dir, path)) });

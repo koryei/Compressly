@@ -470,25 +470,24 @@ export function describeRerun(result, paint) {
   const dearest = settings.at(-1);
   const rows = [paint.star(`${count(tasks.length, 'past task')} done again with ${result.model}`), ''];
   const cells = [['setting', 'tasks passed', 'written', 'sent', 'turns', 'time', 'list price'], ...sides.map((side) => [
-    side.setting, `${side.passed} of ${count(side.tries, 'try').replace(/trys$/, 'tries')}`, thousands(side.written), thousands(side.sent),
+    side.setting, `${side.tasksPassed} of ${side.tasks}`, thousands(side.written), thousands(side.sent),
     side.turns === null ? '-' : String(Math.round(side.turns)), side.seconds === null ? '-' : `${Math.round(side.seconds)} s`, side.listPrice === null ? '-' : money(side.listPrice),
   ])];
-  cells[0][1] = 'passed';
   const table = (lines) => {
     const wide = lines[0].map((_, i) => Math.max(...lines.map((line) => line[i].length)));
     return lines.map((line) => `  ${line.map((cell, i) => (i ? cell.padStart(wide[i]) : cell.padEnd(wide[i]))).join('  ')}`);
   };
   rows.push(...table(cells), ...wrap('Tokens, turns, time and price are for a typical task. "Sent" counts text again each time it is read. List prices only add the kinds of token up in one number: on a plan you are not charged them.', '  ').map(paint.quiet));
-  rows.push('', 'Each task');
+  rows.push('', 'Each task, and how many of its tries passed');
   rows.push(...table([['task', 'kind', ...settings], ...tasks.map((row) => [clip(row.task, 30), row.kind, ...row.sides.map((side) => (side ? `${side.passed}/${side.tries}` : '-'))])]));
   for (const [i, setting] of settings.slice(0, -1).entries()) {
-    const lines = [['held up', 'Held up'], ['did not hold up', 'Did not hold up'], ["can't tell", "Can't tell"], ['failed on both', `Failed on ${dearest} too`]]
+    const lines = [['held up', 'Held up'], ['did not hold up', 'Did not hold up'], ["can't tell", "Can't tell"], ['failed on both', `Failed on ${dearest} too`], ['did better', `Passed only on ${setting}`]]
       .map(([wanted, label]) => [label, byKind(result, i, wanted)]).filter(([, kinds]) => kinds);
     rows.push('', `${setting} beside ${dearest}`, ...lines.flatMap(([label, kinds]) => wrap(`${label}: ${kinds}`, '  ')));
   }
   rows.push('', 'How sure this is', ...sides.slice(0, -1).flatMap((side) => wrap(sureness(side, dearest), '  ')));
   rows.push(...wrap('It says something about these tasks and their checks. A check can miss work that is worse in ways no test looks at.', '  '));
-  rows.push('', ...wrap(`Used so far: ${count(used.runs, 'run')}, ${thousands(used.written)} tokens written, ${thousands(used.sent)} sent, ${plain(used.minutes)} minutes.${used.notCounted ? ` ${count(used.notCounted, 'run')} did not finish and ${used.notCounted === 1 ? 'is' : 'are'} not counted as a try.` : ''}`));
+  rows.push('', ...wrap(`Used so far: ${count(used.runs, 'run')}, ${thousands(used.written)} tokens written, ${thousands(used.sent)} sent, ${plain(used.minutes)} minutes.${used.notCounted ? ` ${count(used.notCounted, 'run')} did not finish and ${used.notCounted === 1 ? 'is' : 'are'} not counted as a try.` : ''}${used.unknown ? ` ${count(used.unknown, 'run')} ended without saying what ${used.unknown === 1 ? 'it' : 'they'} used.` : ''}`));
   if (result.status === 'limit') rows.push('', ...wrap("Your plan's limit was reached, so it stopped. What was finished is saved. Run the same command later to go on."));
   else if (result.status === 'busy') rows.push('', ...wrap('This computer stayed too busy, so it stopped. Run the same command later to go on.'));
   else if (result.status === 'broke') rows.push('', ...wrap(`Claude Code itself failed twice in a row, so it stopped. The details are in ${result.folder}/details.`));

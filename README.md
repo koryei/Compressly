@@ -229,7 +229,7 @@ compressly shrink --rerun forget   delete everything it kept
 What to know:
 - **It uses up your Claude plan**, about as much as doing those tasks again. It shows the number of runs first and does nothing until you add `--yes`. It refuses to start with `ANTHROPIC_API_KEY` set, because that key is billed by use. If your plan's limit is reached, it saves what is finished and stops, and the same command goes on later.
 - **It keeps some of your text.** The requests, the checks, the changes and Claude's last message stay in `~/.compressly/rerun`, which only you can open. Text that looks like a key is removed first, but a list of patterns can miss one.
-- **Claude works in a closed box**: a throwaway copy without your git history, remotes or files that hold secrets, with no internet and no sign-in inside. A relay outside the box adds the sign-in and only lets messages to Claude models through. Each run has a limit on time, turns and memory.
+- **Claude works in a closed box**: a throwaway copy without your git history, remotes or files that hold secrets, with no internet and no sign-in inside. A relay outside the box adds the sign-in and only lets messages to Claude models through. Each run has a limit on time, turns and memory. The work is then judged in a fresh copy: changes to tests, and to build settings the original change didn't need, are left out.
 - **It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap)**, and for now a Claude Code that reaches your plan through `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, such as a local proxy. A normal sign-in doesn't work yet.
 - **A passed check is not the same as good work.** It proves what the tests cover and nothing else.
 

@@ -10,10 +10,10 @@ import { availableParallelism, freemem, homedir, loadavg } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { addChecks, findProgram, isFolder, makeCopy, openRelay } from './box.js';
+import { filesChanged, findProgram, isFolder, makeCopy, openRelay, putFiles } from './box.js';
 import { setCompress } from './compress.js';
 import { home } from './config.js';
-import { EFFORTS, RERUN_LIMITS, RERUN_MODEL, boxed, isTrialTest, redact, rerunLaunch, testsPassed, whyNotShown } from './guard.js';
+import { EFFORTS, PROTECTED, RERUN_LIMITS, RERUN_MODEL, boxed, isTrialTest, redact, rerunLaunch, testsPassed, whyNotShown } from './guard.js';
 import { BIN, nodePath } from './hookpath.js';
 import { findLogs, linesOf, logFolders } from './logs.js';
 import { findCheck, isSecretFile } from './repo.js';
@@ -26,10 +26,13 @@ import { INSTALLED } from './workshop.js';
 const GB = 1024 ** 3;
 const PORT = 8317;
 const BRIDGE = fileURLToPath(new URL('./bridge.js', import.meta.url));
+const MOST_AT_ONCE = 2;
 const TRIES_WHEN_UNSURE = 3;
 const MOST_FOUND = 12;
 const MOST_FILES = 15;
 const MOST_LINES = 400;
+// `git`, then only options, then `commit`: so not `git log --grep=commit`.
+const COMMITS = /\bgit(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+commit\b/;
 const COMMIT_WITHIN = 15 * 60; // seconds from the command that made a commit to the commit itself
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -48,8 +51,11 @@ const mean = (numbers) => numbers.reduce((sum, number) => sum + number, 0) / num
 
 // ---------------------------------------------------------------- the private folder
 
-/** What a proof covers. A task that was changed since has to be proved again. */
-const printOf = ({ start, known, request, check, files }) => createHash('sha256').update(JSON.stringify([start, known, request, check, files])).digest('hex');
+const hashOf = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+/** What a proof covers. A task whose check was changed has to be proved again. Its request may be improved freely. */
+const printOf = ({ start, known, check, files }) => hashOf([start, known, check, files]);
+/** What a run was about. Tries of a request that was changed since don't count for the new one. */
+export const aboutOf = (task) => hashOf([printOf(task), task.request]).slice(0, 16);
 
 export async function loadTasks(env = process.env) {
   const tasks = [];
@@ -61,8 +67,10 @@ export async function loadTasks(env = process.env) {
     try { task = JSON.parse(text); } catch { throw new Error(`This task file isn't valid JSON: ${join(folder, id, 'task.json')}`); }
     const missing = ['root', 'start', 'known', 'request', 'check'].find((key) => typeof task[key] !== 'string' || !task[key].trim());
     if (missing || !Array.isArray(task.files) || !task.files.length) throw new Error(`The task "${id}" has no ${missing || 'files'}.`);
-    const hidden = (task.show ?? []).map((path) => [path, whyNotShown(path, homedir())]).find(([, why]) => why);
-    if (hidden) throw new Error(`The task "${id}" asks to show ${hidden[0]}. ${hidden[1]}`);
+    for (const path of task.show ?? []) {
+      const why = whyNotShown(path, env.HOME || homedir()) || whyNotShown(await realpath(path).catch(() => path), env.HOME || homedir()); // it may be a link
+      if (why) throw new Error(`The task "${id}" asks to show ${path}. ${why}`);
+    }
     // Whatever wrote the request, a key in it is taken out before it goes anywhere.
     tasks.push({ kind: 'task', show: [], env: {}, ...task, id, request: redact(task.request).clean, folder: join(folder, id) });
   }
@@ -103,8 +111,8 @@ async function commitsMade(folders, since) {
         let line;
         try { line = JSON.parse(text); } catch { continue; }
         for (const part of Array.isArray(line?.message?.content) ? line.message.content : []) {
-          const command = part?.type === 'tool_use' && part.input?.command;
-          if (typeof command === 'string' && /\bgit\b[^\n]*\bcommit\b/.test(command) && typeof line.cwd === 'string') made.push({ at: Date.parse(line.timestamp) / 1000, cwd: line.cwd, command });
+          const command = part?.type === 'tool_use' && part.name === 'Bash' && part.input?.command;
+          if (typeof command === 'string' && COMMITS.test(command) && typeof line.cwd === 'string') made.push({ at: Date.parse(line.timestamp) / 1000, cwd: line.cwd, command });
         }
       }
     } catch { /* a log that vanished or can't be read is passed over */ }
@@ -119,8 +127,10 @@ async function candidates(env, since) {
   for (const { cwd } of made) {
     if (roots.has(cwd)) continue;
     const shared = await git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).catch(() => '');
-    roots.set(cwd, shared.trim().endsWith('/.git') ? dirname(shared.trim()) : '');
+    // A T3 Code scratch folder is named after the person's first words, and a task is named after its folder.
+    roots.set(cwd, shared.trim().endsWith('/.git') && !shared.includes('/.t3/scratch/') ? dirname(shared.trim()) : '');
   }
+  const seen = new Set(); // the same work can be in the history twice, after a rebase for example
   const found = [];
   let looked = 0;
   for (const root of new Set([...roots.values()].filter(Boolean))) {
@@ -131,12 +141,14 @@ async function candidates(env, since) {
       const subject = rest.join('\t');
       const at = Number(seconds);
       if (!parent || !mine.some((call) => at >= call.at - 2 && at <= call.at + COMMIT_WITHIN && call.command.includes(subject))) continue;
+      if (seen.has(`${root}\t${subject}`)) continue;
+      seen.add(`${root}\t${subject}`);
       looked++;
       const sizes = (await git(root, ['diff-tree', '-r', '--no-renames', '--numstat', '-z', parent, commit])).split('\0').filter(Boolean).map((row) => row.split('\t'));
       const paths = sizes.map(([, , path]) => path);
       const lines = sizes.reduce((sum, [added, removed]) => sum + (Number(added) || 0) + (Number(removed) || 0), 0);
       const tests = paths.filter(isTrialTest);
-      if (!tests.length || tests.length === paths.length || paths.length > MOST_FILES || lines > MOST_LINES || paths.some(isSecretFile)) continue;
+      if (!tests.length || tests.length === paths.length || paths.length > MOST_FILES || lines > MOST_LINES || paths.some(isSecretFile) || sizes.some(([added]) => added === '-')) continue; // '-' is a binary file
       found.push({ root, start: parent, known: commit, at, subject, tests });
     }
   }
@@ -144,7 +156,7 @@ async function candidates(env, since) {
 }
 
 /** Looks for past tasks and writes each one down as a draft the person can read and change. Asks no model. */
-export async function findTasks({ env = process.env, days = 30, now = Date.now(), note = () => {}, tools } = {}) {
+export async function findTasks({ env = process.env, days = 30, now = Date.now(), note = () => {}, tools = findTools() } = {}) {
   const { looked, found } = await candidates(env, now - days * DAY);
   const known = new Set((await loadTasks(env)).map((task) => task.known));
   const added = [];
@@ -162,11 +174,13 @@ export async function findTasks({ env = process.env, days = 30, now = Date.now()
       if (text !== null) files[path] = text;
     }
     if (!Object.keys(files).length) { leave('its tests were deleted'); continue; }
+    if (Object.values(files).some((text) => redact(text).found.length)) { leave('its tests hold something that looks like a key'); continue; }
     const id = `${basename(root).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${commit.slice(0, 8)}`;
     const task = { kind: KINDS[/^(\w+)/.exec(subject)?.[1]] ?? 'other', root, start, known: commit, request: message, check, files: Object.keys(files) };
     await saveTask(env, id, task, files);
     const [saved] = (await loadTasks(env)).filter((item) => item.id === id);
-    const why = await prove(saved, { env, tools });
+    // A task that could not be proved, for whatever reason, is not kept: it would never be looked at again.
+    const why = await prove(saved, { env, tools }).catch(() => 'its check could not be run');
     if (why) { leave(why); await rm(saved.folder, { recursive: true, force: true }); } else { added.push(id); note(`Can be done again: ${id}`); }
   }
   return { job: 'shrink', kind: 'rerun', status: 'done', mode: 'find', looked, fits: found.length, added, left, folder: join(folderOf(env), 'tasks') };
@@ -189,7 +203,7 @@ export async function withBox(env, task, commit, work) {
   const box = { dir, copy: join(dir, 'copy'), home: join(dir, 'home') };
   try {
     await mkdir(box.home, { recursive: true, mode: 0o700 });
-    await makeCopy(task.root, commit, box.copy);
+    box.files = await makeCopy(task.root, commit, box.copy);
     // Only the box's own name. The real file could name the person's other computers.
     await writeFile(join(dir, 'hosts'), '127.0.0.1 localhost\n::1 localhost\n');
     box.show = [[join(dir, 'hosts'), '/etc/hosts']];
@@ -220,7 +234,10 @@ function inBox(tools, box, task, { command, input = '', show = [], env = {}, min
 
 /** Adds the hidden check and runs it, without a way out of the box. A failure is only believed twice in a row. */
 async function grade(tools, box, task, signal) {
-  await addChecks(box.copy, join(task.folder, 'check'), task.files);
+  await putFiles(box.copy, await Promise.all(task.files.map(async (path) => {
+    const from = join(task.folder, 'check', path);
+    return { path, content: await readFile(from), mode: (await stat(from)).mode };
+  })));
   const once = () => inBox(tools, box, task, { command: ['/bin/sh', '-c', task.check], signal });
   let out = await once();
   const first = out.code === 0;
@@ -257,7 +274,7 @@ export async function readyTasks(env, settings = EFFORT_SETTINGS) {
 // ---------------------------------------------------------------- the runs
 
 const COUNTS = ['passed', 'failed'];
-const triesOf = (runs, task, setting) => runs.filter((run) => run.task === task.id && run.setting === setting.name && COUNTS.includes(run.result));
+const triesOf = (runs, task, setting) => runs.filter((run) => run.task === task.id && run.about === aboutOf(task) && run.setting === setting.name && COUNTS.includes(run.result));
 const rateOf = (tries) => tries.filter((run) => run.result === 'passed').length / tries.length;
 
 /**
@@ -268,7 +285,10 @@ export function stillToDo(tasks, runs, settings) {
   const turn = (list, by) => list.map((_, i) => list[(i + by) % list.length]);
   const first = tasks.flatMap((task, i) => turn(settings, i).filter((setting) => !triesOf(runs, task, setting).length).map((setting) => ({ task, setting })));
   if (first.length) return first;
-  const unsure = tasks.filter((task) => new Set(settings.map((setting) => rateOf(triesOf(runs, task, setting)))).size > 1);
+  const unsure = tasks.filter((task) => {
+    const rates = settings.map((setting) => rateOf(triesOf(runs, task, setting)));
+    return new Set(rates).size > 1 || rates.some((rate) => rate > 0 && rate < 1);
+  });
   const left = unsure.flatMap((task, i) => turn(settings, i).map((setting) => ({ task, setting, left: TRIES_WHEN_UNSURE - triesOf(runs, task, setting).length })));
   return Array.from({ length: TRIES_WHEN_UNSURE }, (_, round) => left.filter((item) => item.left > round).map(({ task, setting }) => ({ task, setting }))).flat();
 }
@@ -298,12 +318,29 @@ async function prepareHome(box, setting, env) {
   await setGuard('on', { env: boxEnv });
   await setCompress('on', { env: boxEnv });
   const node = nodePath();
-  return [...show, [await realpath(node), node], [await realpath(dirname(dirname(BIN))), dirname(dirname(BIN))]];
+  return [...show, [await realpath(node), node], ...['bin', 'src', 'package.json'].map((name) => [join(dirname(dirname(BIN)), name), join(dirname(dirname(BIN)), name)])];
+}
+
+/**
+ * Judges the work in a fresh copy that the agent never touched, with a fresh home. Only ordinary files are carried
+ * over. Its changes to tests stay behind, and so do changes to build settings that the known good result didn't need,
+ * because both could change what the hidden check does. Returns the grade and the changes as text.
+ */
+export async function judge({ task, changes, env, tools, signal }) {
+  const needed = new Set((await git(task.root, ['diff-tree', '-r', '--no-renames', '--name-only', '-z', task.start, task.known])).split('\0'));
+  const counts = ({ path }) => !isTrialTest(path) && !isSecretFile(path) && (!PROTECTED.test(path) || needed.has(path));
+  return withBox(env, task, task.start, async (box) => {
+    await putFiles(box.copy, changes.filter(counts));
+    await git(box.copy, ['-c', 'core.hooksPath=/dev/null', 'add', '-A', '-f', '.', ':!target']);
+    const diff = await git(box.copy, ['diff', '--cached', '--no-ext-diff', '--no-textconv']);
+    const left = changes.filter((change) => !counts(change)).map(({ path }) => path);
+    return { diff: left.length ? `${diff}\nLeft out of the grading: ${left.join(', ')}\n` : diff, graded: await grade(tools, box, task, signal) };
+  });
 }
 
 /** Does one task once with one setting and returns the numbers. Nothing that was written is in them. */
 export async function runOnce({ task, setting, env, tools, signal, account, keep }) {
-  return withBox(env, task, task.start, async (box) => {
+  const did = await withBox(env, task, task.start, async (box) => {
     const socket = join(box.dir, 's');
     const relay = await openRelay({ socket, ...account });
     const began = performance.now();
@@ -326,29 +363,33 @@ export async function runOnce({ task, setting, env, tools, signal, account, keep
     const { seen } = relay;
     const answer = readAnswer(out.stdout);
     const used = Object.values(answer?.modelUsage ?? {});
-    const add = (key) => used.reduce((sum, use) => sum + (Number(use[key]) || 0), 0);
+    // A run that was cut off never says what it used. That is unknown, not zero.
+    const add = (...keys) => (used.length ? used.reduce((sum, use) => sum + keys.reduce((part, key) => part + (Number(use[key]) || 0), 0), 0) : null);
     const run = {
-      task: task.id, kind: task.kind, setting: setting.name, result: '', why: '', seconds, turns: answer?.num_turns ?? null, requests: seen.requests,
-      tokens: { fresh: add('inputTokens') + add('cacheCreationInputTokens'), again: add('cacheReadInputTokens'), written: add('outputTokens') }, listPrice: add('costUSD'),
+      task: task.id, about: aboutOf(task), kind: task.kind, setting: setting.name, result: '', why: '', seconds, turns: answer?.num_turns ?? null, requests: seen.requests,
+      tokens: { fresh: add('inputTokens', 'cacheCreationInputTokens'), again: add('cacheReadInputTokens'), written: add('outputTokens') }, listPrice: add('costUSD'),
       asked: { models: [...seen.models], efforts: [...seen.efforts] }, at: new Date().toISOString(),
     };
     const outOfTurns = answer?.subtype === 'error_max_turns' || seen.tooMany;
-    if (signal?.aborted) return { ...run, result: 'stopped' };
-    if (seen.limited) return { ...run, result: 'limit' };
+    if (seen.limited) return { run: { ...run, result: 'limit' } };
+    if (signal?.aborted) return { run: { ...run, result: 'stopped' } };
     // Running out of room is a try that didn't do the task. Claude Code itself failing says nothing about the setting.
-    if (!out.late && !outOfTurns && (out.code !== 0 || !answer || answer.is_error)) {
+    const failed = out.late ? !seen.requests : !outOfTurns && (out.code !== 0 || !answer || answer.is_error || (answer.subtype && answer.subtype !== 'success'));
+    if (failed) {
       await keep(run, { error: `${out.stderr}\n${out.stdout}`.slice(-4000) });
-      return { ...run, result: 'broke', why: 'Claude Code ended with an error' };
+      return { run: { ...run, result: 'broke', why: 'Claude Code ended with an error' } };
     }
-    const changed = await inBox(tools, box, task, { command: ['/bin/sh', '-c', "git -c core.hooksPath=/dev/null add -A . ':!target' && git diff --cached \"$(git rev-list --max-parents=0 HEAD | tail -1)\""], signal });
-    const graded = await grade(tools, box, task, signal);
-    if (signal?.aborted) return { ...run, result: 'stopped' };
-    const fewer = graded.ok && task.proved.passing !== null && !(graded.passing >= task.proved.passing);
-    run.result = graded.ok && !fewer ? 'passed' : 'failed';
-    if (run.result === 'failed') run.why = outOfTurns ? 'it ran out of turns' : out.late ? 'it ran out of time' : fewer ? 'fewer tests ran than with the known good result' : 'the hidden check failed';
-    await keep(run, { diff: changed.stdout, check: graded.output, said: String(answer?.result ?? '') });
-    return run;
+    return { run, answer, outOfTurns, late: out.late, changes: await filesChanged(box.copy, box.files) };
   });
+  const { run, answer, outOfTurns, late, changes } = did;
+  if (run.result) return run;
+  const { diff, graded } = await judge({ task, changes, env, tools, signal });
+  if (signal?.aborted) return { ...run, result: 'stopped' };
+  const fewer = graded.ok && task.proved.passing !== null && !(graded.passing >= task.proved.passing);
+  run.result = graded.ok && !fewer ? 'passed' : 'failed';
+  if (run.result === 'failed') run.why = outOfTurns ? 'it ran out of turns' : late ? 'it ran out of time' : fewer ? 'fewer tests ran than with the known good result' : 'the hidden check failed';
+  await keep(run, { diff, check: graded.output, said: String(answer?.result ?? '') });
+  return run;
 }
 
 function readAnswer(stdout) {
@@ -372,11 +413,15 @@ async function roomFor({ signal, note, look = () => ({ load: loadavg()[0], free:
 /** Makes sure two reruns never use the plan at the same time. */
 async function onlyOne(env, work) {
   const lock = join(folderOf(env), 'running');
-  const holder = Number(await readFile(lock, 'utf8').catch(() => 0));
+  const claim = () => writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  if (holder && alive(holder)) throw new Error('A rerun is already going on.');
-  await rm(lock, { force: true });
-  await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+  await claim().catch(async (error) => {
+    if (error.code !== 'EEXIST') throw error;
+    const holder = Number(await readFile(lock, 'utf8').catch(() => 0));
+    if (holder && alive(holder)) throw new Error('A rerun is already going on.');
+    await rm(lock, { force: true }); // left by one that was killed
+    await claim();
+  });
   try {
     await clearOld(join(folderOf(env), 'work'));
     return await work();
@@ -413,29 +458,33 @@ export async function runTasks({ env = process.env, settings = EFFORT_SETTINGS, 
   return onlyOne(env, async () => {
     let stopped = '';
     let broke = 0;
-    const doOne = async (next) => {
-      const run = await runOnce({ ...next, env, tools, signal, account, keep });
+    const limit = new AbortController(); // at the plan's limit, the other run stops asking too
+    const both = AbortSignal.any([limit.signal, ...(signal ? [signal] : [])]);
+    const doOne = async ({ task, setting }) => {
+      const run = await runOnce({ task, setting, env, tools, signal: both, account, keep }).catch(async (error) => {
+        const lost = { task: task.id, about: aboutOf(task), kind: task.kind, setting: setting.name, result: both.aborted ? 'stopped' : 'broke', why: 'the run could not be done', seconds: 0, turns: null, requests: null, tokens: { fresh: null, again: null, written: null }, listPrice: null, at: new Date().toISOString() };
+        await keep(lost, { error: error.stack ?? error });
+        return lost;
+      });
       if (COUNTS.includes(run.result)) broke = 0; else if (run.result === 'broke') broke++;
       await appendFile(join(folder, 'runs.jsonl'), `${JSON.stringify(run)}\n`, { mode: 0o600 });
       note(`${run.task}, ${run.setting}: ${run.result}${run.why ? `, ${run.why}` : ''} (${run.seconds} s)`);
-      if (run.result === 'limit') stopped = 'limit';
-      else if (broke >= 2) stopped = 'broke';
+      if (run.result === 'limit') { stopped ||= 'limit'; limit.abort(); } else if (broke >= 2) stopped ||= 'broke';
     };
     const over = () => stopped || signal?.aborted;
     while (!over()) {
       const queue = stillToDo(tasks, await loadRuns(env), settings);
       if (!queue.length) break;
       const going = new Set();
-      try {
-        while (going.size || (queue.length && !over())) {
-          const most = queue.length && !over() ? await room({ signal, note }) : 0;
-          if (!most && queue.length && !over()) stopped = 'busy';
-          if (going.size < most && !over()) {
-            const work = doOne(queue.shift()).finally(() => going.delete(work));
-            going.add(work);
-          } else if (going.size) await Promise.race(going);
-        }
-      } finally { await Promise.allSettled(going); }
+      while (going.size || (queue.length && !over())) {
+        const wanted = going.size < MOST_AT_ONCE && queue.length && !over();
+        const most = wanted ? await room({ signal, note }) : 0;
+        if (wanted && !most && !going.size) stopped ||= 'busy';
+        if (going.size < most && !over()) {
+          const work = doOne(queue.shift()).finally(() => going.delete(work));
+          going.add(work);
+        } else if (going.size) await Promise.race(going);
+      }
     }
     return signal?.aborted ? 'stopped' : stopped || 'done';
   });
@@ -452,6 +501,8 @@ export function chanceOfSplit(worse, better) {
   return n ? Math.min(1, (2 * sum) / 2 ** n) : 1;
 }
 
+const sent = (run) => (run.tokens.fresh === null ? null : run.tokens.fresh + run.tokens.again);
+
 /** How one task went with a cheaper setting, set beside the dearest one that was tried. */
 function verdict(cheap, dear) {
   if (!cheap || !dear) return 'not finished';
@@ -459,6 +510,7 @@ function verdict(cheap, dear) {
   if (all(cheap) && all(dear)) return 'held up';
   if (!cheap.passed && !dear.passed) return 'failed on both';
   if (!cheap.passed && all(dear)) return 'did not hold up';
+  if (all(cheap) && !dear.passed) return 'did better';
   return "can't tell";
 }
 
@@ -475,22 +527,24 @@ export async function rerunResult({ env = process.env, settings = EFFORT_SETTING
   const sides = settings.map((setting, i) => {
     // A task that was tried three times must not weigh three times as much, so its tries are averaged first.
     const each = tasks.map((task) => triesOf(runs, task, setting)).filter((tries) => tries.length);
-    const middle = (pick) => median(each.map((tries) => mean(tries.map(pick))));
+    const known = (tries, pick) => tries.map(pick).filter((number) => number !== null);
+    const middle = (pick) => median(each.map((tries) => known(tries, pick)).filter((numbers) => numbers.length).map(mean));
     const dear = settings.length - 1;
     const both = rows.filter((row) => row.sides[i] && row.sides[dear]);
     const gap = (row) => row.sides[i].passed / row.sides[i].tries - row.sides[dear].passed / row.sides[dear].tries;
     const [worse, better] = [both.filter((row) => gap(row) < 0).length, both.filter((row) => gap(row) > 0).length];
     return {
       setting: setting.name, tasks: each.length, tries: each.flat().length, passed: each.flat().filter((run) => run.result === 'passed').length,
-      written: middle((run) => run.tokens.written), sent: middle((run) => run.tokens.fresh + run.tokens.again), seconds: middle((run) => run.seconds), turns: middle((run) => run.turns ?? 0), listPrice: middle((run) => run.listPrice),
+      tasksPassed: Math.round(each.reduce((sum, tries) => sum + rateOf(tries), 0) * 10) / 10, // a task that passed 1 of 3 tries counts as 0.3
+      written: middle((run) => run.tokens.written), sent: middle(sent), seconds: middle((run) => run.seconds), turns: middle((run) => run.turns), listPrice: middle((run) => run.listPrice),
       beside: i === dear ? null : { worse, better, same: both.length - worse - better, chance: chanceOfSplit(worse, better) },
     };
   });
-  const counted = runs.filter((run) => settings.some((setting) => setting.name === run.setting));
-  const sum = (pick) => counted.reduce((total, run) => total + pick(run), 0);
+  const counted = runs.filter((run) => settings.some((setting) => setting.name === run.setting) && tasks.some((task) => task.id === run.task));
+  const sum = (pick) => counted.reduce((total, run) => total + (pick(run) ?? 0), 0);
   return {
     job: 'shrink', kind: 'rerun', status, model: RERUN_MODEL, settings: settings.map(({ name }) => name), tasks: rows, sides, toDo: stillToDo(tasks, runs, settings).length,
-    used: { runs: counted.length, notCounted: counted.filter((run) => !COUNTS.includes(run.result)).length, written: sum((run) => run.tokens.written), sent: sum((run) => run.tokens.fresh + run.tokens.again), minutes: Math.round(sum((run) => run.seconds) / 60) },
+    used: { runs: counted.length, notCounted: counted.filter((run) => !COUNTS.includes(run.result)).length, written: sum((run) => run.tokens.written), sent: sum(sent), unknown: counted.filter((run) => run.tokens.written === null).length, minutes: Math.round(sum((run) => run.seconds) / 60) },
     folder: folderOf(env),
   };
 }
