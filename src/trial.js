@@ -77,7 +77,7 @@ async function walk(dir, folder = '', found = { files: new Map(), links: [] }) {
 }
 
 /** Takes out what the model must not see or reach, then remembers the rest so its changes can be found. */
-async function prepare(dir) {
+export async function prepare(dir) {
   const { files, links } = await walk(dir);
   for (const path of [...files.keys()].filter(isSecretFile)) {
     await rm(join(dir, path), { force: true });

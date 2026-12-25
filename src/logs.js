@@ -268,7 +268,7 @@ export async function readLogs({ folders, since = 0, until = Infinity, projectRo
 }
 
 /** Every log file that was written to after `since`, in a fixed order. A folder that vanishes is passed over. */
-async function findLogs(folders, since) {
+export async function findLogs(folders, since) {
   const found = new Map();
   async function walk(root, dir) {
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -287,7 +287,7 @@ async function findLogs(folders, since) {
 
 // Lines are split at "\n" only. Node's readline also splits at U+2028 and U+2029, which may
 // appear unescaped inside a JSON string, so it would cut good lines in half.
-async function* linesOf(path) {
+export async function* linesOf(path) {
   let pieces = [];
   for await (const chunk of createReadStream(path)) {
     let start = 0;
