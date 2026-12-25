@@ -70,15 +70,17 @@ To make Claude Code send less, there is [one switch](#your-ai-bill): `compressly
 | `--undo` | With `--diet`: puts them back exactly (shrink) |
 | `--keep <a,b>` | With `--diet --apply`: leaves these skills alone (shrink) |
 | `--compress on`, `off` or `status` | Shortens very large results as they join a conversation (shrink) |
-| `--days <n>` | Sets the period for `--bill`, `--simulate` and `--diet`: 30 if you leave it out |
+| `--days <n>` | Sets the period for `--bill`, `--simulate`, `--diet` and `--rerun find`: 30 if you leave it out |
 | `--guard on`, `off` or `status` | Turns idle shortening and the warning before a costly return on or off (shrink) |
 | `--trial` | Tests models on your own past work. Costs money (shrink) |
 | `--models <a,b>` | Chooses the models for `--trial` |
 | `--tasks <n>` | Sets how many past commits `--trial` redoes (1 to 10): 3 if you leave it out |
 | `--budget <dollars>` | Sets the spending limit for `--trial` (up to 100): 5 if you leave it out |
-| `--yes` | Lets `--trial` spend money |
+| `--rerun find`, `run`, `result` or `forget` | Does your own past tasks again at low, medium and high effort. Uses your Claude plan (shrink) |
+| `--compare-switch` | With `--rerun run` or `result`: compares `compressly on` with off instead |
+| `--yes` | Lets `--trial` spend money, and `--rerun run` use your plan |
 
-Use one of `--bill`, `--simulate`, `--diet`, `--compress`, `--guard` and `--trial` at a time. None of them takes `--focus`, and only `--trial` takes a folder, `--in` or `--check`.
+Use one of `--bill`, `--simulate`, `--diet`, `--compress`, `--guard`, `--trial` and `--rerun` at a time. None of them takes `--focus`, and only `--trial` takes a folder, `--in` or `--check`.
 
 Your folder is never edited. Kept changes are saved on their own branch, and Compressly prints the command to merge it.
 
@@ -113,6 +115,7 @@ compressly shrink --diet         which skills, rules files and MCP servers fill 
 compressly shrink --compress on  shorten very large results before they are saved
 compressly shrink --guard on     shorten idle conversations, warn before a costly return
 compressly shrink --trial        compare models on your own past work
+compressly shrink --rerun find   do past tasks again at lower effort, and check the result
 ```
 
 **The bill** is free and private, and needs no key. It reads the logs Claude Code already keeps on your computer. It keeps numbers, times and the names of models, tools, folders and project-relative files read inside each project, never the text of your conversations or files outside the project, and sends nothing anywhere. You can also open it in the window, under Shrink, **AI bill**, even before you connect a model.
@@ -183,7 +186,7 @@ It never shortens file reading, a failed command, or a result it doesn't recogni
 
 On those logs no Bash result qualified: nearly all the big ones were Claude reading files, which is left alone on purpose. What qualified was web pages and MCP results. The replay puts the idea at 1.1%, and that is gone if Claude reopens the full copy for about 30% of them.
 
-**Where the text goes.** The bill, the replay and the diet keep numbers and names: counts, times, sizes, prices, and the names of models, tools, projects, skills, rules files and MCP servers. None of the three keeps or prints the text of a conversation, a file or a result, and none sends anything anywhere. The compress hook is the one part that keeps text: the full copy of a result it shortened, saved next to the conversation, on the same computer, never anywhere else.
+**Where the text goes.** The bill, the replay and the diet keep numbers and names: counts, times, sizes, prices, and the names of models, tools, projects, skills, rules files and MCP servers. None of the three keeps or prints the text of a conversation, a file or a result, and none sends anything anywhere. The compress hook is the one part that keeps text: the full copy of a result it shortened, saved next to the conversation, on the same computer, never anywhere else. The rerun, described below, is separate: it keeps the requests of the tasks it does again, and only if you ask for it.
 
 **Other AI tools.** T3 Code keeps a usage summary for the tools it runs, such as Antigravity, OpenCode and Codex. The bill lists each one's requests, tokens and list price in its own section. Three limits:
 - It covers only the days you last looked at on T3 Code's Usage page. Open that page and choose a longer period to see more.
@@ -209,6 +212,26 @@ How to read it:
 *It warns you* when you come back to a conversation of over 100,000 tokens that has been idle longer than the cache lasts. When you send a message in a terminal, it holds it once, and sending it again goes through. Otherwise it only shows a warning. To do this, `--guard on` adds two hooks (commands Claude Code runs by itself) and the size above to Claude Code's `settings.json`, and saves a backup of that file beside it. `--guard off` removes all of it. Turn it off before you uninstall Compressly. It works on the computer where you turn it on, and only for Claude Code. It never holds a message in an app that runs Claude Code for you, such as T3 Code.
 
 **The trial** redoes commits from your project's own history with each model, in throwaway copies. The models can read and edit files but have no shell (they can't run commands). Your check grades each try. It needs Claude Code installed and signed in, and doesn't work on Windows yet. **It costs money**, and on a plan it uses up your limits. Without `--yes` it only shows the plan, and runs your check to find usable commits. No new run starts if it could pass the budget, though a run's last request can go a little over its share. A few commits are a small sample, so read it as a hint. **We have not yet run it with paid models**, so we have no results to show.
+
+**The rerun** answers one question from your own work: which of my tasks would have gone just as well on a cheaper setting? The setting is Claude Code's *effort*, which is how much the model thinks and writes.
+
+```
+compressly shrink --rerun find     look for past tasks that can be done again, free
+compressly shrink --rerun run      show how many runs it takes, and do them with --yes
+compressly shrink --rerun result   show the result again
+compressly shrink --rerun forget   delete everything it kept
+```
+
+1. *Find* looks in your Claude Code logs for small commits it made that changed code and tests together. Those tests become the hidden check. A task is only used if its check fails on the code from before and passes on the result you kept. The request is drafted from the commit message, so read it and add what is missing.
+2. *Run* has Claude Code (Opus 5.6) do each task again at low, medium and high effort. It never sees the check or the project's later history. Tasks where the settings disagree are tried up to three times each.
+3. *Result* shows, for each kind of task, what held up and what did not, and how sure that is. "Can't tell" is a normal answer: ten tasks are few.
+
+What to know:
+- **It uses up your Claude plan**, about as much as doing those tasks again. It shows the number of runs first and does nothing until you add `--yes`. It refuses to start with `ANTHROPIC_API_KEY` set, because that key is billed by use. If your plan's limit is reached, it saves what is finished and stops, and the same command goes on later.
+- **It keeps some of your text.** The requests, the checks, the changes and Claude's last message stay in `~/.compressly/rerun`, which only you can open. Text that looks like a key is removed first, but a list of patterns can miss one.
+- **Claude works in a closed box**: a throwaway copy without your git history, remotes or files that hold secrets, with no internet and no sign-in inside. A relay outside the box adds the sign-in and only lets messages to Claude models through. Each run has a limit on time, turns and memory. The work is then judged in a fresh copy: changes to tests, and to build settings the original change didn't need, are left out.
+- **It needs Linux and [bubblewrap](https://github.com/containers/bubblewrap)**, and for now a Claude Code that reaches your plan through `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, such as a local proxy. A normal sign-in doesn't work yet.
+- **A passed check is not the same as good work.** It proves what the tests cover and nothing else.
 
 ## For coding agents
 Your agent can use the same three jobs while it works, over MCP. In Claude Code:

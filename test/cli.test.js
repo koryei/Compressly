@@ -72,13 +72,14 @@ test("a failing check can't write control codes to the terminal", async () => {
 });
 
 test('the help lists every AI-bill command and says what each one costs to run', () => {
-  for (const flag of ['--bill', '--simulate', '--compress on', '--diet', '--guard on', '--trial']) assert.ok(HELP.includes(flag), flag);
-  assert.match(HELP, /--days <n> sets the period for --bill, --simulate and --diet/);
+  for (const flag of ['--bill', '--simulate', '--compress on', '--diet', '--guard on', '--trial', '--rerun find', '--rerun run']) assert.ok(HELP.includes(flag), flag);
+  assert.match(HELP, /--days <n> sets the period for --bill, --simulate, --diet and --rerun find/);
   // Free and private, or it changes a setting, or it spends money: never a surprise afterwards.
   assert.match(HELP, /Free and private: it only reads logs here\./);
   assert.match(HELP, /Free and private: nothing is sent\./);
   assert.match(HELP, /Free: it changes\s+nothing until you add --apply, which changes a setting\./);
   assert.match(HELP, /THIS COSTS MONEY/);
+  assert.match(HELP, /THIS USES YOUR PLAN/);
   assert.match(HELP, /One of these at a time, and only with shrink/);
   assert.doesNotMatch(HELP, BANNED);
 });

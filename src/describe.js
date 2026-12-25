@@ -435,3 +435,63 @@ export function describeDiet(diet, paint) {
   }
   return rows.join('\n');
 }
+
+/** The kinds of task that did one thing, as "3 of 4 bug fixes". */
+function byKind(result, i, wanted) {
+  const kinds = [...new Set(result.tasks.map((row) => row.kind))];
+  return kinds.map((kind) => {
+    const all = result.tasks.filter((row) => row.kind === kind);
+    return [all.filter((row) => row.verdicts[i] === wanted).length, all.length, kind];
+  }).filter(([hits]) => hits).map(([hits, all, kind]) => `${kind} (${hits} of ${all})`).join(', ');
+}
+
+/** How sure one cheaper setting's result is, in words. It never says more than these tasks can show. */
+function sureness({ setting, beside }, dearest) {
+  const { worse, better, same, chance } = beside;
+  const tasks = worse + better + same;
+  if (!tasks) return `${setting}: not tried yet.`;
+  if (!worse && !better) {
+    // If a setting truly did worse on this share of tasks, seeing none among so few would still happen 1 time in 20.
+    const missed = percent(1 - 0.05 ** (1 / tasks));
+    return `${setting}: no difference from ${dearest} on ${count(tasks, 'task')}. With so few tasks, it could still do worse on up to ${missed} of tasks like these without it showing here.`;
+  }
+  const split = `${setting}: worse than ${dearest} on ${worse} of ${count(tasks, 'task')}, better on ${better}, the same on ${same}.`;
+  return chance > 0.05
+    ? `${split} Can't tell: a split like this turns up by chance about ${percent(chance)} of the time when two settings are equally good.`
+    : `${split} Chance alone would do this only about ${percent(chance)} of the time.`;
+}
+
+const thousands = (n) => (n === null ? '-' : n < 1000 ? plain(Math.round(n)) : `${plain(Math.round(n / 1000))}k`);
+
+/** What the person's own past tasks did with each setting. It gives counts, and never names a setting to use. */
+export function describeRerun(result, paint) {
+  const { settings, sides, tasks, used } = result;
+  if (!used.runs) return `No task has been done again yet. ${count(tasks.length, 'task')} ready.\n\nSee the plan: compressly shrink --rerun run`;
+  const dearest = settings.at(-1);
+  const rows = [paint.star(`${count(tasks.length, 'past task')} done again with ${result.model}`), ''];
+  const cells = [['setting', 'tasks passed', 'written', 'sent', 'turns', 'time', 'list price'], ...sides.map((side) => [
+    side.setting, `${side.tasksPassed} of ${side.tasks}`, thousands(side.written), thousands(side.sent),
+    side.turns === null ? '-' : String(Math.round(side.turns)), side.seconds === null ? '-' : `${Math.round(side.seconds)} s`, side.listPrice === null ? '-' : money(side.listPrice),
+  ])];
+  const table = (lines) => {
+    const wide = lines[0].map((_, i) => Math.max(...lines.map((line) => line[i].length)));
+    return lines.map((line) => `  ${line.map((cell, i) => (i ? cell.padStart(wide[i]) : cell.padEnd(wide[i]))).join('  ')}`);
+  };
+  rows.push(...table(cells), ...wrap('Tokens, turns, time and price are for a typical task. "Sent" counts text again each time it is read. List prices only add the kinds of token up in one number: on a plan you are not charged them.', '  ').map(paint.quiet));
+  rows.push('', 'Each task, and how many of its tries passed');
+  rows.push(...table([['task', 'kind', ...settings], ...tasks.map((row) => [clip(row.task, 30), row.kind, ...row.sides.map((side) => (side ? `${side.passed}/${side.tries}` : '-'))])]));
+  for (const [i, setting] of settings.slice(0, -1).entries()) {
+    const lines = [['held up', 'Held up'], ['did not hold up', 'Did not hold up'], ["can't tell", "Can't tell"], ['failed on both', `Failed on ${dearest} too`], ['did better', `Passed only on ${setting}`]]
+      .map(([wanted, label]) => [label, byKind(result, i, wanted)]).filter(([, kinds]) => kinds);
+    rows.push('', `${setting} beside ${dearest}`, ...lines.flatMap(([label, kinds]) => wrap(`${label}: ${kinds}`, '  ')));
+  }
+  rows.push('', 'How sure this is', ...sides.slice(0, -1).flatMap((side) => wrap(sureness(side, dearest), '  ')));
+  rows.push(...wrap('It says something about these tasks and their checks. A check can miss work that is worse in ways no test looks at.', '  '));
+  rows.push('', ...wrap(`Used so far: ${count(used.runs, 'run')}, ${thousands(used.written)} tokens written, ${thousands(used.sent)} sent, ${plain(used.minutes)} minutes.${used.notCounted ? ` ${count(used.notCounted, 'run')} did not finish and ${used.notCounted === 1 ? 'is' : 'are'} not counted as a try.` : ''}${used.unknown ? ` ${count(used.unknown, 'run')} ended without saying what ${used.unknown === 1 ? 'it' : 'they'} used.` : ''}`));
+  if (result.status === 'limit') rows.push('', ...wrap("Your plan's limit was reached, so it stopped. What was finished is saved. Run the same command later to go on."));
+  else if (result.status === 'busy') rows.push('', ...wrap('This computer stayed too busy, so it stopped. Run the same command later to go on.'));
+  else if (result.status === 'broke') rows.push('', ...wrap(`Claude Code itself failed twice in a row, so it stopped. The details are in ${result.folder}/details.`));
+  else if (result.toDo) rows.push('', `${count(result.toDo, 'run')} still to do. To go on: compressly shrink --rerun run`);
+  rows.push('', ...wrap(`The requests, the checks and what was written are kept in ${result.folder}. To delete all of it: compressly shrink --rerun forget`).map(paint.quiet));
+  return rows.join('\n');
+}
