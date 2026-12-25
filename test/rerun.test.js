@@ -9,7 +9,7 @@ import { makeProject, makeTemp, lines } from './helpers.js';
 import { addChecks, openRelay } from '../src/box.js';
 import { boxed, rerunLaunch, whyNotShown } from '../src/guard.js';
 import { runClaude } from '../src/trial.js';
-import { EFFORT_SETTINGS, chanceOfSplit, findTasks, isProved, loadRuns, loadTasks, rerunResult, runTasks, stillToDo } from '../src/rerun.js';
+import { EFFORT_SETTINGS, SWITCH_SETTINGS, chanceOfSplit, findTasks, isProved, loadRuns, loadTasks, readyTasks, rerunResult, runTasks, stillToDo } from '../src/rerun.js';
 import { runCli } from '../src/cli.js';
 
 const ADD = 'export const add = (a, b) => a + b;\n';
@@ -67,10 +67,15 @@ describe('a whole rerun', { concurrency: true }, () => {
     assert.equal(git('status', '--porcelain'), '');
     assert.equal(git('worktree', 'list').trim().split('\n').length, 1);
 
+    // With the switch on, Compressly's own program is in the box. It would hold the answer to a task from its own past.
+    assert.equal((await readyTasks(env, SWITCH_SETTINGS)).length, 1);
+    await mkdir(join(root, 'bin'));
+    await writeFile(join(root, 'bin/compressly.js'), '');
+    assert.deepEqual([(await readyTasks(env, SWITCH_SETTINGS)).length, (await readyTasks(env)).length], [0, 1]);
+
     // A request that was changed has to be proved again before it is used.
     await writeFile(join(task.folder, 'task.json'), JSON.stringify({ ...task, request: 'Something else' }));
     assert.equal(isProved((await loadTasks(env))[0]), false);
-    assert.ok(existsSync(root));
   });
 
   test('a rerun is judged by the hidden check, sees neither it nor the history, and tries again where settings disagree', async () => {

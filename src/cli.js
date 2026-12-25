@@ -315,7 +315,7 @@ async function rerunCommand(values, { env, paint, note, print, onRun, standIns }
     return 0;
   }
   if (mode === 'run') {
-    const [tasks, runs] = [(await rerun.loadTasks(env)).filter(rerun.isProved), await rerun.loadRuns(env)];
+    const [tasks, runs] = [await rerun.readyTasks(env, settings), await rerun.loadRuns(env)];
     if (!tasks.length) throw new Error('There are no tasks to do again yet. Look for some first: compressly shrink --rerun find');
     const left = rerun.stillToDo(tasks, runs, settings).length;
     if (!values.yes && left) {

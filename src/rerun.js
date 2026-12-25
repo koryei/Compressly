@@ -4,7 +4,8 @@
 // This is the one part of Shrink that has to keep some of what the person wrote, because a task can't be done again
 // without its request. So it is opt-in, stays in one private folder on this computer, and `forget` deletes all of it.
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { appendFile, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism, freemem, homedir, loadavg } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -203,11 +204,7 @@ export async function withBox(env, task, commit, work) {
     }
     return await work(box);
   } finally {
-    await rm(dir, { recursive: true, force: true }).catch(async () => {
-      // An overlay leaves a folder without any permissions behind.
-      await runClaude(['-R', 'u+rwX', dir], { cwd: base, env: process.env, input: '', command: 'chmod' });
-      await rm(dir, { recursive: true, force: true });
-    });
+    await removeBox(dir);
   }
 }
 
@@ -247,6 +244,15 @@ export async function prove(task, { env = process.env, tools = findTools(), sign
 }
 
 export const isProved = (task) => task.proved?.print === printOf(task);
+
+/**
+ * The tasks that may be used with these settings. With the switch on, the box also holds Compressly's own program,
+ * and for a task from Compressly's own history that would show the answer. So the switch comparison leaves those out.
+ */
+export async function readyTasks(env, settings = EFFORT_SETTINGS) {
+  const proved = (await loadTasks(env)).filter(isProved);
+  return settings.some((setting) => setting.helpers) ? proved.filter((task) => !existsSync(join(task.root, 'bin/compressly.js'))) : proved;
+}
 
 // ---------------------------------------------------------------- the runs
 
@@ -371,13 +377,32 @@ async function onlyOne(env, work) {
   if (holder && alive(holder)) throw new Error('A rerun is already going on.');
   await rm(lock, { force: true });
   await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
-  try { return await work(); } finally { await rm(lock, { force: true }); }
+  try {
+    await clearOld(join(folderOf(env), 'work'));
+    return await work();
+  } finally { await rm(lock, { force: true }); }
+}
+
+/** Removes copies that an earlier rerun left behind, for example after a power cut. */
+async function clearOld(work) {
+  for (const name of await readdir(work).catch(() => [])) {
+    const age = Date.now() - (await stat(join(work, name)).catch(() => ({ mtimeMs: Date.now() }))).mtimeMs;
+    if (/^[0-9a-f]{8}$/.test(name) && age > DAY) await removeBox(join(work, name));
+  }
+}
+
+async function removeBox(dir) {
+  await rm(dir, { recursive: true, force: true }).catch(async () => {
+    // An overlay leaves a folder without any permissions behind.
+    await runClaude(['-R', 'u+rwX', dir], { cwd: dirname(dir), env: process.env, input: '', command: 'chmod' });
+    await rm(dir, { recursive: true, force: true });
+  });
 }
 
 /** Everything that is still to do, two at a time at most. Each finished run is saved at once, so it can go on later. */
 export async function runTasks({ env = process.env, settings = EFFORT_SETTINGS, only, note = () => {}, signal, tools = findTools(), room = roomFor } = {}) {
   const account = signIn(env);
-  const tasks = (await loadTasks(env)).filter((task) => isProved(task) && (!only || only.includes(task.id)));
+  const tasks = (await readyTasks(env, settings)).filter((task) => !only || only.includes(task.id));
   if (!tasks.length) throw new Error('There are no tasks to do again yet. Look for some first: compressly shrink --rerun find');
   const folder = folderOf(env);
   const keep = async (run, parts) => {
@@ -439,7 +464,7 @@ function verdict(cheap, dear) {
 
 /** The whole result in a stable shape. It holds counts and the tasks' names, and nothing that was written. */
 export async function rerunResult({ env = process.env, settings = EFFORT_SETTINGS, status = 'done' } = {}) {
-  const [tasks, runs] = [(await loadTasks(env)).filter(isProved), await loadRuns(env)];
+  const [tasks, runs] = [await readyTasks(env, settings), await loadRuns(env)];
   const rows = tasks.map((task) => {
     const sides = settings.map((setting) => {
       const tries = triesOf(runs, task, setting);
