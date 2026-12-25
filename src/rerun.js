@@ -5,7 +5,7 @@
 // without its request. So it is opt-in, stays in one private folder on this computer, and `forget` deletes all of it.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { appendFile, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, link, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism, freemem, homedir, loadavg } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { filesChanged, findProgram, isFolder, makeCopy, openRelay, putFiles } from './box.js';
 import { setCompress } from './compress.js';
 import { home } from './config.js';
-import { EFFORTS, PROTECTED, RERUN_LIMITS, RERUN_MODEL, boxed, isTrialTest, redact, rerunLaunch, testsPassed, whyNotShown } from './guard.js';
+import { EFFORTS, RERUN_LIMITS, RERUN_MODEL, boxed, isRerunProtected, isTrialTest, redact, rerunLaunch, testsPassed, whyNotShown } from './guard.js';
 import { BIN, nodePath } from './hookpath.js';
 import { findLogs, linesOf, logFolders } from './logs.js';
 import { findCheck, isSecretFile } from './repo.js';
@@ -53,7 +53,7 @@ const mean = (numbers) => numbers.reduce((sum, number) => sum + number, 0) / num
 
 const hashOf = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /** What a proof covers. A task whose check was changed has to be proved again. Its request may be improved freely. */
-const printOf = ({ start, known, check, files }) => hashOf([start, known, check, files]);
+const printOf = ({ start, known, check, files, removed }) => hashOf(removed?.length ? [start, known, check, files, removed] : [start, known, check, files]);
 /** What a run was about. Tries of a request that was changed since don't count for the new one. */
 export const aboutOf = (task) => hashOf([printOf(task), task.request]).slice(0, 16);
 
@@ -175,8 +175,9 @@ export async function findTasks({ env = process.env, days = 30, now = Date.now()
     }
     if (!Object.keys(files).length) { leave('its tests were deleted'); continue; }
     if (Object.values(files).some((text) => redact(text).found.length)) { leave('its tests hold something that looks like a key'); continue; }
+    const removed = tests.filter((path) => !(path in files));
     const id = `${basename(root).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${commit.slice(0, 8)}`;
-    const task = { kind: KINDS[/^(\w+)/.exec(subject)?.[1]] ?? 'other', root, start, known: commit, request: message, check, files: Object.keys(files) };
+    const task = { kind: KINDS[/^(\w+)/.exec(subject)?.[1]] ?? 'other', root, start, known: commit, request: message, check, files: Object.keys(files), ...(removed.length ? { removed } : {}) };
     await saveTask(env, id, task, files);
     const [saved] = (await loadTasks(env)).filter((item) => item.id === id);
     // A task that could not be proved, for whatever reason, is not kept: it would never be looked at again.
@@ -234,10 +235,12 @@ function inBox(tools, box, task, { command, input = '', show = [], env = {}, min
 
 /** Adds the hidden check and runs it, without a way out of the box. A failure is only believed twice in a row. */
 async function grade(tools, box, task, signal) {
-  await putFiles(box.copy, await Promise.all(task.files.map(async (path) => {
+  const deleted = (task.removed ?? []).map((path) => ({ path, content: null }));
+  const added = await Promise.all(task.files.map(async (path) => {
     const from = join(task.folder, 'check', path);
     return { path, content: await readFile(from), mode: (await stat(from)).mode };
-  })));
+  }));
+  await putFiles(box.copy, [...deleted, ...added]);
   const once = () => inBox(tools, box, task, { command: ['/bin/sh', '-c', task.check], signal });
   let out = await once();
   const first = out.code === 0;
@@ -328,8 +331,8 @@ async function prepareHome(box, setting, env) {
  */
 export async function judge({ task, changes, env, tools, signal }) {
   const needed = new Set((await git(task.root, ['diff-tree', '-r', '--no-renames', '--name-only', '-z', task.start, task.known])).split('\0'));
-  const counts = ({ path }) => !isTrialTest(path) && !isSecretFile(path) && (!PROTECTED.test(path) || needed.has(path));
   return withBox(env, task, task.start, async (box) => {
+    const counts = ({ path }) => !isTrialTest(path) && !isSecretFile(path) && (!isRerunProtected(path, box.files.has(path)) || needed.has(path));
     await putFiles(box.copy, changes.filter(counts));
     await git(box.copy, ['-c', 'core.hooksPath=/dev/null', 'add', '-A', '-f', '.', ':!target']);
     const diff = await git(box.copy, ['diff', '--cached', '--no-ext-diff', '--no-textconv']);
@@ -339,7 +342,9 @@ export async function judge({ task, changes, env, tools, signal }) {
 }
 
 /** Does one task once with one setting and returns the numbers. Nothing that was written is in them. */
-export async function runOnce({ task, setting, env, tools, signal, account, keep }) {
+export async function runOnce({ task, setting, env, tools, signal, limitSignal, account, keep }) {
+  // The plan limit only stops runs that are still asking Claude Code; a run already in grading finishes.
+  const askSignal = limitSignal ? AbortSignal.any([limitSignal, ...(signal ? [signal] : [])]) : signal;
   const did = await withBox(env, task, task.start, async (box) => {
     const socket = join(box.dir, 's');
     const relay = await openRelay({ socket, ...account });
@@ -349,7 +354,7 @@ export async function runOnce({ task, setting, env, tools, signal, account, keep
       const show = await prepareHome(box, setting, env);
       out = await inBox(tools, box, task, {
         command: ['/opt/rerun/node', '/opt/rerun/bridge.mjs', '/run/relay', String(PORT), '/opt/rerun/claude', ...rerunLaunch(setting)],
-        input: task.request + ENDING, signal,
+        input: task.request + ENDING, signal: askSignal,
         show: [[BRIDGE, '/opt/rerun/bridge.mjs'], [tools.claude, '/opt/rerun/claude'], [socket, '/run/relay'], ...show],
         env: {
           ANTHROPIC_BASE_URL: `http://127.0.0.1:${PORT}`, ANTHROPIC_AUTH_TOKEN: 'kept-outside-the-box',
@@ -372,7 +377,7 @@ export async function runOnce({ task, setting, env, tools, signal, account, keep
     };
     const outOfTurns = answer?.subtype === 'error_max_turns' || seen.tooMany;
     if (seen.limited) return { run: { ...run, result: 'limit' } };
-    if (signal?.aborted) return { run: { ...run, result: 'stopped' } };
+    if (askSignal?.aborted) return { run: { ...run, result: 'stopped' } };
     // Running out of room is a try that didn't do the task. Claude Code itself failing says nothing about the setting.
     const failed = out.late ? !seen.requests : !outOfTurns && (out.code !== 0 || !answer || answer.is_error || (answer.subtype && answer.subtype !== 'success'));
     if (failed) {
@@ -413,19 +418,47 @@ async function roomFor({ signal, note, look = () => ({ load: loadavg()[0], free:
 /** Makes sure two reruns never use the plan at the same time. */
 async function onlyOne(env, work) {
   const lock = join(folderOf(env), 'running');
-  const claim = () => writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  await claim().catch(async (error) => {
-    if (error.code !== 'EEXIST') throw error;
-    const holder = Number(await readFile(lock, 'utf8').catch(() => 0));
-    if (holder && alive(holder)) throw new Error('A rerun is already going on.');
-    await rm(lock, { force: true }); // left by one that was killed
-    await claim();
-  });
+  const mine = `${lock}.${process.pid}.${randomUUID().slice(0, 8)}`;
+  const busy = () => new Error('A rerun is already going on.');
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+  const readPid = async (path) => Number(await readFile(path, 'utf8').catch(() => NaN));
+  // Write the PID before linking into place, so the lock file is never empty.
+  await writeFile(mine, String(process.pid), { mode: 0o600 });
+  const myIno = (await stat(mine)).ino;
+  try {
+    try {
+      await link(mine, lock);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const holder = await readPid(lock);
+      if (holder > 0 && alive(holder)) throw busy();
+      // Move the stale lock aside before deleting it, so two starters cannot wipe a live lock that just appeared.
+      const stale = `${lock}.stale.${randomUUID().slice(0, 8)}`;
+      let moved = false;
+      try { await rename(lock, stale); moved = true; } catch (moveError) { if (moveError.code !== 'ENOENT') throw moveError; }
+      if (moved) {
+        const staleHolder = await readPid(stale);
+        if (staleHolder > 0 && alive(staleHolder)) {
+          await link(stale, lock).catch(() => {});
+          await rm(stale, { force: true });
+          throw busy();
+        }
+        await rm(stale, { force: true });
+      }
+      await link(mine, lock).catch((retryError) => {
+        if (retryError.code === 'EEXIST') throw busy();
+        throw retryError;
+      });
+    }
+  } finally {
+    await rm(mine, { force: true });
+  }
   try {
     await clearOld(join(folderOf(env), 'work'));
     return await work();
-  } finally { await rm(lock, { force: true }); }
+  } finally {
+    if ((await stat(lock).catch(() => null))?.ino === myIno) await rm(lock, { force: true });
+  }
 }
 
 /** Removes copies that an earlier rerun left behind, for example after a power cut. */
@@ -459,32 +492,39 @@ export async function runTasks({ env = process.env, settings = EFFORT_SETTINGS, 
     let stopped = '';
     let broke = 0;
     const limit = new AbortController(); // at the plan's limit, the other run stops asking too
-    const both = AbortSignal.any([limit.signal, ...(signal ? [signal] : [])]);
+    const waitStop = new AbortController(); // wakes room() immediately if a sibling stops the run
+    const roomSignal = AbortSignal.any([waitStop.signal, ...(signal ? [signal] : [])]);
     const doOne = async ({ task, setting }) => {
-      const run = await runOnce({ task, setting, env, tools, signal: both, account, keep }).catch(async (error) => {
-        const lost = { task: task.id, about: aboutOf(task), kind: task.kind, setting: setting.name, result: both.aborted ? 'stopped' : 'broke', why: 'the run could not be done', seconds: 0, turns: null, requests: null, tokens: { fresh: null, again: null, written: null }, listPrice: null, at: new Date().toISOString() };
+      const run = await runOnce({ task, setting, env, tools, signal, limitSignal: limit.signal, account, keep }).catch(async (error) => {
+        const lost = { task: task.id, about: aboutOf(task), kind: task.kind, setting: setting.name, result: signal?.aborted ? 'stopped' : 'broke', why: 'the run could not be done', seconds: 0, turns: null, requests: null, tokens: { fresh: null, again: null, written: null }, listPrice: null, at: new Date().toISOString() };
         await keep(lost, { error: error.stack ?? error });
         return lost;
       });
       if (COUNTS.includes(run.result)) broke = 0; else if (run.result === 'broke') broke++;
       await appendFile(join(folder, 'runs.jsonl'), `${JSON.stringify(run)}\n`, { mode: 0o600 });
       note(`${run.task}, ${run.setting}: ${run.result}${run.why ? `, ${run.why}` : ''} (${run.seconds} s)`);
-      if (run.result === 'limit') { stopped ||= 'limit'; limit.abort(); } else if (broke >= 2) stopped ||= 'broke';
+      if (run.result === 'limit') { stopped ||= 'limit'; limit.abort(); waitStop.abort(); } else if (broke >= 2) { stopped ||= 'broke'; waitStop.abort(); }
     };
     const over = () => stopped || signal?.aborted;
-    while (!over()) {
-      const queue = stillToDo(tasks, await loadRuns(env), settings);
-      if (!queue.length) break;
-      const going = new Set();
-      while (going.size || (queue.length && !over())) {
-        const wanted = going.size < MOST_AT_ONCE && queue.length && !over();
-        const most = wanted ? await room({ signal, note }) : 0;
-        if (wanted && !most && !going.size) stopped ||= 'busy';
-        if (going.size < most && !over()) {
-          const work = doOne(queue.shift()).finally(() => going.delete(work));
-          going.add(work);
-        } else if (going.size) await Promise.race(going);
+    const going = new Set();
+    try {
+      while (!over()) {
+        const queue = stillToDo(tasks, await loadRuns(env), settings);
+        if (!queue.length) break;
+        while (going.size || (queue.length && !over())) {
+          const wanted = going.size < MOST_AT_ONCE && queue.length && !over();
+          const most = wanted ? await room({ signal: roomSignal, note }) : 0;
+          if (wanted && !most && !going.size && !over()) stopped ||= 'busy';
+          if (going.size < most && !over()) {
+            const work = doOne(queue.shift()).finally(() => going.delete(work));
+            going.add(work);
+          } else if (going.size) await Promise.race(going);
+        }
       }
+    } finally {
+      limit.abort();
+      waitStop.abort();
+      await Promise.allSettled(going);
     }
     return signal?.aborted ? 'stopped' : stopped || 'done';
   });

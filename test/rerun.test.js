@@ -3,13 +3,13 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { makeProject, makeTemp, lines } from './helpers.js';
-import { openRelay } from '../src/box.js';
+import { filesChanged, openRelay, putFiles } from '../src/box.js';
 import { boxed, rerunLaunch, whyNotShown } from '../src/guard.js';
-import { runClaude } from '../src/trial.js';
-import { EFFORT_SETTINGS, SWITCH_SETTINGS, aboutOf, chanceOfSplit, findTasks, isProved, loadRuns, loadTasks, readyTasks, rerunResult, runTasks, stillToDo } from '../src/rerun.js';
+import { changesSince, prepare, runClaude } from '../src/trial.js';
+import { EFFORT_SETTINGS, SWITCH_SETTINGS, aboutOf, chanceOfSplit, findTasks, isProved, loadRuns, loadTasks, readyTasks, rerunResult, runOnce, runTasks, stillToDo } from '../src/rerun.js';
 import { runCli } from '../src/cli.js';
 
 const ADD = 'export const add = (a, b) => a + b;\n';
@@ -168,6 +168,180 @@ describe('a whole rerun', { concurrency: true }, () => {
     assert.equal(existsSync(join(env.HOME, '.compressly/rerun')), false);
   });
 
+  test('a commit that replaced an old test file still passes grading when redone', async () => {
+    const { root, git } = await makeProject({
+      'package.json': '{"type":"module","scripts":{"test":"node --test"}}\n',
+      'src/sums.js': ADD,
+      'test/old.test.js': "import test from 'node:test';\nimport assert from 'node:assert';\nimport * as sums from '../src/sums.js';\ntest('no twice yet', () => assert.equal(sums.twice, undefined));\n",
+    });
+    await writeFile(join(root, 'src/sums.js'), RIGHT);
+    await rm(join(root, 'test/old.test.js'));
+    await writeFile(join(root, 'test/twice.test.js'), CHECK);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'feat: replace old test with twice');
+    const HOME = await makeTemp('compressly-person-');
+    await mkdir(join(HOME, '.claude/projects/x'), { recursive: true });
+    const call = { type: 'assistant', timestamp: new Date(Date.now() - 1000).toISOString(), cwd: root, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'git commit -m "feat: replace old test with twice"' } }] } };
+    await writeFile(join(HOME, '.claude/projects/x/a.jsonl'), lines(call));
+    const env = { HOME, ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 'a-real-token' };
+
+    const found = await findTasks({ env, tools: standIn() });
+    assert.equal(found.added.length, 1);
+    const [task] = await loadTasks(env);
+    assert.deepEqual(task.removed, ['test/old.test.js']);
+    assert.ok(isProved(task));
+
+    const tools = standIn(({ write }) => write('src/sums.js', RIGHT));
+    assert.equal(await runTasks({ env, tools, room: free }), 'done');
+    assert.deepEqual((await rerunResult({ env })).sides.map((side) => side.passed), [1, 1, 1]);
+  });
+
+  test('a new app config module counts in grading, while tool configs and edited existing configs stay out', async () => {
+    const { root, git } = await makeProject({
+      'package.json': '{"type":"module","scripts":{"test":"node --test"}}\n',
+      'src/sums.js': ADD,
+      'custom.config.js': 'export const value = 1;\n',
+    });
+    await writeFile(join(root, 'src/sums.js'), RIGHT);
+    await mkdir(join(root, 'test'), { recursive: true });
+    await writeFile(join(root, 'test/twice.test.js'), CHECK);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'feat: add twice');
+    const HOME = await makeTemp('compressly-person-');
+    await mkdir(join(HOME, '.claude/projects/x'), { recursive: true });
+    const call = { type: 'assistant', timestamp: new Date(Date.now() - 1000).toISOString(), cwd: root, message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'git commit -m "feat: add twice"' } }] } };
+    await writeFile(join(HOME, '.claude/projects/x/a.jsonl'), lines(call));
+    const env = { HOME, ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_AUTH_TOKEN: 'a-real-token' };
+
+    await findTasks({ env, tools: standIn() });
+    const tools = standIn(async ({ write }) => {
+      await write('src/app.config.js', 'export const factor = 2;\n');
+      await write('src/sums.js', `${ADD}import { factor } from './app.config.js';\nexport const twice = (n) => n * factor;\n`);
+      await write('jest.config.js', 'export default {};\n');
+      await write('custom.config.js', 'export const value = 2;\n');
+    });
+    assert.equal(await runTasks({ env, tools, room: free }), 'done');
+    const result = await rerunResult({ env });
+    assert.deepEqual(result.sides.map((side) => side.passed), [1, 1, 1]);
+    const [first] = await readdir(join(result.folder, 'details'));
+    const diff = await readFile(join(result.folder, 'details', first, 'diff.txt'), 'utf8');
+    assert.match(diff, /src\/app\.config\.js/);
+    assert.match(diff, /Left out of the grading: .*jest\.config\.js/);
+    assert.match(diff, /Left out of the grading: .*custom\.config\.js/);
+    assert.doesNotMatch(diff, /Left out of the grading:.*src\/app\.config\.js/);
+  });
+
+  test('the plan limit stops a run still asking Claude, but lets a run already in grading finish', async () => {
+    const { env } = await past();
+    await findTasks({ env, tools: standIn() });
+    const [task] = await loadTasks(env);
+    const keep = async () => {};
+    const account = { base: 'http://127.0.0.1:9', token: 'a-real-token' };
+
+    const judgeLimit = new AbortController();
+    const baseTools = standIn(({ write }) => write('src/sums.js', RIGHT));
+    const judgeTools = {
+      ...baseTools,
+      async launch(args, options) {
+        if (args.indexOf('/opt/rerun/claude') < 0) judgeLimit.abort();
+        return baseTools.launch(args, options);
+      },
+    };
+    const graded = await runOnce({ task, setting: EFFORT_SETTINGS[0], env, tools: judgeTools, limitSignal: judgeLimit.signal, account, keep });
+    assert.equal(graded.result, 'passed');
+
+    const askLimit = new AbortController();
+    const askTools = standIn(() => { askLimit.abort(); });
+    const asking = await runOnce({ task, setting: EFFORT_SETTINGS[0], env, tools: askTools, limitSignal: askLimit.signal, account, keep });
+    assert.equal(asking.result, 'stopped');
+  });
+
+  test('the lock stays until a sibling finishes, and a busy wait wakes up at the plan limit', async (t) => {
+    const { env } = await past();
+    await findTasks({ env, tools: standIn() });
+    const lock = join(env.HOME, '.compressly/rerun/running');
+    let releaseSibling;
+    const siblingHeld = new Promise((resolve) => { releaseSibling = resolve; });
+    let siblingStarted;
+    const started = new Promise((resolve) => { siblingStarted = resolve; });
+    const tools = standIn(async ({ n, write }) => {
+      await write('src/sums.js', RIGHT);
+      if (n === 2) { siblingStarted(); await siblingHeld; }
+    });
+    let calls = 0;
+    const failingRoom = async () => {
+      calls++;
+      if (calls < 3) return 2;
+      await started;
+      throw new Error('room broke');
+    };
+    const work = runTasks({ env, tools, room: failingRoom });
+    await started;
+    await assert.rejects(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(existsSync(lock), true, 'lock vanished while sibling was still running');
+      releaseSibling();
+      await work;
+    }, /room broke/);
+    assert.equal(existsSync(lock), false);
+
+    // Second scenario: a sleeping room() wakes as soon as the in-flight run hits the plan limit.
+    const { env: env2 } = await past();
+    await findTasks({ env: env2, tools: standIn() });
+    const provider = createServer(async (req, res) => {
+      for await (const _ of req);
+      res.writeHead(429, { 'anthropic-ratelimit-unified-status': 'rejected' });
+      res.end('{}');
+    });
+    await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
+    t.after(() => provider.close());
+    const limitEnv = { ...env2, ANTHROPIC_BASE_URL: `http://127.0.0.1:${provider.address().port}` };
+    const limitTools = {
+      ...standIn(),
+      async launch(args, options) {
+        if (args.indexOf('/opt/rerun/claude') < 0) return standIn().launch(args, options);
+        await new Promise((resolve, reject) => {
+          const req = request({ socketPath: join(options.box.dir, 's'), path: '/v1/messages', method: 'POST' }, (res) => { res.resume(); res.on('end', resolve); });
+          req.on('error', reject);
+          req.end(JSON.stringify({ model: 'claude-opus-5-6' }));
+        });
+        return { code: 1, stderr: '', stdout: '' };
+      },
+    };
+    let roomCalls = 0;
+    let roomAborted = false;
+    const waitingRoom = async ({ signal }) => {
+      if (++roomCalls === 1) return 1;
+      await new Promise((resolve) => signal.addEventListener('abort', () => { roomAborted = true; resolve(); }, { once: true }));
+      return 0;
+    };
+    assert.equal(await runTasks({ env: limitEnv, tools: limitTools, room: waitingRoom }), 'limit');
+    assert.equal(roomAborted, true);
+  });
+
+  test('two starters racing a stale or empty lock let only one run at a time', async () => {
+    for (const content of ['999999', '']) {
+      const { env } = await past();
+      await findTasks({ env, tools: standIn() });
+      const lock = join(env.HOME, '.compressly/rerun/running');
+      await writeFile(lock, content, { mode: 0o600 });
+      const tools = standIn(async ({ write }) => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        await write('src/sums.js', RIGHT);
+      });
+      const both = await Promise.allSettled([
+        runTasks({ env, tools, room: free }),
+        runTasks({ env, tools, room: free }),
+      ]);
+      const ok = both.filter((item) => item.status === 'fulfilled');
+      const no = both.filter((item) => item.status === 'rejected');
+      assert.equal(ok.length, 1);
+      assert.equal(no.length, 1);
+      assert.match(no[0].reason.message, /already going on/);
+      assert.equal(existsSync(lock), false);
+    }
+  });
+
   test('the result says how sure it is, and never tells anyone what to use or what they saved', async () => {
     const { describeRerun } = await import('../src/describe.js');
     const { env } = await past();
@@ -244,4 +418,35 @@ test('the relay adds the sign-in outside the box, passes on only Claude messages
   assert.equal(relay.seen.limited, true);
   assert.equal(await ask('/v1/messages', message), 400, 'it went on asking after the limit');
   assert.equal(got.length, 4);
+});
+
+test('filesChanged skips installed build folders without reading them', async (t) => {
+  const dir = await makeTemp('compressly-skip-');
+  await mkdir(join(dir, 'target/sub'), { recursive: true });
+  await mkdir(join(dir, 'vendor'), { recursive: true });
+  await mkdir(join(dir, 'src'), { recursive: true });
+  const locked = join(dir, 'target/sub/out.bin');
+  await writeFile(locked, 'build output');
+  await chmod(locked, 0o000);
+  t.after(() => chmod(locked, 0o600).catch(() => {}));
+  await writeFile(join(dir, 'vendor/lib.js'), 'export const v = 1;\n');
+  await writeFile(join(dir, 'src/a.js'), 'export const a = 1;\n');
+  const before = new Map([['target/old.bin', 'old'], ['vendor/lib.js', 'old'], ['src/a.js', 'old']]);
+  assert.deepEqual((await changesSince(dir, before, { skip: ['target', 'vendor'] })).map((c) => c.path), ['src/a.js']);
+  assert.deepEqual((await filesChanged(dir, before)).map((c) => c.path), ['src/a.js']);
+});
+
+test('putFiles handles replacing a file with a folder and a folder with a file', async () => {
+  const dir = await makeTemp('compressly-put-');
+  await writeFile(join(dir, 'swap-to-dir'), 'old file');
+  await mkdir(join(dir, 'swap-to-file/nested'), { recursive: true });
+  await writeFile(join(dir, 'swap-to-file/nested/old.js'), 'old nested');
+  const before = await prepare(dir);
+  const after = await makeTemp('compressly-after-');
+  await mkdir(join(after, 'swap-to-dir'), { recursive: true });
+  await writeFile(join(after, 'swap-to-dir/b.js'), 'new inside');
+  await writeFile(join(after, 'swap-to-file'), 'new file');
+  await putFiles(dir, await changesSince(after, before));
+  assert.equal(await readFile(join(dir, 'swap-to-dir/b.js'), 'utf8'), 'new inside');
+  assert.equal(await readFile(join(dir, 'swap-to-file'), 'utf8'), 'new file');
 });

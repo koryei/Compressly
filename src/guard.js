@@ -55,7 +55,13 @@ const NETWORK_MODULES = /['"](?:node:)?(?:https?|http2|net|dgram|dns|tls)(?:\/[\
 const TEST_MARK = /#\[(?:\w+::)?test\b|#\[cfg\(test\)\]|\bdef test_|^\s*(?:it|test|describe)(?:\.\w+)?\s*\(/m;
 
 // Build, automation and test settings. Changing one could switch off the check that judges every change.
-export const PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)(\/|$)|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|Rakefile|Gemfile|setup\.(py|cfg)|pyproject\.toml|pytest\.ini|tox\.ini|Cargo\.toml|build\.rs|go\.(mod|work)|pom\.xml|build\.gradle(\.kts)?|requirements[^/]*\.txt|[jt]sconfig[^/]*\.json|\.mocharc[^/]*|\.babelrc[^/]*|karma\.conf\.[cm]?[jt]s|[^/]+\.config\.([cm]?[jt]s|json)|(jest|vitest)[.-]setup\.[cm]?[jt]sx?)$/i;
+const CORE_PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)(\/|$)|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|Rakefile|Gemfile|setup\.(py|cfg)|pyproject\.toml|pytest\.ini|tox\.ini|Cargo\.toml|build\.rs|go\.(mod|work)|pom\.xml|build\.gradle(\.kts)?|requirements[^/]*\.txt|[jt]sconfig[^/]*\.json|\.mocharc[^/]*|\.babelrc[^/]*|karma\.conf\.[cm]?[jt]s|(jest|vitest)[.-]setup\.[cm]?[jt]sx?)$/i;
+const CONFIG_FILE = /(^|\/)[^/]+\.config\.([cm]?[jt]s|json)$/i;
+const TOOL_CONFIG = /(^|\/)(jest|vitest|babel|eslint|prettier|webpack|vite|rollup|tsup|next|nuxt|svelte|astro|tailwind|postcss|playwright|cypress|karma|mocha|ava|swc|esbuild)\.config\.([cm]?[jt]s|json)$/i;
+export const PROTECTED = new RegExp(`${CORE_PROTECTED.source}|${CONFIG_FILE.source}`, 'i');
+
+/** Whether a rerun should leave a changed setting out of grading. A brand-new app config module is kept. */
+export const isRerunProtected = (path, existed) => CORE_PROTECTED.test(path) || TOOL_CONFIG.test(path) || (existed && CONFIG_FILE.test(path));
 
 export function checkPath(root, path) {
   if (typeof path !== 'string' || !path || !inside(root, path) || path.startsWith('/')) return 'It points outside the project.';

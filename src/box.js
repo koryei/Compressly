@@ -1,8 +1,8 @@
 // The closed box a rerun works in: a throwaway copy of the project, and a relay that is the only way out.
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { chmod, lstat, mkdir, rm, stat, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, join } from 'node:path';
+import { chmod, lstat, mkdir, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { git } from './shell.js';
 import { INSTALLED, locateIn } from './workshop.js';
@@ -53,9 +53,19 @@ export async function makeCopy(root, commit, dir) {
  * A file without content is taken away.
  */
 export async function putFiles(dir, files) {
-  for (const { path, content, mode } of files) {
+  const root = resolve(dir);
+  // Deletions run first and prune empty folders, so replacing a file with a folder (or the reverse) works.
+  for (const { path, content } of files) {
+    if (content !== null) continue;
     const to = await locateIn(dir, path);
-    if (content === null) { await rm(to, { force: true }); continue; }
+    await rm(to, { force: true });
+    for (let parent = dirname(to); parent !== root && parent.startsWith(root + sep); parent = dirname(parent)) {
+      try { await rmdir(parent); } catch { break; }
+    }
+  }
+  for (const { path, content, mode } of files) {
+    if (content === null) continue;
+    const to = await locateIn(dir, path);
     await mkdir(dirname(to), { recursive: true });
     await writeFile(to, content);
     if (mode !== undefined) await chmod(to, mode & 0o777);
@@ -65,7 +75,7 @@ export async function putFiles(dir, files) {
 /** The files an agent changed in its copy. Links are left behind, and so is anything that isn't an ordinary file. */
 export async function filesChanged(dir, before) {
   await runClaude(['-R', 'u+rwX', dir], { cwd: dir, env: process.env, input: '', command: 'chmod' }); // it may have locked a folder
-  const changes = (await changesSince(dir, before)).filter(({ path }) => !INSTALLED.includes(path.split('/')[0]));
+  const changes = await changesSince(dir, before, { skip: INSTALLED });
   return Promise.all(changes.map(async (change) => (change.content === null ? change : { ...change, mode: (await lstat(join(dir, change.path))).mode })));
 }
 
