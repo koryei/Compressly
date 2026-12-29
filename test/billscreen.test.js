@@ -176,12 +176,13 @@ test('the switch offers one button, shows only real comparisons, and escapes its
   assert.match(view({ helpers: off, flipping: true }), /aria-busy="true"[^>]*>One moment/);
 
   const side = (days, startTokens) => ({ days, startTokens, per100: 2, redoneShare: null });
-  const on = (after, enough) => ({ on: true, since: 0, skills: { hidden: 2 }, progress: { enough, daysNeeded: 3, before: side(5, 9000), after } });
+  const on = (after, enough, models = [{ model: '<i>opus</i>', before: side(5, 9000), after }]) => ({ on: true, since: 0, skills: { hidden: 2 }, progress: { enough, daysNeeded: 3, chatsNeeded: 3, before: side(5, 9000), after, models } });
   const early = view({ helpers: on(side(1, 4000), false) });
   assert.match(early, /So far: 1\./);
   assert.doesNotMatch(early, /4,000/, 'too little to compare is not shown as a result');
   const page = view({ helpers: on(side(3, 4000), true) });
-  assert.match(page, /9,000 before, 4,000 since/);
+  assert.match(page, /&#60;i&#62;opus[\s\S]*9,000 before, 4,000 since/);
+  assert.match(view({ helpers: on(side(3, 4000), true, []) }), /nothing fair to compare/);
   assert.match(page, /no data before, no data since/);
   assert.match(page, /data-mode="off"[^>]*>Turn it off/);
 });

@@ -28,7 +28,7 @@ const WASTE = {
     kind: 'measured',
     title: 'The conversation was saved again for an unknown reason',
     why: 'Content that was already saved got paid for a second time. The logs don\'t show why.',
-    fix: 'There is no sure fix. A shorter conversation costs less to save again: run /compact at a natural stopping point, or /clear before a new topic.',
+    fix: 'If a proxy shares your work between accounts, moving a conversation to another account does this. Otherwise there is no sure fix. A shorter conversation costs less to save again: run /compact at a natural stopping point, or /clear before a new topic.',
   },
   compaction: {
     kind: 'ceiling',

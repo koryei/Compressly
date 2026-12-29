@@ -83,7 +83,7 @@ export function describeSwitch(state, asked, paint) {
   return rows.join('\n');
 }
 
-function beforeAndAfter({ enough, daysNeeded, before, after }) {
+function beforeAndAfter({ enough, daysNeeded, chatsNeeded, before, after, models }) {
   const rows = ['', 'Before and after'];
   if (!enough) {
     const short = before.days < daysNeeded
@@ -93,13 +93,16 @@ function beforeAndAfter({ enough, daysNeeded, before, after }) {
   }
   const row = (label, left, right) => `  ${label.padEnd(38)}${left.padStart(12)}${right.padStart(12)}`;
   const show = (value, how) => (value === null ? 'no data' : how(value));
-  return [...rows,
-    row('', 'before', 'since'),
-    row('Tokens a conversation starts with', show(before.startTokens, plain), show(after.startTokens, plain)),
-    row('Cost of 100 requests, list prices', show(before.per100, money), show(after.per100, money)),
-    row('Share spent redoing work', show(before.redoneShare, percent), show(after.redoneShare, percent)),
-    ...wrap(`From ${count(before.days, 'day')} of AI work before and ${after.days} since. It shows what changed, not why: your work differs from week to week.`, '  '),
-  ];
+  for (const model of models) {
+    rows.push(row(model.model.slice(0, 36), 'before', 'since'),
+      row('Tokens a conversation starts with', show(model.before.startTokens, plain), show(model.after.startTokens, plain)),
+      row('Cost of 100 requests, list prices', show(model.before.per100, money), show(model.after.per100, money)),
+      row('Share spent redoing work', show(model.before.redoneShare, percent), show(model.after.redoneShare, percent)), '');
+  }
+  const said = models.length
+    ? `Each model is set beside itself, because their prices differ. A model is left out until it has ${chatsNeeded} conversations on each side.`
+    : `No model has ${chatsNeeded} conversations both before and since, so there is nothing fair to compare yet. Models differ too much in price to mix them.`;
+  return [...rows, ...wrap(`${said} From ${count(before.days, 'day')} of AI work before and ${after.days} since. It shows what changed, not why: your work differs from week to week.`, '  ')];
 }
 
 /** Breaks a sentence into lines that fit the screen. */

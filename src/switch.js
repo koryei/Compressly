@@ -18,6 +18,7 @@ import { analyse } from './waste.js';
 const DAY = 24 * 60 * 60 * 1000;
 const DAYS_BEFORE = 30;
 const DAYS_TO_COMPARE = 3; // fewer days of work than this on either side says very little
+const CHATS_TO_COMPARE = 3; // and a model needs this many conversations on each side
 const IMPORTS_DEEP = 5; // how far rules files that include other rules files are followed
 
 export const MODES = ['on', 'off', 'status'];
@@ -121,9 +122,45 @@ async function progress({ since, env, now }) {
   const began = new Map();
   const conversation = (request) => request.conversation ?? request.session;
   for (const request of requests) began.set(conversation(request), Math.min(began.get(conversation(request)) ?? Infinity, request.at));
-  const before = summary(requests.filter((request) => request.at >= from && request.at < since));
-  const after = summary(requests.filter((request) => began.get(conversation(request)) >= since));
-  return { enough: [before, after].every((side) => side.days >= DAYS_TO_COMPARE), daysNeeded: DAYS_TO_COMPARE, before, after };
+  const earlier = requests.filter((request) => request.at >= from && request.at < since);
+  const later = requests.filter((request) => began.get(conversation(request)) >= since);
+  const [before, after] = [summary(earlier), summary(later)];
+  return { enough: [before, after].every((side) => side.days >= DAYS_TO_COMPARE), daysNeeded: DAYS_TO_COMPARE, before, after, chatsNeeded: CHATS_TO_COMPARE, models: byModel(earlier, later) };
+}
+
+/**
+ * The same comparison one model at a time. Models differ so much in price that using more of a cheaper one
+ * would otherwise look like something the switch did. A conversation counts for the model that answered most
+ * of it, and stays whole, so that a change of model inside it isn't mistaken for anything else.
+ */
+function byModel(earlier, later) {
+  const [before, after] = [earlier, later].map(conversationsByModel);
+  return [...after.keys()]
+    .filter((model) => [before, after].every((side) => side.get(model)?.length >= CHATS_TO_COMPARE))
+    .map((model) => {
+      const [old, recent] = [before, after].map((side) => ({ ...summary(side.get(model).flat()), conversations: side.get(model).length }));
+      return { model, before: old, after: recent };
+    })
+    .filter((entry) => entry.before.per100 !== null && entry.after.per100 !== null) // no list price, nothing to set side by side
+    .sort((a, b) => b.after.requests - a.after.requests);
+}
+
+function conversationsByModel(requests) {
+  const chats = new Map();
+  for (const request of requests) {
+    const id = request.conversation ?? request.session;
+    if (!chats.has(id)) chats.set(id, []);
+    chats.get(id).push(request);
+  }
+  const models = new Map();
+  for (const chat of chats.values()) {
+    const counts = new Map();
+    for (const { model } of chat) counts.set(model, (counts.get(model) || 0) + 1);
+    const [main] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    if (!models.has(main)) models.set(main, []);
+    models.get(main).push(chat);
+  }
+  return models;
 }
 
 function summary(requests) {
