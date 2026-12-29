@@ -65,19 +65,19 @@ function readAnswer(stdout) {
 }
 
 /** Every file in a copy with a fingerprint of what is in it. Links are listed apart and never followed. */
-async function walk(dir, folder = '', found = { files: new Map(), links: [] }) {
+async function walk(dir, { folder = '', skip = [], found = { files: new Map(), links: [] } } = {}) {
   for (const entry of await readdir(join(dir, folder), { withFileTypes: true })) {
-    if (entry.name === '.git') continue;
+    if (entry.name === '.git' || (!folder && skip.includes(entry.name))) continue;
     const path = folder ? `${folder}/${entry.name}` : entry.name;
     if (entry.isSymbolicLink()) found.links.push(path);
-    else if (entry.isDirectory()) await walk(dir, path, found);
+    else if (entry.isDirectory()) await walk(dir, { folder: path, skip, found });
     else if (entry.isFile()) found.files.set(path, fingerprint(await readFile(join(dir, path))));
   }
   return found;
 }
 
 /** Takes out what the model must not see or reach, then remembers the rest so its changes can be found. */
-async function prepare(dir) {
+export async function prepare(dir) {
   const { files, links } = await walk(dir);
   for (const path of [...files.keys()].filter(isSecretFile)) {
     await rm(join(dir, path), { force: true });
@@ -92,11 +92,11 @@ async function prepare(dir) {
 }
 
 /** What the model wrote, read from the files themselves: git is never run in a folder a model has worked in. */
-async function changesSince(dir, before) {
-  const { files } = await walk(dir);
+export async function changesSince(dir, before, { skip = [] } = {}) {
+  const { files } = await walk(dir, { skip });
   const changes = [];
   for (const [path, print] of files) if (before.get(path) !== print) changes.push({ path, content: await readFile(join(dir, path)) });
-  for (const path of before.keys()) if (!files.has(path)) changes.push({ path, content: null });
+  for (const path of before.keys()) if (!skip.includes(path.split('/')[0]) && !files.has(path)) changes.push({ path, content: null });
   return changes;
 }
 

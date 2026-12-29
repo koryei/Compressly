@@ -55,7 +55,13 @@ const NETWORK_MODULES = /['"](?:node:)?(?:https?|http2|net|dgram|dns|tls)(?:\/[\
 const TEST_MARK = /#\[(?:\w+::)?test\b|#\[cfg\(test\)\]|\bdef test_|^\s*(?:it|test|describe)(?:\.\w+)?\s*\(/m;
 
 // Build, automation and test settings. Changing one could switch off the check that judges every change.
-export const PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)(\/|$)|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|Rakefile|Gemfile|setup\.(py|cfg)|pyproject\.toml|pytest\.ini|tox\.ini|Cargo\.toml|build\.rs|go\.(mod|work)|pom\.xml|build\.gradle(\.kts)?|requirements[^/]*\.txt|[jt]sconfig[^/]*\.json|\.mocharc[^/]*|\.babelrc[^/]*|karma\.conf\.[cm]?[jt]s|[^/]+\.config\.([cm]?[jt]s|json)|(jest|vitest)[.-]setup\.[cm]?[jt]sx?)$/i;
+const CORE_PROTECTED = /(^|\/)\.(github|gitlab|circleci|husky|git)(\/|$)|(^|\/)(package\.json|Dockerfile|Makefile|Justfile|Rakefile|Gemfile|setup\.(py|cfg)|pyproject\.toml|pytest\.ini|tox\.ini|Cargo\.toml|build\.rs|go\.(mod|work)|pom\.xml|build\.gradle(\.kts)?|requirements[^/]*\.txt|[jt]sconfig[^/]*\.json|\.mocharc[^/]*|\.babelrc[^/]*|karma\.conf\.[cm]?[jt]s|(jest|vitest)[.-]setup\.[cm]?[jt]sx?)$/i;
+const CONFIG_FILE = /(^|\/)[^/]+\.config\.([cm]?[jt]s|json)$/i;
+const TOOL_CONFIG = /(^|\/)(jest|vitest|babel|eslint|prettier|webpack|vite|rollup|tsup|next|nuxt|svelte|astro|tailwind|postcss|playwright|cypress|karma|mocha|ava|swc|esbuild)\.config\.([cm]?[jt]s|json)$/i;
+export const PROTECTED = new RegExp(`${CORE_PROTECTED.source}|${CONFIG_FILE.source}`, 'i');
+
+/** Whether a rerun should leave a changed setting out of grading. A brand-new app config module is kept. */
+export const isRerunProtected = (path, existed) => CORE_PROTECTED.test(path) || TOOL_CONFIG.test(path) || (existed && CONFIG_FILE.test(path));
 
 export function checkPath(root, path) {
   if (typeof path !== 'string' || !path || !inside(root, path) || path.startsWith('/')) return 'It points outside the project.';
@@ -181,4 +187,56 @@ export function testsPassed(output) {
   const plain = output.replace(/\x1b\[[0-9;]*m/g, '');
   const found = PASSED.flatMap((pattern) => [...plain.matchAll(pattern)].map((match) => Number(match[1])));
   return found.length ? found.reduce((sum, passed) => sum + passed, 0) : null;
+}
+
+// ---- The rerun ----
+// A rerun lets Claude Code do one of the person's own past tasks again, commands and all. So it happens in a closed
+// box: it sees one throwaway copy, it has no internet, and it holds no key. These limits are the walls of that box.
+
+export const EFFORTS = ['low', 'medium', 'high'];
+export const RERUN_MODEL = 'claude-opus-5-6';
+export const RERUN_LIMITS = Object.freeze({ minutes: 30, turns: 100, requests: 250, memory: '2G', cpu: '200%' });
+const RERUN_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep';
+const BOX_HOME = '/home/agent';
+
+/** The exact arguments for one rerun of Claude Code. Nothing asks for permission, because the box is the permission. */
+export function rerunLaunch({ effort, skills = false }) {
+  if (!EFFORTS.includes(effort)) throw new Error(`That isn't an effort level: ${String(effort).slice(0, 20)}`);
+  return [
+    '-p', '--output-format', 'json', '--model', RERUN_MODEL, '--effort', effort, '--max-turns', String(RERUN_LIMITS.turns),
+    '--strict-mcp-config', '--dangerously-skip-permissions', '--no-chrome',
+    '--tools', skills ? `${RERUN_TOOLS},Skill` : RERUN_TOOLS, ...(skills ? [] : ['--disable-slash-commands']),
+  ];
+}
+
+const PRIVATE_FOLDER = /(^|\/)\.(ssh|claude|config|gnupg|aws|azure|kube|docker|compressly|netrc|npmrc|git-credentials)(\/|$)/;
+
+/** Why a folder a task asks for may not be shown inside the box, or '' when it may. */
+export function whyNotShown(path, homeFolder) {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.split('/').includes('..')) return 'It is not a full path.';
+  const folder = path.replace(/\/+$/, '');
+  if (`${homeFolder}/`.startsWith(`${folder}/`)) return 'It holds your whole home folder.';
+  return PRIVATE_FOLDER.test(folder) || isSecretFile(folder) ? 'It is a place where keys or private notes are kept.' : '';
+}
+
+/**
+ * The command that runs something inside the box. Only what is listed here exists in there: the system's own programs,
+ * the copy at /work, an empty home, and what `show` names, which can be read and not changed.
+ * `layers` are folders that look writable but keep every change in the run's own folder.
+ */
+export function boxed({ copy, home, show = [], layers = [], env = {}, command, scope = true }) {
+  const limits = scope ? ['systemd-run', '--user', '--scope', '-q', '-p', `MemoryMax=${RERUN_LIMITS.memory}`, '-p', `CPUQuota=${RERUN_LIMITS.cpu}`] : [];
+  const settings = { HOME: BOX_HOME, PATH: '/opt/rerun:/usr/bin', LANG: 'C.UTF-8', TMPDIR: '/tmp', CI: '1', NO_COLOR: '1', ...env };
+  return [
+    ...limits, 'nice', '-n', '10',
+    'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
+    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/sbin', '/sbin',
+    ...['ld.so.cache', 'alternatives', 'passwd', 'group'].flatMap((name) => ['--ro-bind-try', `/etc/${name}`, `/etc/${name}`]),
+    '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
+    '--bind', home, BOX_HOME, '--bind', copy, '/work',
+    ...show.flatMap(([from, to]) => ['--ro-bind', from, to]),
+    ...layers.flatMap(({ from, changes, scratch, to }) => ['--overlay-src', from, '--overlay', changes, scratch, to]),
+    ...Object.entries(settings).flatMap(([name, value]) => ['--setenv', name, String(value)]),
+    '--chdir', '/work', ...command,
+  ];
 }

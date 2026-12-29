@@ -1,5 +1,19 @@
 # Compressly: plan
 
+# Part 5: Which past tasks needed the dearer setting? (started Dec 25 2026)
+
+**Goal.** Answer one question from a person's own work: which of my AI tasks would have gone just as well on a cheaper setting? It is part of Shrink, not a fourth job. `compressly shrink --rerun find|run|result|forget`, in `src/rerun.js`.
+
+- **A task needs a request, a starting commit and a hidden check.** The check must fail on the starting code and pass on the known good result, or the task is not used. It is written before any rerun.
+- **Same model, three effort levels** (low, medium, high), because effort is the setting people change most easily. High is what the other two are set beside.
+- **One try each, then up to three where the settings disagree.** Runs that Claude Code itself broke, or that the plan's limit cut short, don't count as tries. A sign test over tasks says how sure the result is.
+- **A separate exception to "never keep conversation text"** (owner's decision, Dec 25 2026). A task can't be done again without its request. So the rerun is opt-in, keeps its text in `~/.compressly/rerun` (mode 700), takes out likely keys, and has `forget`. The bill, the replay and the diet still keep numbers only.
+- **A closed box, not a list of patterns.** The trial gives the model no shell. The rerun does, because real tasks need one, so it runs in bubblewrap with no network. A relay outside adds the sign-in and only passes on messages to Claude models.
+- **The project's history is left out of the copy**, because later commits hold the answer. For the same reason the switch comparison leaves out Compressly's own tasks: with the switch on, Compressly's program is in the box.
+- **`find` drafts requests from commit messages.** The request a person really typed is often "go for it", with the meaning spread over a long conversation. A draft has to be read, and completed with any name its check needs.
+- **Status (Dec 25 2026): parked to spare the plan.** Ten tasks are proved and the first runs are done. `--rerun run --yes` goes on where it stopped. The switch comparison comes after that.
+- **Not done yet:** a normal Claude Code sign-in (only `ANTHROPIC_BASE_URL` with a token works), Macs, and the window.
+
 # Part 4: One switch, and proof (started Dec 24 2026)
 
 **Goal.** Useful to anyone without learning a flag. `compressly on` turns on the guard, the compress hook and the diet together; `compressly status` shows what is on and the work before beside the work since; `compressly off` undoes it. The window has the same switch in the AI bill tab. It is a switch over Shrink, not a fourth job.

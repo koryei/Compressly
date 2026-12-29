@@ -8,7 +8,7 @@ import { Run, JOBS } from './jobs.js';
 import { isModelName } from './guard.js';
 import { makeBill, hotFilesForProject } from './bill.js';
 import { INSTALL, isTemporary } from './hookpath.js';
-import { describeBill, describeDiet, describeSimulation, describeSwitch } from './describe.js';
+import { describeBill, describeDiet, describeRerun, describeSimulation, describeSwitch } from './describe.js';
 
 export const HELP = `Compressly reads your whole codebase at once. It does three things.
 
@@ -54,7 +54,18 @@ The rest is for a closer look. These look at Claude Code, not your code.
                                 until you add --yes.
                                 --models <a,b>  --tasks <1-10>  --budget <up to 100>
 
-  --days <n> sets the period for --bill, --simulate and --diet (30 if you leave it out).
+  compressly shrink --rerun find
+                                Look in your logs for past tasks that can be done again
+                                and checked. Free. Keeps their requests on this computer.
+  compressly shrink --rerun run
+                                Have Claude Code do them again at low, medium and high
+                                effort, in a closed box. THIS USES YOUR PLAN. It only
+                                shows the size of the run until you add --yes.
+                                --compare-switch does them with "compressly on" and off.
+                                Also: result, forget (deletes everything it kept)
+
+  --days <n> sets the period for --bill, --simulate, --diet and --rerun find (30 if you
+  leave it out).
   One of these at a time, and only with shrink. None but --trial takes a folder.
 
   compressly [folder]           Open the window instead
@@ -86,9 +97,11 @@ const OPTIONS = {
   models: { type: 'string' }, tasks: { type: 'string' }, budget: { type: 'string' }, yes: { type: 'boolean' },
   simulate: { type: 'boolean' }, compress: { type: 'string' }, diet: { type: 'boolean' },
   apply: { type: 'boolean' }, undo: { type: 'boolean' }, keep: { type: 'string' },
+  rerun: { type: 'string' }, 'compare-switch': { type: 'boolean' },
 };
 // The commands that look at all of Claude Code's work instead of one project. One at a time.
-const USES = ['bill', 'guard', 'trial', 'simulate', 'compress', 'diet'];
+const USES = ['bill', 'guard', 'trial', 'simulate', 'compress', 'diet', 'rerun'];
+const RERUN_MODES = ['find', 'run', 'result', 'forget'];
 const count = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 const LABEL = { kept: 'Kept', undone: 'Undone', rejected: 'Blocked' };
 
@@ -176,9 +189,11 @@ function misuse(job, values, words) {
     return `Use one of ${joined} at a time.`;
   }
   if (uses.length && job !== 'shrink') return `--${uses[0]} only works with shrink.`;
-  if (values.days !== undefined && !['bill', 'simulate', 'diet'].some((use) => values[use] !== undefined)) return '--days works with --bill, --simulate and --diet.';
+  if (values.days !== undefined && !['bill', 'simulate', 'diet'].some((use) => values[use] !== undefined) && values.rerun !== 'find') return '--days works with --bill, --simulate, --diet and --rerun find.';
   const extra = ['models', 'tasks', 'budget', 'yes'].find((option) => values[option] !== undefined);
-  if (extra && !values.trial) return `--${extra} only works with --trial.`;
+  if (extra && !values.trial && !(extra === 'yes' && values.rerun === 'run')) return `--${extra} only works with --trial${extra === 'yes' ? ' and --rerun run' : ''}.`;
+  if (values.rerun !== undefined && !RERUN_MODES.includes(values.rerun)) return '--rerun takes find, run, result or forget.';
+  if (values['compare-switch'] && !['run', 'result'].includes(values.rerun)) return '--compare-switch only works with --rerun run and --rerun result.';
   // Saying nothing would let someone believe the answer was about the folder or words they gave.
   if (uses.length && uses[0] !== 'trial') {
     if (words.length || values.in || values.check || values.focus) return `--${uses[0]} is about all your Claude Code work, so it takes no folder, --in, --check or --focus.`;
@@ -274,6 +289,61 @@ async function guardCommand(values, { env, print }) {
   return 0;
 }
 
+/** Does the person's own past tasks again. Only `run --yes` asks a model anything. */
+async function rerunCommand(values, { env, paint, note, print, onRun, standIns }) {
+  const rerun = await import('./rerun.js');
+  const mode = values.rerun;
+  const settings = values['compare-switch'] ? rerun.SWITCH_SETTINGS : rerun.EFFORT_SETTINGS;
+  const tools = standIns.tools;
+  if (mode === 'forget') {
+    const gone = clean(await rerun.forget(env));
+    print(gone, () => (gone.deleted ? `Deleted every request, check and result in ${gone.folder}.` : 'There was nothing to delete.'));
+    return 0;
+  }
+  if (mode === 'find') {
+    note('Looking through your Claude Code logs, and running the checks of the tasks it finds. This asks no model.');
+    const found = clean(await rerun.findTasks({ env, days: daysOf(values), note, tools }));
+    print(found, () => [
+      `Claude Code made ${count(found.looked, 'commit')} here in this period. ${found.fits} ${found.fits === 1 ? 'was' : 'were'} small and changed code and tests together.`,
+      `${count(found.added.length, 'new task')} can be done again.`,
+      ...Object.entries(found.left).map(([why, n]) => `  Left out ${n}: ${why}`),
+      '', `Read them before you go on: ${found.folder}`,
+      'Each request was drafted from a commit message. If a request leaves out a name that its',
+      'check needs, no setting can pass it. Add it to task.json, or delete the task.',
+      '', 'Then see the plan: compressly shrink --rerun run',
+    ].join('\n'));
+    return 0;
+  }
+  if (mode === 'run') {
+    const [tasks, runs] = [await rerun.readyTasks(env, settings), await rerun.loadRuns(env)];
+    if (!tasks.length) throw new Error('There are no tasks to do again yet. Look for some first: compressly shrink --rerun find');
+    const left = rerun.stillToDo(tasks, runs, settings).length;
+    if (!values.yes && left) {
+      const done = runs.filter((run) => run.tokens?.written);
+      const each = done.length ? Math.round(done.reduce((sum, run) => sum + run.seconds, 0) / done.length / 60) : null;
+      const plan = clean({ job: 'shrink', kind: 'rerun', status: 'planned', tasks: tasks.map((task) => ({ task: task.id, kind: task.kind })), settings: settings.map((setting) => setting.name), runs: left });
+      const command = `compressly shrink --rerun run${values['compare-switch'] ? ' --compare-switch' : ''} --yes`;
+      print({ ...plan, command }, () => [
+        `${count(tasks.length, 'task')}, ${settings.map((setting) => setting.name).join(', ')}: ${count(left, 'run')} of Claude Code to do now.`,
+        `Tasks where the settings disagree are then tried up to 3 times each, so at most ${tasks.length * settings.length * 3} runs in all.`,
+        each === null ? 'Each run uses about as much of your plan as doing that task once.' : `The runs so far took about ${count(each, 'minute')} each.`,
+        '', 'This uses the limits of your Claude plan. Your code and these requests go to Claude, as',
+        'they did the first time. Nothing has been used yet.', '', `To run it:\n  ${command}`,
+      ].join('\n'));
+      return 0;
+    }
+    const controller = new AbortController();
+    onRun?.({ stop: () => controller.abort() });
+    const status = left ? await rerun.runTasks({ env, settings, note, signal: controller.signal, tools }) : 'done';
+    const result = clean(await rerun.rerunResult({ env, settings, status }));
+    print(result, () => describeRerun(result, paint));
+    return status === 'done' ? 0 : 1;
+  }
+  const result = clean(await rerun.rerunResult({ env, settings }));
+  print(result, () => describeRerun(result, paint));
+  return 0;
+}
+
 /** An argument written so that it can be pasted back into a terminal. */
 const quoted = (arg) => (/^[\w./:=,@-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`);
 
@@ -353,7 +423,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
   const errStar = (text) => (errColour ? `\x1b[38;2;147;165;255m${text}\x1b[0m` : text);
   const note = (text) => err.write(`${errStar('✦')} ${safe(text)}\n`);
   const kind = switching ? 'switch' : values.bill ? 'bill' : values.trial ? 'trial' : values.guard !== undefined ? 'guard'
-    : values.simulate ? 'simulate' : values.compress !== undefined ? 'compress' : values.diet ? 'diet' : undefined;
+    : values.simulate ? 'simulate' : values.compress !== undefined ? 'compress' : values.diet ? 'diet' : values.rerun !== undefined ? 'rerun' : undefined;
   const fail = (message) => { if (values.json) out.write(`${JSON.stringify({ job: switching ? 'shrink' : job, kind, status: 'failed', error: safe(message) }, null, 2)}\n`); else err.write(`${safe(message)}\n`); return 1; };
 
   if (switching) return switchCommand(job, values, words, { env, out, note, paint, wrong, fail });
@@ -371,6 +441,7 @@ export async function runCli(argv, { out = process.stdout, err = process.stderr,
     if (values.diet) return await dietCommand(values, { env, paint, print });
     if (values.compress !== undefined) return await compressCommand(values, { env, print });
     if (values.guard !== undefined) return await guardCommand(values, { env, print });
+    if (values.rerun !== undefined) return await rerunCommand(values, { env, paint, note, print, onRun, standIns });
     if (values.trial) return await trialCommand(argv, values, words, { env, paint, note, print, onRun, standIns });
 
     const config = await loadConfig();
