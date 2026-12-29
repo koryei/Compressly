@@ -84,19 +84,22 @@ function helpers({ helpers: state, flipping, flipError }, esc) {
   return `<section><h2>Send less, automatically: on</h2>
     <p>Very large results are shortened, with the full copy kept. You get a warning before a costly return to an old conversation.${hidden ? ` ${count(hidden)} unused skill${hidden === 1 ? ' is' : 's are'} left out of Claude's list.` : ''}</p>
     ${state.broken ? '<p class="warnline">It isn\'t working right now: Node or Compressly has moved since you turned it on. Turn it off and on again to repair it.</p>' : ''}
-    ${state.progress ? sinceThen(state) : ''}
+    ${state.progress ? sinceThen(state, esc) : ''}
     <div class="row">${button('off', 'second', 'Turn it off')}</div>${error}</section>`;
 }
 
-function sinceThen({ since, progress: { enough, daysNeeded, before, after } }) {
+function sinceThen({ since, progress: { enough, daysNeeded, chatsNeeded, before, after, models = [] } }, esc) {
   if (!enough) {
     return `<p class="note">${before.days < daysNeeded
       ? `The logs hold too little from before ${day(since)} to compare with.`
       : `A before and after appears once there are ${daysNeeded} days of AI work since ${day(since)}. So far: ${after.days}.`}</p>`;
   }
-  const row = (label, key, how) => `<li><span>${label}</span><data>${[before, after].map((side) => (side[key] === null ? 'no data' : how(side[key]))).join(' before, ')} since</data></li>`;
-  return `<ul class="top5">${row('Tokens a conversation starts with', 'startTokens', count)}${row('Cost of 100 requests, list prices', 'per100', money)}${row('Share spent redoing work', 'redoneShare', percent)}</ul>
-    <p class="note">Turned on ${day(since)}. This shows what changed, not why: your work differs from week to week.</p>`;
+  const table = ({ model, before: old, after: recent }) => {
+    const row = (label, key, how) => `<li><span>${label}</span><data>${[old, recent].map((side) => (side[key] === null ? 'no data' : how(side[key]))).join(' before, ')} since</data></li>`;
+    return `<h3>${esc(model)}</h3><ul class="top5">${row('Tokens a conversation starts with', 'startTokens', count)}${row('Cost of 100 requests, list prices', 'per100', money)}${row('Share spent redoing work', 'redoneShare', percent)}</ul>`;
+  };
+  return `${models.map(table).join('')}
+    <p class="note">${models.length ? 'Each model is set beside itself, because their prices differ.' : `No model has ${chatsNeeded} conversations both before and since, so there is nothing fair to compare yet.`} Turned on ${day(since)}. This shows what changed, not why: your work differs from week to week.</p>`;
 }
 
 /** What to do first, for someone who reads nothing else on this page. */

@@ -17,21 +17,21 @@ const SETTINGS = '{\n    "theme": "dark"\n}\n';
 const NAMES = ['alpha', 'beta', 'gamma', 'delta'];
 
 /** One conversation on one day: the skill list it was sent, then one answer. */
-const conversation = (at, context) => {
+const conversation = (at, context, model = 'claude-opus-5-6') => {
   const list = `${NAMES.map((name) => `- ${name}: ${'x'.repeat(400)}`).join('\n')}\n`;
   const usage = { input_tokens: context, cache_read_input_tokens: 0, output_tokens: 5 };
   return [
     { type: 'attachment', timestamp: new Date(at).toISOString(), attachment: { type: 'skill_listing', content: list, names: NAMES } },
-    { type: 'assistant', timestamp: new Date(at + 1000).toISOString(), cwd: '/work/shop', message: { id: `m${at}`, model: 'claude-opus-5-6', content: [], usage } },
+    { type: 'assistant', timestamp: new Date(at + 1000).toISOString(), cwd: '/work/shop', message: { id: `m${at}`, model, content: [], usage } },
   ];
 };
 
 async function machine({ rules = '', days = [3, 2, 1], settings = SETTINGS } = {}) {
   const home = await makeTemp();
   const config = join(home, '.claude');
-  const log = async (at, context = 20_000) => {
+  const log = async (at, context = 20_000, model) => {
     await mkdir(join(config, 'projects', 'shop'), { recursive: true });
-    await writeFile(join(config, 'projects', 'shop', `s${at}.jsonl`), conversation(at, context).map((line) => JSON.stringify(line)).join('\n'));
+    await writeFile(join(config, 'projects', 'shop', `s${at}.jsonl`), conversation(at, context, model).map((line) => JSON.stringify(line)).join('\n'));
   };
   for (const name of NAMES) {
     const file = join(config, 'skills', name, 'SKILL.md');
@@ -108,6 +108,28 @@ test('the comparison waits for three days on each side, and leaves out conversat
   assert.deepEqual([progress.before.requests, progress.after.requests], [3, 3]);
   // Opus 5.6: $4 per million in, $20 per million out.
   assert.equal(progress.after.per100.toFixed(4), ((10_000 * 4 + 5 * 20) / 1e6 * 100).toFixed(4));
+});
+
+test('each model is compared with itself, so a cheaper model can not flatter the switch', async () => {
+  const { env, log } = await machine({ days: [] });
+  const cheap = 'claude-sonnet-5-6';
+  for (const day of [1, 2, 3]) await log(NOW - day * DAY, 20_000);
+  await log(NOW - DAY + 60_000, 20_000, cheap); // one conversation is too few to compare
+  await flip('on', { env, now: NOW });
+  for (const day of [1, 2, 3]) {
+    await log(NOW + day * DAY, 30_000); // Opus got bigger, so dearer
+    await log(NOW + day * DAY + 60_000, 1_000, cheap);
+  }
+  const { progress } = await flip('status', { env, now: NOW + 4 * DAY });
+  assert.ok(progress.after.per100 < progress.before.per100, 'mixed together it looks cheaper');
+  assert.deepEqual(progress.models.map((entry) => entry.model), ['claude-opus-5-6']);
+  const [opus] = progress.models;
+  assert.ok(opus.after.per100 > opus.before.per100);
+  assert.deepEqual([opus.before.conversations, opus.after.conversations], [3, 3]);
+
+  let out = '';
+  await runCli(['status'], { out: { write: (text) => { out += text; } }, err: { write() {} }, env });
+  assert.doesNotMatch(out, /claude-sonnet/);
 });
 
 test('turning it off and on again starts a new comparison', async () => {
